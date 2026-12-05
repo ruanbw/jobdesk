@@ -1,0 +1,67 @@
+#!/bin/sh
+# 组装 boss.app：Go 二进制 + 内嵌前端 + 打包的 bun/pi 运行时
+#   ./scripts/build-app.sh                 # 本机架构
+#   ARCH=arm64 ./scripts/build-app.sh      # 指定架构（bun 也按该架构下载）
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+
+ARCH="${ARCH:-$(uname -m)}"
+case "$ARCH" in
+  x86_64|amd64) GOARCH=amd64 ;;
+  arm64|aarch64) GOARCH=arm64 ;;
+  *) echo "unsupported arch: $ARCH"; exit 1 ;;
+esac
+
+APP_NAME="boss"
+OUT="dist/${APP_NAME}.app"
+
+echo "==> 1/4 运行时（bun + pi）"
+ARCH="$ARCH" ./scripts/fetch-runtime.sh
+
+echo "==> 2/4 前端"
+(cd frontend && npm run build >/dev/null)
+
+echo "==> 3/4 Go 二进制 (${GOARCH})"
+# wails 的 macOS 后端需要 cgo；跨架构时用 clang 指定目标架构
+if [ "${GOARCH}" = "$(go env GOHOSTARCH)" ]; then
+  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="-w -s" -o /tmp/boss-bin .
+else
+  CGO_ENABLED=1 GOARCH="${GOARCH}" CC="clang -arch ${ARCH}" \
+    go build -tags production -trimpath -ldflags="-w -s" -o /tmp/boss-bin .
+fi
+
+echo "==> 4/4 组装 .app"
+rm -rf "$OUT"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
+cp /tmp/boss-bin "$OUT/Contents/MacOS/$APP_NAME"
+mkdir -p "$OUT/Contents/Resources/runtime"
+cp -R runtime/pi "$OUT/Contents/Resources/runtime/pi"
+cp "runtime/bun-$ARCH" "$OUT/Contents/Resources/runtime/bun"
+cp build/appicon.png "$OUT/Contents/Resources/appicon.png"
+
+cat > "$OUT/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>boss</string>
+  <key>CFBundleIdentifier</key><string>com.ruanbw.boss</string>
+  <key>CFBundleExecutable</key><string>$APP_NAME</string>
+  <key>CFBundleIconFile</key><string>appicon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+
+# 内嵌的 bun 必须可执行，且整个包要 ad-hoc 签名才能在本机直接双击运行
+chmod +x "$OUT/Contents/MacOS/$APP_NAME" "$OUT/Contents/Resources/runtime/bun"
+codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "warning: codesign 失败（仍可本机运行）"
+
+echo "done: $OUT ($(du -sh "$OUT" | cut -f1))"

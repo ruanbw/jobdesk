@@ -76,6 +76,14 @@ func (c *ChatAPI) Send(id, text string) error { return c.service.Send(id, text) 
 
 func (c *ChatAPI) Stop(id string) error { return c.service.Stop(id) }
 
+func (c *ChatAPI) AgentInfo() (chat.AgentInfo, error) { return c.service.Info() }
+
+func (c *ChatAPI) SaveMCP(text string) error { return c.service.SaveMCP(text) }
+
+func (c *ChatAPI) OpenDir(path string) error { return c.service.OpenDir(path) }
+
+func (c *ChatAPI) RestartAgent() error { return c.service.Restart() }
+
 // GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
 func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
 	return greet.Generate(context.Background(), d.store, greet.Brief{
@@ -143,7 +151,14 @@ func main() {
 		}
 	}()
 
-	chatService := chat.New(st, runtimeDir(), cfg.Dir, nil)
+	runtime := runtimeDir()
+	if _, err := os.Stat(filepath.Join(runtime, "bun")); err != nil {
+		log.Printf("警告：找不到打包的运行时（%s），聊天功能不可用", runtime)
+	} else {
+		log.Printf("运行时: %s", runtime)
+	}
+
+	chatService := chat.New(st, runtime, cfg.Dir, nil)
 
 	app := application.New(application.Options{
 		Name:        "boss",

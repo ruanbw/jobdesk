@@ -7,20 +7,25 @@ DIR="$ROOT/runtime"
 PI_VERSION="${PI_VERSION:-1.8.0}"
 mkdir -p "$DIR"
 
-case "$(uname -m)" in
+ARCH="${ARCH:-$(uname -m)}"
+case "$ARCH" in
   x86_64) BUN_ASSET="bun-darwin-x64" ;;
   arm64)  BUN_ASSET="bun-darwin-aarch64" ;;
-  *) echo "unsupported arch: $(uname -m)"; exit 1 ;;
+  *) echo "unsupported arch: $ARCH"; exit 1 ;;
 esac
 
-if [ ! -x "$DIR/bun" ]; then
+BUN_TARGET="$DIR/bun-$ARCH"
+if [ ! -x "$BUN_TARGET" ]; then
   echo "downloading $BUN_ASSET"
   curl -sL -o /tmp/bun-runtime.zip "https://github.com/oven-sh/bun/releases/latest/download/$BUN_ASSET.zip"
   rm -rf /tmp/bun-runtime && mkdir -p /tmp/bun-runtime
   unzip -o -q /tmp/bun-runtime.zip -d /tmp/bun-runtime
-  cp "/tmp/bun-runtime/$BUN_ASSET/bun" "$DIR/bun"
-  chmod +x "$DIR/bun"
+  cp "/tmp/bun-runtime/$BUN_ASSET/bun" "$BUN_TARGET"
+  chmod +x "$BUN_TARGET"
 fi
+
+# 本机开发用：runtime/bun 指向当前架构
+ln -sf "bun-$ARCH" "$DIR/bun"
 
 if [ ! -f "$DIR/pi/dist/bundle/cli.js" ]; then
   echo "packing pi $PI_VERSION"

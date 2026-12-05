@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -239,4 +241,106 @@ func errString(err error) string {
 		return ""
 	}
 	return fmt.Sprint(err)
+}
+
+// ---- Agent 页：隔离目录 / skills / MCP 配置 ----
+// AgentInfo 是「Agent」页要展示的东西：隔离目录、已装 skills、MCP 配置。
+type AgentInfo struct {
+	AgentDir   string   `json:"agentDir"`
+	SkillsDir  string   `json:"skillsDir"`
+	MCPPath    string   `json:"mcpPath"`
+	Skills     []string `json:"skills"`
+	MCPText    string   `json:"mcpText"`
+	RuntimeDir string   `json:"runtimeDir"`
+}
+
+func (s *Service) agentDir() string  { return filepath.Join(s.dataDir, "pi-agent") }
+func (s *Service) skillsDir() string { return filepath.Join(s.agentDir(), "skills") }
+func (s *Service) mcpPath() string   { return filepath.Join(s.agentDir(), "mcp.json") }
+
+// Info 汇总 Agent 相关状态。
+func (s *Service) Info() (AgentInfo, error) {
+	info := AgentInfo{
+		AgentDir:   s.agentDir(),
+		SkillsDir:  s.skillsDir(),
+		MCPPath:    s.mcpPath(),
+		Skills:     []string{},
+		RuntimeDir: s.runtime,
+	}
+
+	if err := os.MkdirAll(info.SkillsDir, 0o755); err != nil {
+		return info, err
+	}
+
+	entries, err := os.ReadDir(info.SkillsDir)
+	if err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			info.Skills = append(info.Skills, name)
+		}
+		sort.Strings(info.Skills)
+	}
+
+	if data, err := os.ReadFile(info.MCPPath); err == nil {
+		info.MCPText = string(data)
+	} else {
+		info.MCPText = "{\n  \"$schema\": \"https://pi.dev/schemas/mcp.schema.json\",\n  \"mcpServers\": {}\n}\n"
+	}
+
+	return info, nil
+}
+
+// SaveMCP 校验并写入 mcp.json；服务名只允许字母数字 _ -。
+func (s *Service) SaveMCP(text string) error {
+	if strings.TrimSpace(text) == "" {
+		text = "{\"mcpServers\":{}}"
+	}
+
+	var config struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(text), &config); err != nil {
+		return fmt.Errorf("JSON 格式不对: %w", err)
+	}
+
+	for name := range config.MCPServers {
+		for _, r := range name {
+			valid := r == '_' || r == '-' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+			if !valid {
+				return fmt.Errorf("MCP 服务名 %q 含非法字符（只允许字母、数字、_、-）", name)
+			}
+		}
+	}
+
+	if err := os.MkdirAll(s.agentDir(), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(s.mcpPath(), []byte(text), 0o600)
+}
+
+// OpenDir 在 Finder 里打开目录（macOS）。
+func (s *Service) OpenDir(path string) error {
+	if path == "" {
+		return errors.New("路径为空")
+	}
+	return exec.Command("open", path).Start()
+}
+
+// Restart 杀掉所有会话的 pi 进程，下次发消息按新配置重启。
+func (s *Service) Restart() error {
+	s.mu.Lock()
+	clients := make([]interface{ Close() error }, 0, len(s.clients))
+	for id, client := range s.clients {
+		clients = append(clients, client)
+		delete(s.clients, id)
+	}
+	s.mu.Unlock()
+
+	for _, client := range clients {
+		_ = client.Close()
+	}
+	return nil
 }

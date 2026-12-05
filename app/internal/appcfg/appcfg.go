@@ -4,16 +4,16 @@
 package appcfg
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/renameio/v2"
+	"github.com/google/uuid"
 
 	"bossapp/internal/store"
 )
@@ -144,7 +144,7 @@ func (p *ProviderStore) UpsertProvider(provider store.Provider) (store.Provider,
 		return provider, err
 	}
 	if provider.ID == "" {
-		provider.ID = newID()
+		provider.ID = uuid.NewString()
 	}
 	replaced := false
 	for i := range list {
@@ -335,45 +335,12 @@ func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	_ = p.saveLocked(list)
 }
 
-// writeFileAtomic 先写同目录临时文件再 rename，避免并发读写或崩溃留下半截 JSON。
+// writeFileAtomic 使用 google/renameio 原子写文件，避免并发读写或崩溃留下半截 JSON。
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpName) }
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
-}
-
-func newID() string {
-	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 16)
-	}
-	return hex.EncodeToString(buf)
+	return renameio.WriteFile(path, data, perm)
 }
 
 func apiKeyOrPlaceholder(key string) string {

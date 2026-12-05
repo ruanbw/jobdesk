@@ -33,9 +33,13 @@ gaps 写 0-3 条简历真正欠缺的硬性要求，每条不超过 15 字，只
 transferable 写 0-3 条简历里能迁移过去的能力，每条不超过 15 字，必须有简历依据。
 没有内容就给空数组。`
 
-// 同一岗位 + 同一份简历的评估缓存 10 分钟，避免每次点生成都多花一次请求
+// 同一岗位 + 同一份简历 + 同一模型的评估缓存 10 分钟，避免每次点生成都多花一次请求
+const (
+	assessCacheTTL = 10 * time.Minute
+	assessCacheMax = 128
+)
+
 type cacheEntry struct {
-	key   string
 	value Assessment
 	at    time.Time
 }
@@ -45,22 +49,48 @@ var (
 	caches  = map[string]cacheEntry{}
 )
 
-func assessKey(job Brief, resumeStamp int64) string {
+func assessKey(provider *store.Provider, job Brief, resumeStamp int64) string {
 	desc := job.Description
-	if len([]rune(desc)) > 200 {
-		desc = string([]rune(desc)[:200])
+	if runes := []rune(desc); len(runes) > 200 {
+		desc = string(runes[:200])
 	}
-	return job.Title + "|" + desc + "|" + strconv.FormatInt(resumeStamp, 10)
+	return provider.Kind + "|" + provider.DefaultModel + "|" + job.Title + "|" + desc + "|" + strconv.FormatInt(resumeStamp, 10)
+}
+
+func pruneCacheLocked(now time.Time) {
+	for k, entry := range caches {
+		if now.Sub(entry.at) >= assessCacheTTL {
+			delete(caches, k)
+		}
+	}
+	for len(caches) >= assessCacheMax {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, entry := range caches {
+			if oldestKey == "" || entry.at.Before(oldestAt) {
+				oldestKey = k
+				oldestAt = entry.at
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(caches, oldestKey)
+	}
 }
 
 // Assess 用配置的模型判断岗位与简历的匹配档位。
 func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText string, resumeStamp int64) (Assessment, error) {
-	key := assessKey(job, resumeStamp)
+	key := assessKey(provider, job, resumeStamp)
+	now := time.Now()
 
 	cacheMu.Lock()
-	if entry, ok := caches[key]; ok && time.Since(entry.at) < 10*time.Minute {
-		cacheMu.Unlock()
-		return entry.value, nil
+	if entry, ok := caches[key]; ok {
+		if now.Sub(entry.at) < assessCacheTTL {
+			cacheMu.Unlock()
+			return entry.value, nil
+		}
+		delete(caches, key)
 	}
 	cacheMu.Unlock()
 
@@ -85,7 +115,9 @@ func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText
 	}
 
 	cacheMu.Lock()
-	caches[key] = cacheEntry{key: key, value: assessment, at: time.Now()}
+	now = time.Now()
+	pruneCacheLocked(now)
+	caches[key] = cacheEntry{value: assessment, at: now}
 	cacheMu.Unlock()
 	return assessment, nil
 }

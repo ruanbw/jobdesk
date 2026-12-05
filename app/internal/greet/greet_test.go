@@ -192,6 +192,12 @@ func TestFindAssertionsFlagsClaims(t *testing.T) {
 	if got := FindAssertions("精通C++，了解Qt", gaps); len(got) != 2 {
 		t.Errorf("期望抓到 2 个，得到 %v", got)
 	}
+
+	// 词边界校验：Go 不应误匹配 MongoDB，Qt 不应误匹配 MQTT
+	boundaryGaps := []string{"无 Go 开发经验", "无 Qt 框架经验"}
+	if got := FindAssertions("我熟悉 MongoDB 和 MQTT 协议开发", boundaryGaps); len(got) != 0 {
+		t.Errorf("子串误判: %v", got)
+	}
 }
 
 func TestEnforceRewritesOnce(t *testing.T) {

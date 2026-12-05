@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"bossapp/internal/llm"
 	"bossapp/internal/store"
@@ -161,8 +162,7 @@ func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.Provid
 		}
 		if normalized := Normalize(text); normalized != "" {
 			final, violations, regenerated, err := enforce(normalized, assessment, provider, system, user, ctx)
-			return Result{Text: final, Assessment: assessment, Violations: violations, Regenerated: regenerated},
-				firstError(err, nil)
+			return Result{Text: final, Assessment: assessment, Violations: violations, Regenerated: regenerated}, err
 		}
 	}
 	return Result{Assessment: assessment}, errors.New("模型没返回正文（可能只输出了推理内容），换一个对话模型或再点一次")
@@ -252,15 +252,6 @@ func enforce(text string, assessment Assessment, provider *store.Provider, syste
 	return second, FindAssertions(second, assessment.Gaps), true, nil
 }
 
-func firstError(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // ---- 生成后加固：差距里的技术栈不许被写成自己的经验 ----
 // 技术名词（C++、Qt、DirectShow、FFmpeg…）：只从差距里抽拉丁字母/数字片段，
 // 纯中文的差距（如"无音视频经验"）无法可靠做字符串校验，交给模型自己遵守。
@@ -281,20 +272,20 @@ func FindAssertions(text string, gaps []string) []string {
 		return []string{}
 	}
 
-	runes := []rune(text)
 	lower := strings.ToLower(text)
+	lowerRunes := []rune(lower)
 	found := make([]string, 0, 3)
 	seen := map[string]bool{}
 
 	for _, gap := range gaps {
 		for _, token := range techToken.FindAllString(gap, -1) {
 			key := strings.ToLower(token)
-			if seen[key] || len([]rune(token)) < 2 {
+			if seen[key] || utf8.RuneCountInString(token) < 2 {
 				continue
 			}
 			seen[key] = true
 
-			if !asserts(text, lower, runes, key) {
+			if !asserts(lower, lowerRunes, key) {
 				continue
 			}
 			found = append(found, token)
@@ -303,32 +294,40 @@ func FindAssertions(text string, gaps []string) []string {
 	return found
 }
 
-func asserts(text, lower string, runes []rune, key string) bool {
-	for offset := 0; ; {
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func asserts(lower string, runes []rune, key string) bool {
+	keyRunes := utf8.RuneCountInString(key)
+	for offset := 0; offset < len(lower); {
 		index := strings.Index(lower[offset:], key)
 		if index < 0 {
 			return false
 		}
 		start := offset + index
+		end := start + len(key)
 
-		// 用字符位置换算成 rune 窗口，避免中英混排时切错
-		runeStart := len([]rune(lower[:start]))
-		from := runeStart - window
-		if from < 0 {
-			from = 0
-		}
-		to := runeStart + len([]rune(key)) + window
-		if to > len(runes) {
-			to = len(runes)
-		}
-		context := string(runes[from:to])
+		// 避免子串误判（如 Go 命中 MongoDB、Qt 命中 MQTT），中文紧邻不受影响
+		beforeAlphaNum := start > 0 && isASCIIAlphaNum(lower[start-1])
+		afterAlphaNum := end < len(lower) && isASCIIAlphaNum(lower[end])
+		if !beforeAlphaNum && !afterAlphaNum {
+			runeStart := utf8.RuneCountInString(lower[:start])
+			from := runeStart - window
+			if from < 0 {
+				from = 0
+			}
+			to := runeStart + keyRunes + window
+			if to > len(runes) {
+				to = len(runes)
+			}
+			context := string(runes[from:to])
 
-		if !negation.MatchString(context) && assertVerb.MatchString(context) {
-			return true
+			if !negation.MatchString(context) && assertVerb.MatchString(context) {
+				return true
+			}
 		}
-		offset = start + len(key)
-		if offset >= len(lower) {
-			return false
-		}
+		offset = end
 	}
+	return false
 }

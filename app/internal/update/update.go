@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,25 +188,24 @@ func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed2
 	}
 
 	for _, artifact := range artifacts {
-		data, err := os.ReadFile(artifact.File)
+		size, digest, err := hashFile(artifact.File)
 		if err != nil {
 			return nil, err
 		}
-		digest := sha256.Sum256(data)
 
 		url := artifact.URL
 		if url == "" {
 			url = filepath.Base(artifact.File)
 		}
 		if baseURL != "" {
-			url = baseURL + "/" + url
+			url = strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(url, "/")
 		}
 
 		out.Artifacts = append(out.Artifacts, manifestArtifact{
 			URL:           url,
 			Filename:      filepath.Base(artifact.File),
 			Filetype:      filetypeOf(artifact.File),
-			Size:          int64(len(data)),
+			Size:          size,
 			Platform:      artifact.Platform,
 			Arch:          artifact.Arch,
 			DigestAlgo:    "sha256",
@@ -216,6 +216,24 @@ func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed2
 	}
 
 	return json.MarshalIndent(out, "", "  ")
+}
+
+func hashFile(path string) (int64, [sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, zero, err
+	}
+	defer file.Close()
+
+	hasher := sha256.New()
+	size, err := io.Copy(hasher, file)
+	if err != nil {
+		return 0, zero, err
+	}
+	var sum [sha256.Size]byte
+	copy(sum[:], hasher.Sum(nil))
+	return size, sum, nil
 }
 
 func filetypeOf(name string) string {

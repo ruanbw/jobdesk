@@ -1,16 +1,18 @@
 package llm
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/openai/openai-go"
+	"github.com/openai/openai-go/shared"
+	"google.golang.org/genai"
 )
 
 type Message struct {
@@ -18,7 +20,7 @@ type Message struct {
 	Content string `json:"content"`
 }
 
-// ChatRequest 描述一次补全调用，三种协议各自翻译成自己的请求体。
+// ChatRequest 描述一次补全调用，由对应官方 SDK 发出请求。
 type ChatRequest struct {
 	Kind        string
 	BaseURL     string
@@ -45,177 +47,134 @@ func Chat(ctx context.Context, req ChatRequest) (string, error) {
 		req.MaxTokens = 800
 	}
 
-	endpoint, headers, body, err := buildChat(req, base)
-	if err != nil {
-		return "", err
-	}
-
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return "", err
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	for key, value := range headers {
-		httpReq.Header.Set(key, value)
-	}
-
-	resp, err := chatHTTPClient.Do(httpReq)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := truncateRunes(strings.TrimSpace(string(raw)), 300)
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
-	}
-
-	return parseChat(req.Kind, raw)
-}
-
-func buildChat(req ChatRequest, base string) (string, map[string]string, any, error) {
 	switch req.Kind {
 	case KindAnthropic:
-		if req.APIKey == "" {
-			return "", nil, nil, errors.New("这个平台需要 API key")
-		}
-		endpoint := base + "/messages"
-		if !strings.HasSuffix(base, "/v1") {
-			endpoint = base + "/v1/messages"
-		}
-		body := map[string]any{
-			"model":       req.Model,
-			"max_tokens":  req.MaxTokens,
-			"messages":    req.Messages,
-			"temperature": req.Temperature,
-		}
-		if req.System != "" {
-			body["system"] = req.System
-		}
-		return endpoint, map[string]string{
-			"x-api-key":         req.APIKey,
-			"anthropic-version": "2023-06-01",
-		}, body, nil
-
+		return chatAnthropic(ctx, req, base)
 	case KindGemini:
-		if req.APIKey == "" {
-			return "", nil, nil, errors.New("Gemini 需要 API key")
-		}
-		parts := make([]map[string]any, 0, len(req.Messages))
-		for _, message := range req.Messages {
-			role := "user"
-			if message.Role == "assistant" {
-				role = "model"
-			}
-			parts = append(parts, map[string]any{"role": role, "parts": []map[string]string{{"text": message.Content}}})
-		}
-		body := map[string]any{
-			"contents": parts,
-			"generationConfig": map[string]any{
-				"maxOutputTokens": req.MaxTokens,
-				"temperature":     req.Temperature,
-			},
-		}
-		if req.System != "" {
-			body["systemInstruction"] = map[string]any{"parts": []map[string]string{{"text": req.System}}}
-		}
-		endpoint := fmt.Sprintf("%s/models/%s:generateContent?key=%s", base, url.PathEscape(req.Model), url.QueryEscape(req.APIKey))
-		return endpoint, nil, body, nil
-
-	default: // OpenAI 兼容
-		headers := map[string]string{}
-		if req.APIKey != "" {
-			headers["Authorization"] = "Bearer " + req.APIKey
-		}
-		messages := make([]Message, 0, len(req.Messages)+1)
-		if req.System != "" {
-			messages = append(messages, Message{Role: "system", Content: req.System})
-		}
-		messages = append(messages, req.Messages...)
-		body := map[string]any{
-			"model":       req.Model,
-			"messages":    messages,
-			"max_tokens":  req.MaxTokens,
-			"temperature": req.Temperature,
-		}
-		return base + "/chat/completions", headers, body, nil
+		return chatGemini(ctx, req, base)
+	default:
+		return chatOpenAI(ctx, req, base)
 	}
 }
 
-func parseChat(kind string, body []byte) (string, error) {
-	// 有些网关会把错误放进 200 响应里
+func chatOpenAI(ctx context.Context, req ChatRequest, base string) (string, error) {
+	client := newOpenAIClient(base, req.APIKey, chatHTTPClient)
+
+	messages := make([]openai.ChatCompletionMessageParamUnion, 0, len(req.Messages)+1)
+	if req.System != "" {
+		messages = append(messages, openai.SystemMessage(req.System))
+	}
+	for _, msg := range req.Messages {
+		if msg.Role == "assistant" {
+			messages = append(messages, openai.AssistantMessage(msg.Content))
+		} else {
+			messages = append(messages, openai.UserMessage(msg.Content))
+		}
+	}
+
+	resp, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
+		Model:       shared.ChatModel(req.Model),
+		Messages:    messages,
+		MaxTokens:   openai.Int(int64(req.MaxTokens)),
+		Temperature: openai.Float(req.Temperature),
+	})
+	if err != nil {
+		return "", formatSDKError(err)
+	}
+	if msg := embeddedErrorMessage(resp.RawJSON()); msg != "" {
+		return "", fmt.Errorf("上游返回错误: %s", msg)
+	}
+	if len(resp.Choices) == 0 {
+		return "", errors.New("响应里没有 choices")
+	}
+	return strings.TrimSpace(resp.Choices[0].Message.Content), nil
+}
+
+func chatAnthropic(ctx context.Context, req ChatRequest, base string) (string, error) {
+	client, err := newAnthropicClient(base, req.APIKey, chatHTTPClient)
+	if err != nil {
+		return "", err
+	}
+
+	messages := make([]anthropic.MessageParam, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		if msg.Role == "assistant" {
+			messages = append(messages, anthropic.NewAssistantMessage(anthropic.NewTextBlock(msg.Content)))
+		} else {
+			messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(msg.Content)))
+		}
+	}
+
+	params := anthropic.MessageNewParams{
+		Model:       anthropic.Model(req.Model),
+		MaxTokens:   int64(req.MaxTokens),
+		Messages:    messages,
+		Temperature: anthropic.Float(req.Temperature),
+	}
+	if req.System != "" {
+		params.System = []anthropic.TextBlockParam{{Text: req.System}}
+	}
+
+	resp, err := client.Messages.New(ctx, params)
+	if err != nil {
+		return "", formatSDKError(err)
+	}
+	if msg := embeddedErrorMessage(resp.RawJSON()); msg != "" {
+		return "", fmt.Errorf("上游返回错误: %s", msg)
+	}
+
+	var builder strings.Builder
+	for _, part := range resp.Content {
+		if part.Type == "text" {
+			builder.WriteString(part.Text)
+		}
+	}
+	return strings.TrimSpace(builder.String()), nil
+}
+
+func chatGemini(ctx context.Context, req ChatRequest, base string) (string, error) {
+	client, err := newGeminiClient(ctx, base, req.APIKey, chatHTTPClient)
+	if err != nil {
+		return "", err
+	}
+
+	contents := make([]*genai.Content, 0, len(req.Messages))
+	for _, msg := range req.Messages {
+		role := genai.Role(genai.RoleUser)
+		if msg.Role == "assistant" {
+			role = genai.RoleModel
+		}
+		contents = append(contents, genai.NewContentFromText(msg.Content, role))
+	}
+
+	temp := float32(req.Temperature)
+	cfg := &genai.GenerateContentConfig{
+		MaxOutputTokens: int32(req.MaxTokens),
+		Temperature:     &temp,
+	}
+	if req.System != "" {
+		cfg.SystemInstruction = genai.NewContentFromText(req.System, genai.RoleUser)
+	}
+
+	resp, err := client.Models.GenerateContent(ctx, req.Model, contents, cfg)
+	if err != nil {
+		return "", formatSDKError(err)
+	}
+	return strings.TrimSpace(resp.Text()), nil
+}
+
+// 有些网关会把错误放进 200 响应里
+func embeddedErrorMessage(raw string) string {
+	if raw == "" {
+		return ""
+	}
 	var failure struct {
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &failure) == nil && failure.Error != nil && failure.Error.Message != "" {
-		return "", fmt.Errorf("上游返回错误: %s", failure.Error.Message)
+	if json.Unmarshal([]byte(raw), &failure) == nil && failure.Error != nil {
+		return failure.Error.Message
 	}
-
-	switch kind {
-	case KindAnthropic:
-		var payload struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return "", err
-		}
-		var builder strings.Builder
-		for _, part := range payload.Content {
-			if part.Type == "text" {
-				builder.WriteString(part.Text)
-			}
-		}
-		return strings.TrimSpace(builder.String()), nil
-
-	case KindGemini:
-		var payload struct {
-			Candidates []struct {
-				Content struct {
-					Parts []struct {
-						Text string `json:"text"`
-					} `json:"parts"`
-				} `json:"content"`
-			} `json:"candidates"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return "", err
-		}
-		var builder strings.Builder
-		for _, candidate := range payload.Candidates {
-			for _, part := range candidate.Content.Parts {
-				builder.WriteString(part.Text)
-			}
-		}
-		return strings.TrimSpace(builder.String()), nil
-
-	default:
-		var payload struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return "", err
-		}
-		if len(payload.Choices) == 0 {
-			return "", errors.New("响应里没有 choices")
-		}
-		return strings.TrimSpace(payload.Choices[0].Message.Content), nil
-	}
+	return ""
 }

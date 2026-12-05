@@ -18,6 +18,7 @@ func TestChatOpenAICompatible(t *testing.T) {
 		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
 		raw, _ := io.ReadAll(r.Body)
 		json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{"content": "你好，看到岗位很匹配。"}}},
 		})
@@ -57,6 +58,7 @@ func TestChatAnthropic(t *testing.T) {
 		gotPath, gotKey, gotVersion = r.URL.Path, r.Header.Get("x-api-key"), r.Header.Get("anthropic-version")
 		raw, _ := io.ReadAll(r.Body)
 		json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"content": []map[string]string{{"type": "text", "text": "您好，我做过类似的系统。"}},
 		})
@@ -76,8 +78,12 @@ func TestChatAnthropic(t *testing.T) {
 	if gotPath != "/v1/messages" || gotKey != "sk-ant" || gotVersion != "2023-06-01" {
 		t.Errorf("path/key/version = %q / %q / %q", gotPath, gotKey, gotVersion)
 	}
-	if gotBody["system"] != "你是求职者" {
-		t.Errorf("system = %v", gotBody["system"])
+	systemBlocks, _ := gotBody["system"].([]any)
+	if len(systemBlocks) != 1 {
+		t.Fatalf("system = %v", gotBody["system"])
+	}
+	if first, _ := systemBlocks[0].(map[string]any); first["text"] != "你是求职者" {
+		t.Errorf("system[0] = %v", first)
 	}
 	if gotBody["max_tokens"] != float64(256) {
 		t.Errorf("max_tokens = %v", gotBody["max_tokens"])
@@ -89,9 +95,14 @@ func TestChatGemini(t *testing.T) {
 	var gotBody map[string]any
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotKey = r.URL.Path, r.URL.Query().Get("key")
+		gotPath = r.URL.Path
+		gotKey = r.Header.Get("x-goog-api-key")
+		if gotKey == "" {
+			gotKey = r.URL.Query().Get("key")
+		}
 		raw, _ := io.ReadAll(r.Body)
 		json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"candidates": []map[string]any{{
 				"content": map[string]any{"parts": []map[string]string{{"text": "您好，我在简历里写了 Go 经验。"}}},
@@ -120,6 +131,7 @@ func TestChatGemini(t *testing.T) {
 
 func TestChatReportsHTTPError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte(`{"error":{"message":"model not found"}}`))
 	}))

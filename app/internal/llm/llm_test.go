@@ -13,6 +13,7 @@ func TestFetchModelsOpenAICompatible(t *testing.T) {
 	var gotPath, gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"data": []map[string]string{{"id": "gpt-4o-mini"}, {"id": "gpt-4o"}, {"id": "gpt-4o"}},
 		})
@@ -40,6 +41,7 @@ func TestFetchModelsAnthropic(t *testing.T) {
 		gotPath = r.URL.Path
 		gotKey = r.Header.Get("x-api-key")
 		gotVersion = r.Header.Get("anthropic-version")
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"data": []map[string]string{{"id": "claude-sonnet-4-5"}},
 		})
@@ -64,7 +66,12 @@ func TestFetchModelsAnthropic(t *testing.T) {
 func TestFetchModelsGemini(t *testing.T) {
 	var gotPath, gotKey string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotKey = r.URL.Path, r.URL.Query().Get("key")
+		gotPath = r.URL.Path
+		gotKey = r.Header.Get("x-goog-api-key")
+		if gotKey == "" {
+			gotKey = r.URL.Query().Get("key")
+		}
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"models": []map[string]string{{"name": "models/gemini-2.5-flash"}, {"name": "models/gemini-2.5-pro"}},
 		})
@@ -85,6 +92,7 @@ func TestFetchModelsGemini(t *testing.T) {
 
 func TestFetchModelsReportsHTTPError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"invalid api key"}`))
 	}))

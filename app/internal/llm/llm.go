@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/anthropics/anthropic-sdk-go"
+	anthropicopt "github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/openai/openai-go"
+	openaiopt "github.com/openai/openai-go/option"
+	"google.golang.org/genai"
 )
 
 // Kind 决定用哪套协议列模型 / 发请求。
@@ -72,126 +76,148 @@ func truncateRunes(s string, max int) string {
 	return string(runes[:max])
 }
 
-// FetchModels 用平台自己的协议拉模型列表。
+func newOpenAIClient(baseURL, apiKey string, httpClient *http.Client) openai.Client {
+	opts := []openaiopt.RequestOption{
+		openaiopt.WithBaseURL(baseURL + "/"),
+		openaiopt.WithHTTPClient(httpClient),
+		openaiopt.WithMaxRetries(0),
+	}
+	if apiKey != "" {
+		opts = append(opts, openaiopt.WithAPIKey(apiKey))
+	} else {
+		opts = append(opts, openaiopt.WithAPIKey(""), openaiopt.WithHeaderDel("Authorization"))
+	}
+	return openai.NewClient(opts...)
+}
+
+func newAnthropicClient(baseURL, apiKey string, httpClient *http.Client) (anthropic.Client, error) {
+	if apiKey == "" {
+		return anthropic.Client{}, errors.New("这个平台需要 API key")
+	}
+	// anthropic-sdk-go 内部会自动拼 /v1/messages、/v1/models
+	root := strings.TrimSuffix(baseURL, "/v1")
+	return anthropic.NewClient(
+		anthropicopt.WithBaseURL(root),
+		anthropicopt.WithAPIKey(apiKey),
+		anthropicopt.WithHTTPClient(httpClient),
+		anthropicopt.WithMaxRetries(0),
+	), nil
+}
+
+func newGeminiClient(ctx context.Context, baseURL, apiKey string, httpClient *http.Client) (*genai.Client, error) {
+	if apiKey == "" {
+		return nil, errors.New("Gemini 需要 API key")
+	}
+	root, apiVersion := splitGeminiBaseURL(baseURL)
+	return genai.NewClient(ctx, &genai.ClientConfig{
+		APIKey:     apiKey,
+		Backend:    genai.BackendGeminiAPI,
+		HTTPClient: httpClient,
+		HTTPOptions: genai.HTTPOptions{
+			BaseURL:    root,
+			APIVersion: apiVersion,
+		},
+	})
+}
+
+func splitGeminiBaseURL(base string) (rootURL, apiVersion string) {
+	for _, ver := range []string{"v1beta", "v1alpha", "v1"} {
+		suffix := "/" + ver
+		if strings.HasSuffix(base, suffix) {
+			return strings.TrimSuffix(base, suffix), ver
+		}
+	}
+	return base, "v1beta"
+}
+
+func formatSDKError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var openAIErr *openai.Error
+	if errors.As(err, &openAIErr) && openAIErr.StatusCode > 0 {
+		msg := strings.TrimSpace(openAIErr.RawJSON())
+		if msg == "" {
+			msg = openAIErr.Message
+		}
+		return fmt.Errorf("HTTP %d: %s", openAIErr.StatusCode, truncateRunes(msg, 300))
+	}
+	var anthropicErr *anthropic.Error
+	if errors.As(err, &anthropicErr) && anthropicErr.StatusCode > 0 {
+		msg := strings.TrimSpace(anthropicErr.RawJSON())
+		if msg == "" {
+			msg = anthropicErr.Error()
+		}
+		return fmt.Errorf("HTTP %d: %s", anthropicErr.StatusCode, truncateRunes(msg, 300))
+	}
+	var genaiErr genai.APIError
+	if errors.As(err, &genaiErr) && genaiErr.Code > 0 {
+		return fmt.Errorf("HTTP %d: %s", genaiErr.Code, truncateRunes(strings.TrimSpace(genaiErr.Message), 300))
+	}
+	return err
+}
+
+// FetchModels 用平台对应的官方 SDK 拉取模型列表。
 func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		return nil, errors.New("base URL 不能为空")
 	}
 
-	endpoint, headers, err := request(kind, base, apiKey)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := fetchHTTPClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := truncateRunes(strings.TrimSpace(string(body)), 300)
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
-	}
-
-	models, err := parse(kind, body)
-	if err != nil {
-		return nil, err
-	}
-	// 生图/视频/语音/向量模型不能对话，直接过滤
-	return FilterChatModels(models), nil
-}
-
-func request(kind, base, apiKey string) (string, map[string]string, error) {
+	var ids []string
 	switch kind {
 	case KindAnthropic:
-		if apiKey == "" {
-			return "", nil, errors.New("这个平台需要 API key")
-		}
-		endpoint := base + "/models"
-		if !strings.HasSuffix(base, "/v1") {
-			endpoint = base + "/v1/models"
-		}
-		return endpoint, map[string]string{
-			"x-api-key":         apiKey,
-			"anthropic-version": "2023-06-01",
-		}, nil
-
-	case KindGemini:
-		if apiKey == "" {
-			return "", nil, errors.New("Gemini 需要 API key")
-		}
-		return base + "/models?key=" + url.QueryEscape(apiKey), nil, nil
-
-	default: // OpenAI 兼容
-		headers := map[string]string{}
-		if apiKey != "" {
-			headers["Authorization"] = "Bearer " + apiKey
-		}
-		return base + "/models", headers, nil
-	}
-}
-
-func parse(kind string, body []byte) ([]string, error) {
-	if kind == KindGemini {
-		var payload struct {
-			Models []struct {
-				Name        string `json:"name"`
-				DisplayName string `json:"displayName"`
-			} `json:"models"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
+		client, err := newAnthropicClient(base, apiKey, fetchHTTPClient)
+		if err != nil {
 			return nil, err
 		}
-		ids := make([]string, 0, len(payload.Models))
-		for _, model := range payload.Models {
+		page, err := client.Models.List(ctx, anthropic.ModelListParams{})
+		if err != nil {
+			return nil, formatSDKError(err)
+		}
+		ids = make([]string, 0, len(page.Data))
+		for _, model := range page.Data {
+			if model.ID != "" {
+				ids = append(ids, model.ID)
+			}
+		}
+
+	case KindGemini:
+		client, err := newGeminiClient(ctx, base, apiKey, fetchHTTPClient)
+		if err != nil {
+			return nil, err
+		}
+		page, err := client.Models.List(ctx, nil)
+		if err != nil {
+			return nil, formatSDKError(err)
+		}
+		ids = make([]string, 0, len(page.Items))
+		for _, model := range page.Items {
 			id := strings.TrimPrefix(model.Name, "models/")
 			if id != "" {
 				ids = append(ids, id)
 			}
 		}
-		return sortUnique(ids), nil
-	}
 
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(payload.Data))
-	for _, model := range payload.Data {
-		if model.ID != "" {
-			ids = append(ids, model.ID)
+	default: // OpenAI 兼容
+		client := newOpenAIClient(base, apiKey, fetchHTTPClient)
+		page, err := client.Models.List(ctx)
+		if err != nil {
+			return nil, formatSDKError(err)
+		}
+		ids = make([]string, 0, len(page.Data))
+		for _, model := range page.Data {
+			if model.ID != "" {
+				ids = append(ids, model.ID)
+			}
 		}
 	}
-	return sortUnique(ids), nil
+
+	// 生图/视频/语音/向量模型不能对话，直接过滤
+	return FilterChatModels(sortUnique(ids)), nil
 }
 
 func sortUnique(ids []string) []string {
-	seen := make(map[string]bool, len(ids))
-	out := ids[:0]
-	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }

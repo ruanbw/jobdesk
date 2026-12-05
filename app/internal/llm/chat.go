@@ -30,6 +30,8 @@ type ChatRequest struct {
 	Temperature float64
 }
 
+var chatHTTPClient = &http.Client{Timeout: 90 * time.Second}
+
 // Chat 发一次对话补全，返回纯文本。
 func Chat(ctx context.Context, req ChatRequest) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
@@ -62,8 +64,7 @@ func Chat(ctx context.Context, req ChatRequest) (string, error) {
 		httpReq.Header.Set(key, value)
 	}
 
-	client := &http.Client{Timeout: 90 * time.Second}
-	resp, err := client.Do(httpReq)
+	resp, err := chatHTTPClient.Do(httpReq)
 	if err != nil {
 		return "", err
 	}
@@ -74,10 +75,7 @@ func Chat(ctx context.Context, req ChatRequest) (string, error) {
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := strings.TrimSpace(string(raw))
-		if len(snippet) > 300 {
-			snippet = snippet[:300]
-		}
+		snippet := truncateRunes(strings.TrimSpace(string(raw)), 300)
 		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
 	}
 
@@ -95,9 +93,10 @@ func buildChat(req ChatRequest, base string) (string, map[string]string, any, er
 			endpoint = base + "/v1/messages"
 		}
 		body := map[string]any{
-			"model":      req.Model,
-			"max_tokens": req.MaxTokens,
-			"messages":   req.Messages,
+			"model":       req.Model,
+			"max_tokens":  req.MaxTokens,
+			"messages":    req.Messages,
+			"temperature": req.Temperature,
 		}
 		if req.System != "" {
 			body["system"] = req.System
@@ -120,8 +119,11 @@ func buildChat(req ChatRequest, base string) (string, map[string]string, any, er
 			parts = append(parts, map[string]any{"role": role, "parts": []map[string]string{{"text": message.Content}}})
 		}
 		body := map[string]any{
-			"contents":         parts,
-			"generationConfig": map[string]any{"maxOutputTokens": req.MaxTokens},
+			"contents": parts,
+			"generationConfig": map[string]any{
+				"maxOutputTokens": req.MaxTokens,
+				"temperature":     req.Temperature,
+			},
 		}
 		if req.System != "" {
 			body["systemInstruction"] = map[string]any{"parts": []map[string]string{{"text": req.System}}}

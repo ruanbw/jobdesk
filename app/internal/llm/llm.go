@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -40,14 +41,21 @@ type catalog struct {
 //go:embed catalog.json
 var catalogFS embed.FS
 
+var (
+	catalogOnce     sync.Once
+	cachedCatalog   catalog
+	fetchHTTPClient = &http.Client{Timeout: 20 * time.Second}
+)
+
 func loadCatalog() catalog {
-	var c catalog
-	data, err := catalogFS.ReadFile("catalog.json")
-	if err != nil {
-		return c
-	}
-	_ = json.Unmarshal(data, &c)
-	return c
+	catalogOnce.Do(func() {
+		data, err := catalogFS.ReadFile("catalog.json")
+		if err != nil {
+			return
+		}
+		_ = json.Unmarshal(data, &cachedCatalog)
+	})
+	return cachedCatalog
 }
 
 // Presets 返回内置平台目录（已按常用程度排序）。
@@ -55,6 +63,14 @@ func Presets() []Preset { return loadCatalog().Providers }
 
 // CatalogSyncedAt 返回目录同步日期。
 func CatalogSyncedAt() string { return loadCatalog().SyncedAt }
+
+func truncateRunes(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max])
+}
 
 // FetchModels 用平台自己的协议拉模型列表。
 func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, error) {
@@ -76,8 +92,7 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		req.Header.Set(key, value)
 	}
 
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := fetchHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -88,10 +103,7 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := strings.TrimSpace(string(body))
-		if len(snippet) > 300 {
-			snippet = snippet[:300]
-		}
+		snippet := truncateRunes(strings.TrimSpace(string(body)), 300)
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
 	}
 

@@ -1,23 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
-import Agent from './Agent'
 import Chat from './Chat'
-import Models from './Models'
-import UpdateCard from './UpdateCard'
+import Settings from './Settings'
 import { Badge, Notice } from './ui'
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import type { Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 
-type Tab = 'jobs' | 'resume' | 'chat' | 'models' | 'agent' | 'connect'
+type Tab = 'jobs' | 'resume' | 'chat' | 'settings'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'jobs', label: '岗位' },
   { key: 'resume', label: '简历' },
   { key: 'chat', label: '聊天' },
-  { key: 'models', label: '模型' },
-  { key: 'agent', label: 'Agent' },
-  { key: 'connect', label: '接入' },
+  { key: 'settings', label: '设置' },
 ]
 
 function formatTime(ts: number) {
@@ -163,25 +159,7 @@ export default function App() {
       )}
 
       {tab === 'chat' && <Chat />}
-      {tab === 'models' && <Models />}
-      {tab === 'agent' && <Agent />}
-
-      {tab === 'connect' && (
-        <div className="flex flex-col gap-3.5 overflow-y-auto px-6 pb-8 pt-5">
-          <h2 className="text-xl font-semibold leading-snug">扩展接入信息</h2>
-          <p className="text-[13px] text-muted">
-            扩展默认连 http://127.0.0.1:7382，不需要 token；对不上时改扩展选项里的地址。
-          </p>
-          <UpdateCard />
-
-          <dl className="grid grid-cols-[110px_1fr] gap-x-4 gap-y-2 text-[13px]">
-            <dt className="text-muted">接口地址</dt>
-            <dd>{connection.baseUrl}</dd>
-            <dt className="text-muted">数据库</dt>
-            <dd className="break-all font-mono text-[12.5px]">{connection.dbPath}</dd>
-          </dl>
-        </div>
-      )}
+      {tab === 'settings' && <Settings connection={connection} />}
     </div>
   )
 }

@@ -24,3 +24,9 @@ web-ext.config.ts
 *.njsproj
 *.sln
 *.sw?
+
+# Go / Wails app
+app/bin
+app/frontend/node_modules
+app/frontend/dist
+app/frontend/bindings

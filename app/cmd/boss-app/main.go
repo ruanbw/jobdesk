@@ -1,0 +1,65 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"bossapp/internal/api"
+	"bossapp/internal/config"
+	"bossapp/internal/store"
+)
+
+func main() {
+	port := flag.Int("port", 7382, "本机 API 监听端口")
+	flag.Parse()
+
+	cfg, err := config.Load(*port)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	st, err := store.Open(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.Prune(time.Now()); err != nil {
+		log.Printf("清理旧数据失败: %v", err)
+	}
+
+	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", cfg.Port))
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           api.New(st),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+		<-stop
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("关闭服务失败: %v", err)
+		}
+	}()
+
+	log.Printf("boss-app 已启动")
+	log.Printf("  API:   http://%s", addr)
+	log.Printf("  DB:    %s", cfg.DBPath)
+
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("HTTP 服务异常退出: %v", err)
+	}
+}

@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"bossapp/internal/api"
+	"bossapp/internal/config"
+	"bossapp/internal/store"
+)
+
+//go:embed all:frontend/dist
+var assets embed.FS
+
+//go:embed build/appicon.png
+var appIcon []byte
+
+// DataService 直接读同一个 SQLite，窗口里不留第二套数据来源
+type DataService struct {
+	store *store.Store
+	cfg   *config.Config
+}
+
+func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
+
+func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
+
+// Connection 给前端展示扩展该怎么配
+func (d *DataService) Connection() map[string]string {
+	return map[string]string{
+		"baseUrl": "http://127.0.0.1:" + strconv.Itoa(d.cfg.Port),
+		"dbPath":  d.cfg.DBPath,
+	}
+}
+
+func main() {
+	cfg, err := config.Load(7382)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	st, err := store.Open(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("打开数据库失败: %v", err)
+	}
+	defer st.Close()
+	if err := st.Prune(time.Now()); err != nil {
+		log.Printf("清理旧数据失败: %v", err)
+	}
+
+	// 扩展用的本机 API：和窗口共用同一个 store
+	srv := &http.Server{
+		Addr:              net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
+		Handler:           api.New(st),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("API 服务退出: %v", err)
+		}
+	}()
+
+	app := application.New(application.Options{
+		Name:        "boss",
+		Description: "BOSS 岗位与简历本地库",
+		Services: []application.Service{
+			application.NewService(&DataService{store: st, cfg: cfg}),
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			// 关窗不退出，收进托盘继续接收扩展数据
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+	})
+
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "boss",
+		Width:            1100,
+		Height:           780,
+		BackgroundColour: application.NewRGB(22, 24, 29),
+		URL:              "/",
+		Mac: application.MacWindow{
+			InvisibleTitleBarHeight: 40,
+			Backdrop:                application.MacBackdropTranslucent,
+			TitleBar:                application.MacTitleBarHiddenInset,
+		},
+	})
+
+	window.OnWindowEvent(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		window.Hide()
+	})
+
+	tray := app.SystemTray.New()
+	tray.SetIcon(appIcon)
+	tray.SetTooltip("boss")
+	trayMenu := application.NewMenu()
+	trayMenu.Add("显示窗口").OnClick(func(*application.Context) {
+		window.Show()
+		window.Focus()
+	})
+	trayMenu.Add("退出").OnClick(func(*application.Context) { app.Quit() })
+	tray.SetMenu(trayMenu)
+	tray.AttachWindow(window)
+
+	if err := app.Run(); err != nil {
+		log.Printf("退出: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}

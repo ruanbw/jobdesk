@@ -17,7 +17,7 @@ func newTestService(t *testing.T) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st, "runtime", t.TempDir(), func(string, any) {})
+	return New(st, "runtime", t.TempDir(), t.TempDir(), func(string, any) {})
 }
 
 func TestAgentInfoCreatesDirsAndDefaultMCP(t *testing.T) {
@@ -101,7 +101,7 @@ func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := New(st, "runtime", dataDir, func(string, any) {})
+	svc := New(st, "runtime", dataDir, t.TempDir(), func(string, any) {})
 	if err := svc.writeModels(); err != nil {
 		t.Fatalf("writeModels: %v", err)
 	}

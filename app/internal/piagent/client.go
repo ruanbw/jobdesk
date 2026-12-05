@@ -22,6 +22,7 @@ type Options struct {
 	Provider   string
 	Model      string
 	System     string // 自定义系统提示词（空则用 pi 默认）
+	SessionID  string // 固定会话 id：重启进程也能接上同一份历史
 	Tools      string // 只读白名单，例如 "read,grep,find,ls"
 	OnEvent    func(Event)
 	OnExit     func(error)
@@ -91,6 +92,9 @@ func Start(opts Options) (*Client, error) {
 		"--session-dir", opts.SessionDir,
 		"--provider", opts.Provider,
 		"--model", opts.Model,
+	}
+	if opts.SessionID != "" {
+		args = append(args, "--session-id", opts.SessionID)
 	}
 	if opts.System != "" {
 		args = append(args, "--system-prompt", opts.System)

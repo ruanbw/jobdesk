@@ -42,7 +42,7 @@ func TestChatRoundTrip(t *testing.T) {
 	}
 
 	events := make(chan string, 500)
-	svc := New(st, runtimeDir, t.TempDir(), func(name string, payload any) {
+	svc := New(st, runtimeDir, t.TempDir(), t.TempDir(), func(name string, payload any) {
 		if name != "chat:event" {
 			return
 		}

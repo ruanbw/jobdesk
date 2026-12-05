@@ -233,7 +233,12 @@ func main() {
 
 	var appRef *application.App
 
-	chatService := chat.New(st, runtime, cfg.Dir, nil)
+	home, _ := os.UserHomeDir()
+	workspace := filepath.Join(home, ".boss")
+	_ = os.MkdirAll(filepath.Join(workspace, "conversations"), 0o755)
+	_ = os.MkdirAll(filepath.Join(workspace, "sessions"), 0o755)
+
+	chatService := chat.New(st, runtime, cfg.Dir, workspace, nil)
 
 	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {

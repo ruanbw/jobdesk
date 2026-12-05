@@ -29,17 +29,30 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 // Service 管聊天会话与它们背后的 pi 子进程。
 // emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
 type Service struct {
-	store   *store.Store
-	runtime string // app/runtime：bun + pi
-	dataDir string // app 数据目录
-	emit    func(event string, payload any)
+	store     *store.Store
+	runtime   string // app/runtime：bun + pi
+	dataDir   string // app 数据目录（pi-agent 配置：models.json / skills / mcp.json）
+	workspace string // 聊天工作区：~/.boss
+	emit      func(event string, payload any)
 
 	mu      sync.Mutex
 	clients map[string]*piagent.Client
 }
 
-func New(st *store.Store, runtimeDir, dataDir string, emit func(string, any)) *Service {
-	return &Service{store: st, runtime: runtimeDir, dataDir: dataDir, emit: emit, clients: map[string]*piagent.Client{}}
+func New(st *store.Store, runtimeDir, dataDir, workspace string, emit func(string, any)) *Service {
+	return &Service{
+		store:     st,
+		runtime:   runtimeDir,
+		dataDir:   dataDir,
+		workspace: workspace,
+		emit:      emit,
+		clients:   map[string]*piagent.Client{},
+	}
+}
+
+// ConversationDir 是某个会话的工作目录：~/.boss/conversations/<id>
+func (s *Service) ConversationDir(id string) string {
+	return filepath.Join(s.workspace, "conversations", id)
 }
 
 // SetEmitter 由宿主在 app 创建后注入（Wails 事件推送）。
@@ -143,8 +156,13 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	if err := piagent.EnsureAgentDir(agentDir); err != nil {
 		return nil, err
 	}
-	sessionDir := filepath.Join(s.dataDir, "pi-sessions")
+	sessionDir := filepath.Join(s.workspace, "sessions")
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		return nil, err
+	}
+	// 每个会话一个独立工作目录，agent 只能在这里看到文件
+	conversationDir := s.ConversationDir(id)
+	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
 		return nil, err
 	}
 
@@ -155,7 +173,8 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		Entry:      entry,
 		AgentDir:   agentDir,
 		SessionDir: sessionDir,
-		Cwd:        s.dataDir,
+		SessionID:  id,
+		Cwd:        conversationDir,
 		Provider:   "boss",
 		Model:      s.defaultModel(),
 		System:     prompt,

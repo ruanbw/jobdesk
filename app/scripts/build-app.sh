@@ -15,6 +15,12 @@ case "$ARCH" in
 esac
 
 APP_NAME="boss"
+VERSION="${VERSION:-0.1.0}"
+UPDATE_PUBKEY="${UPDATE_PUBKEY:-}"
+LDFLAGS="-w -s -X main.version=${VERSION}"
+if [ -n "$UPDATE_PUBKEY" ]; then
+  LDFLAGS="$LDFLAGS -X main.updatePublicKey=${UPDATE_PUBKEY}"
+fi
 OUT="dist/${APP_NAME}.app"
 
 echo "==> 1/4 运行时（bun + pi）"
@@ -26,10 +32,10 @@ echo "==> 2/4 前端"
 echo "==> 3/4 Go 二进制 (${GOARCH})"
 # wails 的 macOS 后端需要 cgo；跨架构时用 clang 指定目标架构
 if [ "${GOARCH}" = "$(go env GOHOSTARCH)" ]; then
-  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="-w -s" -o /tmp/boss-bin .
+  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/boss-bin .
 else
   CGO_ENABLED=1 GOARCH="${GOARCH}" CC="clang -arch ${ARCH}" \
-    go build -tags production -trimpath -ldflags="-w -s" -o /tmp/boss-bin .
+    go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/boss-bin .
 fi
 
 echo "==> 4/4 组装 .app"
@@ -52,7 +58,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>$APP_NAME</string>
   <key>CFBundleIconFile</key><string>appicon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>

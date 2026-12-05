@@ -23,6 +23,14 @@ import (
 	"bossapp/internal/greet"
 	"bossapp/internal/llm"
 	"bossapp/internal/store"
+	"bossapp/internal/update"
+)
+
+// 编译期注入：-X main.version=... -X main.updatePublicKey=...
+var (
+	version         = "0.1.0"
+	updatePublicKey = "" // ed25519 公钥（base64），为空时只校验 sha256
+	updateManifest  = "https://raw.githubusercontent.com/ruanbw/boss/main/updates/latest.json"
 )
 
 //go:embed all:frontend/dist
@@ -51,6 +59,35 @@ func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, 
 			Description: job.Description,
 		})
 	}
+}
+
+// UpdateAPI 是给前端的更新接口
+type UpdateAPI struct {
+	service *update.Service
+	version string
+}
+
+func (u *UpdateAPI) Version() string { return u.version }
+
+func (u *UpdateAPI) Check() (update.Info, error) {
+	if u.service == nil {
+		return update.Info{Current: u.version}, errors.New("更新功能未启用")
+	}
+	return u.service.Check(context.Background())
+}
+
+func (u *UpdateAPI) Install() error {
+	if u.service == nil {
+		return errors.New("更新功能未启用")
+	}
+	return u.service.Install(context.Background())
+}
+
+func (u *UpdateAPI) State() string {
+	if u.service == nil {
+		return "unconfigured"
+	}
+	return u.service.State()
 }
 
 // ChatAPI 是给前端的聊天接口，只暴露需要的方法
@@ -151,14 +188,35 @@ func main() {
 		}
 	}()
 
-	runtime := runtimeDir()
+	bundled := bundledRuntimeDir()
+	runtime := runtimeDir(cfg.Dir, bundled)
+	if err := ensureRuntime(cfg.Dir, bundled); err != nil {
+		log.Printf("警告：准备运行时失败: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(runtime, "bun")); err != nil {
-		log.Printf("警告：找不到打包的运行时（%s），聊天功能不可用", runtime)
+		log.Printf("警告：找不到运行时（%s），聊天功能不可用", runtime)
 	} else {
 		log.Printf("运行时: %s", runtime)
 	}
 
+	var appRef *application.App
+
 	chatService := chat.New(st, runtime, cfg.Dir, nil)
+
+	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
+		func(name string, payload any) {
+			if appRef != nil {
+				appRef.Event.Emit(name, payload)
+			}
+		},
+		func() {
+			if appRef != nil {
+				appRef.Quit()
+			}
+		})
+	if err != nil {
+		log.Printf("更新功能不可用: %v", err)
+	}
 
 	app := application.New(application.Options{
 		Name:        "boss",
@@ -166,6 +224,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&DataService{store: st, cfg: cfg}),
 			application.NewService(&ChatAPI{service: chatService}),
+			application.NewService(&UpdateAPI{service: updateService, version: version}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -176,9 +235,34 @@ func main() {
 		},
 	})
 
+	appRef = app
 	chatService.SetEmitter(func(event string, payload any) {
 		app.Event.Emit(event, payload)
 	})
+
+	// 本地验证/调试用：BOSS_UPDATE_AUTOCHECK=1 时启动即检查并安装
+	if os.Getenv("BOSS_UPDATE_AUTOCHECK") == "1" && updateService != nil {
+		go func() {
+			info, err := updateService.Check(context.Background())
+			if err != nil {
+				log.Printf("自动检查更新失败: %v", err)
+				return
+			}
+			if !info.Available {
+				log.Printf("已是最新版本 %s", info.Current)
+				return
+			}
+			log.Printf("发现新版本 %s，开始安装", info.Latest)
+			if err := updateService.Install(context.Background()); err != nil {
+				log.Printf("安装失败: %v", err)
+				return
+			}
+			log.Printf("安装完成，重启应用")
+			if err := updateService.Restart(context.Background()); err != nil {
+				log.Printf("重启失败: %v", err)
+			}
+		}()
+	}
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "boss",
@@ -219,8 +303,8 @@ func main() {
 	_ = srv.Shutdown(ctx)
 }
 
-// runtimeDir 找随 app 打包的 bun + pi：优先环境变量，其次 exe 同级/上一级
-func runtimeDir() string {
+// bundledRuntimeDir 找随 app 打包的运行时：优先环境变量，其次 exe 同级/上一级
+func bundledRuntimeDir() string {
 	if dir := os.Getenv("BOSS_RUNTIME_DIR"); dir != "" {
 		return dir
 	}
@@ -239,4 +323,66 @@ func runtimeDir() string {
 		}
 	}
 	return filepath.Join(base, "runtime")
+}
+
+// runtimeDir 运行时优先用 app data 里的副本（更新只替换 .app，不动这里）
+func runtimeDir(appData, bundled string) string {
+	installed := filepath.Join(appData, "runtime")
+	if _, err := os.Stat(filepath.Join(installed, "bun")); err == nil {
+		return installed
+	}
+	return bundled
+}
+
+// ensureRuntime 首次启动把 bundle 里的运行时复制到 app data，供增量更新复用
+func ensureRuntime(appData, bundled string) error {
+	installed := filepath.Join(appData, "runtime")
+	if _, err := os.Stat(filepath.Join(installed, ".ready")); err == nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(bundled, "bun")); err != nil {
+		return nil // 薄包里没有运行时，等更新流程补齐
+	}
+	if err := os.RemoveAll(installed); err != nil {
+		return err
+	}
+	if err := copyTree(bundled, installed); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(installed, ".ready"), []byte(version), 0o644)
+}
+
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if info.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+		return os.WriteFile(target, data, mode)
+	})
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

@@ -626,3 +626,20 @@ button.small {
   border-radius: 8px;
   resize: vertical;
 }
+
+/* ---------- 版本与更新 ---------- */
+
+.update {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.update h2 {
+  font-size: 15px;
+  font-weight: 650;
+}

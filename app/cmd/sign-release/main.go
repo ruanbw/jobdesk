@@ -1,0 +1,123 @@
+// sign-release 生成更新清单（含 sha256 + ed25519 签名），也负责生成密钥对。
+//
+// 生成密钥（一次）：
+//   go run ./cmd/sign-release -genkey dist/keys
+//
+// 生成清单：
+//   go run ./cmd/sign-release -key dist/keys/signing.key -version 0.2.0 \
+//     -base-url https://github.com/ruanbw/boss/releases/download/v0.2.0 \
+//     -out dist/release/latest.json \
+//     darwin/amd64/dist/release/boss_0.2.0_darwin_x86_64.zip \
+//     darwin/arm64/dist/release/boss_0.2.0_darwin_arm64.zip
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"bossapp/internal/update"
+)
+
+func main() {
+	genkey := flag.String("genkey", "", "生成密钥对到该目录")
+	keyPath := flag.String("key", "", "ed25519 私钥（PKCS8 PEM）")
+	version := flag.String("version", "", "版本号，例如 0.2.0")
+	notes := flag.String("notes", "", "更新说明")
+	baseURL := flag.String("base-url", "", "产物下载地址前缀")
+	out := flag.String("out", "latest.json", "清单输出路径")
+	flag.Parse()
+
+	if *genkey != "" {
+		if err := generateKeypair(*genkey); err != nil {
+			fmt.Fprintln(os.Stderr, "生成密钥失败:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *keyPath == "" || *version == "" || flag.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "用法: sign-release -key <pem> -version <ver> [-base-url URL] [-notes 文本] -out latest.json platform/arch/file...")
+		os.Exit(2)
+	}
+
+	key, err := loadKey(*keyPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "读取私钥失败:", err)
+		os.Exit(1)
+	}
+
+	artifacts := make([]update.Artifact, 0, flag.NArg())
+	for _, arg := range flag.Args() {
+		parts := strings.SplitN(arg, "/", 3)
+		if len(parts) != 3 {
+			fmt.Fprintf(os.Stderr, "产物参数应为 platform/arch/file，收到 %q\n", arg)
+			os.Exit(2)
+		}
+		artifacts = append(artifacts, update.Artifact{Platform: parts[0], Arch: parts[1], File: parts[2]})
+	}
+
+	manifest, err := update.BuildManifest(*version, *notes, *baseURL, artifacts, key)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "生成清单失败:", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(*out, append(manifest, '\n'), 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "写入清单失败:", err)
+		os.Exit(1)
+	}
+	fmt.Printf("已写入 %s（%d 个产物）\n", *out, len(artifacts))
+}
+
+func generateKeypair(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	encoded, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		return err
+	}
+	keyPath := filepath.Join(dir, "signing.key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), 0o600); err != nil {
+		return err
+	}
+
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	if err := os.WriteFile(filepath.Join(dir, "signing.pub"), []byte(pubB64+"\n"), 0o644); err != nil {
+		return err
+	}
+
+	fmt.Printf("私钥: %s（保密，放进 CI secret）\n公钥: %s\n", keyPath, pubB64)
+	return nil
+}
+
+func loadKey(path string) (ed25519.PrivateKey, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return nil, fmt.Errorf("不是 PEM 文件")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := parsed.(ed25519.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("不是 ed25519 私钥")
+	}
+	return key, nil
+}

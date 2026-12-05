@@ -4,6 +4,7 @@ import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
 import Agent from './Agent'
 import Chat from './Chat'
 import Models from './Models'
+import UpdateCard from './UpdateCard'
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import type { Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 
@@ -146,6 +147,8 @@ export default function App() {
         <div className="connect">
           <h2>扩展接入信息</h2>
           <p className="hint">扩展默认连 http://127.0.0.1:7382，不需要 token；对不上时改扩展选项里的地址。</p>
+          <UpdateCard />
+
           <dl>
             <dt>接口地址</dt>
             <dd>{connection.baseUrl}</dd>

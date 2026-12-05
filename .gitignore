@@ -36,3 +36,8 @@ app/runtime
 
 # 打包产物
 app/dist
+
+# 发布产物与签名密钥
+app/dist
+updates/*.zip
+app/sign-release

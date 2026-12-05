@@ -22,16 +22,14 @@ for ARCH in $ARCHS; do
   echo "==> 构建 darwin/$ARCH"
   ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh >/dev/null
 
+  # --norsrc：不加这个，zip 里会有 ._* AppleDouble 条目，解压后破坏 codesign 封印，
+  # updater 会判定 "bundle failed signature verification" 并回滚
   # 首次安装包（含 runtime）
-  (cd dist && ditto -c -k --keepParent boss.app "$ROOT/$OUT/boss_${VERSION}_darwin_${ARCH}_full.zip")
+  (cd dist && ditto -c -k --norsrc --keepParent boss.app "$ROOT/$OUT/boss_${VERSION}_darwin_${ARCH}_full.zip")
 
-  # 增量包（不含 runtime，更新时用它）
-  rm -rf "$OUT/boss.app"
-  cp -R dist/boss.app "$OUT/boss.app"
-  rm -rf "$OUT/boss.app/Contents/Resources/runtime"
-  codesign --force --deep --sign - "$OUT/boss.app" >/dev/null 2>&1 || true
-  (cd "$OUT" && ditto -c -k --keepParent boss.app "boss_${VERSION}_darwin_${ARCH}.zip")
-  rm -rf "$OUT/boss.app"
+  # 增量包（不含 runtime）：单独构建，签名覆盖最终内容
+  THIN=1 ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh >/dev/null
+  (cd dist && ditto -c -k --norsrc --keepParent boss.app "$ROOT/$OUT/boss_${VERSION}_darwin_${ARCH}.zip")
 done
 
 echo "==> 生成更新清单"

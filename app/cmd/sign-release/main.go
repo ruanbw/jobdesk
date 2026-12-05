@@ -1,14 +1,16 @@
 // sign-release 生成更新清单（含 sha256 + ed25519 签名），也负责生成密钥对。
 //
 // 生成密钥（一次）：
-//   go run ./cmd/sign-release -genkey dist/keys
+//
+//	go run ./cmd/sign-release -genkey dist/keys
 //
 // 生成清单：
-//   go run ./cmd/sign-release -key dist/keys/signing.key -version 0.2.0 \
-//     -base-url https://github.com/ruanbw/boss/releases/download/v0.2.0 \
-//     -out dist/release/latest.json \
-//     darwin/amd64/dist/release/boss_0.2.0_darwin_x86_64.zip \
-//     darwin/arm64/dist/release/boss_0.2.0_darwin_arm64.zip
+//
+//	go run ./cmd/sign-release -key dist/keys/signing.key -version 0.2.0 \
+//	  -base-url https://github.com/ruanbw/boss/releases/download/v0.2.0 \
+//	  -out dist/release/latest.json \
+//	  darwin/amd64/dist/release/boss_0.2.0_darwin_x86_64.zip \
+//	  darwin/arm64/dist/release/boss_0.2.0_darwin_arm64.zip
 package main
 
 import (

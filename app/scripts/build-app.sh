@@ -42,9 +42,13 @@ echo "==> 4/4 组装 .app"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp /tmp/boss-bin "$OUT/Contents/MacOS/$APP_NAME"
-mkdir -p "$OUT/Contents/Resources/runtime"
-cp -R runtime/pi "$OUT/Contents/Resources/runtime/pi"
-cp "runtime/bun-$ARCH" "$OUT/Contents/Resources/runtime/bun"
+if [ "${THIN:-0}" = "1" ]; then
+  echo "    （thin 包：不打包 runtime）"
+else
+  mkdir -p "$OUT/Contents/Resources/runtime"
+  cp -R runtime/pi "$OUT/Contents/Resources/runtime/pi"
+  cp "runtime/bun-$ARCH" "$OUT/Contents/Resources/runtime/bun"
+fi
 cp build/appicon.png "$OUT/Contents/Resources/appicon.png"
 
 cat > "$OUT/Contents/Info.plist" <<PLIST
@@ -67,7 +71,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 PLIST
 
 # 内嵌的 bun 必须可执行，且整个包要 ad-hoc 签名才能在本机直接双击运行
-chmod +x "$OUT/Contents/MacOS/$APP_NAME" "$OUT/Contents/Resources/runtime/bun"
+chmod +x "$OUT/Contents/MacOS/$APP_NAME"
+[ "${THIN:-0}" = "1" ] || chmod +x "$OUT/Contents/Resources/runtime/bun"
 codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "warning: codesign 失败（仍可本机运行）"
 
 echo "done: $OUT ($(du -sh "$OUT" | cut -f1))"

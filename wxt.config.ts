@@ -6,6 +6,7 @@ export default defineConfig({
   manifest: {
     name: 'boss',
     permissions: ['sidePanel'],
+    host_permissions: ['*://*.zhipin.com/*'],
     action: { default_title: 'boss' },
   },
 });

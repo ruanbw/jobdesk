@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"bossapp/internal/appcfg"
 	"bossapp/internal/store"
 )
 
@@ -52,31 +53,39 @@ func TestNormalizeStripsWrapper(t *testing.T) {
 	}
 }
 
-func TestGenerateWithoutProvider(t *testing.T) {
+func newProviderStore(t *testing.T) (*store.Store, *appcfg.ProviderStore) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() { st.Close() })
 
-	_, err = Generate(context.Background(), st, Brief{Title: "后端"})
+	paths := appcfg.Paths{
+		Root:      t.TempDir(),
+		Providers: filepath.Join(t.TempDir(), "providers.json"),
+		Settings:  filepath.Join(t.TempDir(), "settings.json"),
+	}
+	return st, appcfg.NewProviderStore(paths)
+}
+
+func TestGenerateWithoutProvider(t *testing.T) {
+	st, providers := newProviderStore(t)
+
+	_, err := Generate(context.Background(), st, providers, Brief{Title: "后端"})
 	if err == nil || !strings.Contains(err.Error(), "模型") {
 		t.Fatalf("没有平台时应提示去配置模型，得到: %v", err)
 	}
 }
 
 func TestGenerateProviderWithoutDefaultModel(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer st.Close()
+	st, providers := newProviderStore(t)
 
-	if _, err := st.UpsertProvider(store.Provider{Name: "没选模型", Kind: "openai", BaseURL: "https://example.test/v1"}); err != nil {
+	if _, err := providers.UpsertProvider(store.Provider{Name: "没选模型", Kind: "openai", BaseURL: "https://example.test/v1"}); err != nil {
 		t.Fatalf("seed provider: %v", err)
 	}
 
-	if _, err := Generate(context.Background(), st, Brief{Title: "后端"}); err == nil {
+	if _, err := Generate(context.Background(), st, providers, Brief{Title: "后端"}); err == nil {
 		t.Fatal("没选默认模型应报错")
 	}
 }

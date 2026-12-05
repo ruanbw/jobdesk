@@ -24,10 +24,10 @@ export function Diagnose() {
 
   return (
     <>
-      <button className="button button--ghost" onClick={() => void run()} disabled={busy}>
+      <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void run()} disabled={busy}>
         {busy ? '诊断中…' : '抓取诊断'}
       </button>
-      {output && <pre className="description diagnose">{output}</pre>}
+      {output && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 font-mono text-[11.5px] leading-normal">{output}</pre>}
     </>
   );
 }

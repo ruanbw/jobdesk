@@ -18,11 +18,11 @@ export function SyncBanner({ state, retrying, onRetry }: Props) {
   if (!state || state.ok) return null;
 
   return (
-    <div className="banner">
-      <p className="banner__title">同步失败 · {state.pending} 条待上传</p>
-      {hint(state.error) && <p className="banner__hint">{hint(state.error)}</p>}
-      {state.error && <p className="banner__raw">{state.error}</p>}
-      <button className="button button--ghost banner__action" onClick={onRetry} disabled={retrying}>
+    <div className="flex flex-col gap-1 rounded-lg border border-danger bg-danger-soft px-3 py-2.5">
+      <p className="text-[13px] font-semibold text-danger">同步失败 · {state.pending} 条待上传</p>
+      {hint(state.error) && <p className="text-[12.5px] text-body">{hint(state.error)}</p>}
+      {state.error && <p className="break-all font-mono text-[11px] text-muted">{state.error}</p>}
+      <button className="mt-1 self-start rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={onRetry} disabled={retrying}>
         {retrying ? '重试中…' : '立即重试'}
       </button>
     </div>

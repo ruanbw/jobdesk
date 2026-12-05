@@ -33,7 +33,7 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
 
   if (offline) {
     return (
-      <div className="placeholder">
+      <div className="flex flex-col items-start gap-3 text-[13.5px] text-muted">
         <p>app 没在运行，历史记录读不到。</p>
         {pending > 0 && <p>{pending} 条数据还在待同步队列里，app 启动后自动补传。</p>}
       </div>
@@ -41,39 +41,39 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   }
 
   if (!jobs.length) {
-    return <p className="placeholder">还没有岗位记录。打开任意 BOSS 岗位详情页，数据会由 app 存下来。</p>;
+    return <p className="flex flex-col items-start gap-3 text-[13.5px] text-muted">还没有岗位记录。打开任意 BOSS 岗位详情页，数据会由 app 存下来。</p>;
   }
 
   if (selected) {
     return (
       <>
-        <button className="button button--ghost back" onClick={() => setSelectedId(null)}>
+        <button className="self-start rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => setSelectedId(null)}>
           ← 返回列表
         </button>
 
-        <header className="header">
-          <h1 className="title">{selected.title || '未命名岗位'}</h1>
-          {selected.salary && <span className="salary">{selected.salary}</span>}
-          {selected.company && <p className="company">{selected.company}</p>}
+        <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
+          <h1 className="text-lg font-semibold leading-snug">{selected.title || '未命名岗位'}</h1>
+          {selected.salary && <span className="text-[15px] font-semibold text-accent">{selected.salary}</span>}
+          {selected.company && <p className="text-[13px] text-muted">{selected.company}</p>}
           {selected.meta.length > 0 && (
-            <ul className="meta">
+            <ul className="mt-1 flex flex-wrap gap-1.5">
               {selected.meta.map((item) => (
                 <li key={item}>{item}</li>
               ))}
             </ul>
           )}
-          <p className="hint">
+          <p className="text-xs text-muted">
             {formatTime(selected.lastSeen)} · 共 {selected.visits} 次 · 最近 {formatFull(selected.lastSeen)}
           </p>
         </header>
 
-        <section className="section">
-          <h2 className="section__title">职位描述</h2>
-          <div className="description">{selected.description || '这条记录没有存到描述。'}</div>
+        <section className="flex flex-col gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">职位描述</h2>
+          <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{selected.description || '这条记录没有存到描述。'}</div>
         </section>
 
-        <div className="actions">
-          <button className="button" onClick={() => onOpen(selected.url)}>
+        <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
+          <button className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => onOpen(selected.url)}>
             打开原页面
           </button>
         </div>
@@ -83,13 +83,13 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
 
   return (
     <>
-      <ul className="history">
+      <ul className="flex flex-col gap-1.5">
         {jobs.map((job) => (
           <li key={job.id}>
-            <button className="history__item" onClick={() => setSelectedId(job.id)}>
-              <span className="history__title">{job.title || job.url}</span>
-              <span className="history__sub">{[job.salary, job.company].filter(Boolean).join(' · ') || '—'}</span>
-              <span className="history__meta">
+            <button className="flex w-full flex-col gap-0.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left text-body hover:border-accent" onClick={() => setSelectedId(job.id)}>
+              <span className="line-clamp-2 text-[13.5px] font-semibold leading-snug">{job.title || job.url}</span>
+              <span className="truncate text-xs text-muted">{[job.salary, job.company].filter(Boolean).join(' · ') || '—'}</span>
+              <span className="text-[11.5px] text-muted/80">
                 {formatTime(job.lastSeen)}
                 {job.visits > 1 && ` · ${job.visits} 次`}
               </span>
@@ -98,8 +98,8 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
         ))}
       </ul>
 
-      <div className="actions">
-        <span className="timestamp">{jobs.length} 条 · 存在 app 的本地数据库</span>
+      <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
+        <span className="ml-auto text-xs text-muted">{jobs.length} 条 · 存在 app 的本地数据库</span>
       </div>
     </>
   );

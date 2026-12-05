@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 
 import { DEFAULT_BASE_URL, api, getSettings, saveSettings } from '@/lib/api.ts';
 
-import './style.css';
 
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
@@ -37,23 +36,23 @@ export default function App() {
   };
 
   return (
-    <main className="options">
-      <h1>boss 设置</h1>
-      <p className="lead">
+    <main className="mx-auto flex max-w-[560px] flex-col gap-4 px-6 py-10">
+      <h1 className="text-xl font-semibold">boss 设置</h1>
+      <p className="text-[13px] leading-relaxed text-muted">
         扩展不把数据存在浏览器里，统一通过本机 API 写进 boss app 的 SQLite。默认端口就是 7382，一般不用改。
       </p>
 
-      <label className="field">
+      <label className="flex flex-col gap-1.5">
         <span>接口地址</span>
         <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={DEFAULT_BASE_URL} />
       </label>
 
-      <div className="actions">
-        <button onClick={() => void onSave()}>保存</button>
-        <button className="ghost" onClick={() => void onTest()} disabled={busy}>
+      <div className="flex items-center gap-2.5">
+        <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void onSave()}>保存</button>
+        <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void onTest()} disabled={busy}>
           测试连接
         </button>
-        {status && <span className="status">{status}</span>}
+        {status && <span className="text-[12.5px] text-muted">{status}</span>}
       </div>
     </main>
   );

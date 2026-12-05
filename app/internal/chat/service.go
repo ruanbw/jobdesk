@@ -38,8 +38,15 @@ type Service struct {
 	runtime   string // app/runtime：bun + pi
 	emit      func(event string, payload any)
 
-	mu      sync.Mutex
-	clients map[string]*piagent.Client
+	mu       sync.Mutex
+	clients  map[string]*piagent.Client
+	starting map[string]*startCall
+}
+
+type startCall struct {
+	done   chan struct{}
+	client *piagent.Client
+	err    error
 }
 
 func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
@@ -49,7 +56,21 @@ func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, a
 		runtime:   runtimeDir,
 		emit:      emit,
 		clients:   map[string]*piagent.Client{},
+		starting:  map[string]*startCall{},
 	}
+}
+
+func validSessionID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // ConversationDir 是某个会话的工作目录：~/.boss/conversations/<id>
@@ -62,6 +83,15 @@ func (s *Service) SetEmitter(emit func(string, any)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emit = emit
+}
+
+func (s *Service) notify(event string, payload any) {
+	s.mu.Lock()
+	emit := s.emit
+	s.mu.Unlock()
+	if emit != nil {
+		emit(event, payload)
+	}
 }
 
 // Session 是 pi 自己的一份会话记录（我们不再另存一份）。
@@ -111,6 +141,9 @@ func (s *Service) NewSession() (Session, error) {
 
 // DeleteSession 删掉 pi 的会话文件与它的工作目录。
 func (s *Service) DeleteSession(id string) error {
+	if !validSessionID(id) {
+		return errors.New("无效的会话 ID")
+	}
 	s.stop(id)
 
 	_ = filepath.Walk(s.paths.SessionsDir, func(path string, info os.FileInfo, err error) error {
@@ -152,7 +185,7 @@ func (s *Service) Send(id, text string) error {
 		return err
 	}
 
-	s.emit("chat:sessions", nil)
+	s.notify("chat:sessions", nil)
 	return nil
 }
 
@@ -164,7 +197,7 @@ func (s *Service) Stop(id string) error {
 	if client == nil {
 		return nil
 	}
-	_, err := client.Send("abort", nil, 10_000_000_000)
+	_, err := client.Send("abort", nil, 10*time.Second)
 	return err
 }
 
@@ -178,15 +211,46 @@ func (s *Service) stop(id string) {
 	}
 }
 
-// client 懒启动一个会话对应的 pi 子进程。
+// client 懒启动一个会话对应的 pi 子进程；同一会话并发调用合并为一次启动，避免泄露孤儿进程。
 func (s *Service) client(id string) (*piagent.Client, error) {
+	if !validSessionID(id) {
+		return nil, errors.New("无效的会话 ID")
+	}
+
 	s.mu.Lock()
 	if client, ok := s.clients[id]; ok {
 		s.mu.Unlock()
 		return client, nil
 	}
+	if call, ok := s.starting[id]; ok {
+		s.mu.Unlock()
+		<-call.done
+		return call.client, call.err
+	}
+	call := &startCall{done: make(chan struct{})}
+	s.starting[id] = call
 	s.mu.Unlock()
 
+	var (
+		started *piagent.Client
+		exited  bool
+	)
+	client, err := s.startClient(id, &started, &exited)
+
+	s.mu.Lock()
+	delete(s.starting, id)
+	if err == nil && !exited {
+		started = client
+		s.clients[id] = client
+	}
+	call.client = client
+	call.err = err
+	close(call.done)
+	s.mu.Unlock()
+	return client, err
+}
+
+func (s *Service) startClient(id string, started **piagent.Client, exited *bool) (*piagent.Client, error) {
 	if list, err := s.providers.ListProviders(); err == nil {
 		if err := s.providers.WriteModels(list); err != nil {
 			return nil, err
@@ -212,7 +276,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 
 	prompt := s.ChatPrompt()
 
-	client, err := piagent.Start(piagent.Options{
+	return piagent.Start(piagent.Options{
 		Bun:        bun,
 		Entry:      entry,
 		AgentDir:   agentDir,
@@ -224,23 +288,18 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		System:     prompt,
 		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
 		OnEvent: func(event piagent.Event) {
-			s.emit("chat:event", map[string]any{"conversationId": id, "type": event.Type, "raw": json.RawMessage(event.Raw)})
+			s.notify("chat:event", map[string]any{"conversationId": id, "type": event.Type, "raw": json.RawMessage(event.Raw)})
 		},
 		OnExit: func(err error) {
-			s.emit("chat:event", map[string]any{"conversationId": id, "type": "process_exit", "error": errString(err)})
+			s.notify("chat:event", map[string]any{"conversationId": id, "type": "process_exit", "error": errString(err)})
 			s.mu.Lock()
-			delete(s.clients, id)
+			*exited = true
+			if *started != nil && s.clients[id] == *started {
+				delete(s.clients, id)
+			}
 			s.mu.Unlock()
 		},
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	s.mu.Lock()
-	s.clients[id] = client
-	s.mu.Unlock()
-	return client, nil
 }
 
 func (s *Service) defaultModel() string {
@@ -343,12 +402,33 @@ func (s *Service) SaveMCP(text string) error {
 	return os.WriteFile(s.mcpPath(), []byte(text), 0o600)
 }
 
-// OpenDir 在 Finder 里打开目录（macOS）。
+// OpenDir 在 Finder 里打开目录（macOS）；仅允许打开 ~/.boss 下已存在的目录。
 func (s *Service) OpenDir(path string) error {
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return errors.New("路径为空")
 	}
-	return exec.Command("open", path).Start()
+	rootAbs, err := filepath.Abs(s.paths.Root)
+	if err != nil {
+		return err
+	}
+	targetAbs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("只允许打开应用配置目录内的路径")
+	}
+	info, err := os.Stat(targetAbs)
+	if err != nil || !info.IsDir() {
+		return errors.New("目标目录不存在")
+	}
+	cmd := exec.Command("open", targetAbs)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // Restart 杀掉所有会话的 pi 进程，下次发消息按新配置重启。
@@ -458,25 +538,6 @@ func (s *Service) SetThinking(id, level string) error {
 	}
 	_, err = client.Send("set_thinking_level", map[string]any{"level": level}, 20*time.Second)
 	return err
-}
-
-// apiKeyOrPlaceholder 给空 key 补占位符，满足 pi 的 schema 校验。
-func apiKeyOrPlaceholder(key string) string {
-	if strings.TrimSpace(key) == "" {
-		return "local"
-	}
-	return key
-}
-
-// looksReasoning 按模型名猜是否支持推理档位（自定义 provider 没有能力元数据）
-func looksReasoning(id string) bool {
-	lower := strings.ToLower(id)
-	for _, marker := range []string{"reason", "thinking", "-r1", "qwq", "o1", "o3", "o4", "deepseek-v4", "gpt-5"} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 // ChatPrompt 读当前聊天系统提示词（未自定义时是默认求职助手）。

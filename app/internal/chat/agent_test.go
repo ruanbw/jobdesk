@@ -149,3 +149,17 @@ func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
 		t.Errorf("models.json 内容不对: %+v", boss)
 	}
 }
+
+func TestRejectsUnsafeSessionIDAndOpenDir(t *testing.T) {
+	svc := newTestService(t)
+
+	for _, bad := range []string{"", "..", "../etc", "a/b", "a\\b"} {
+		if err := svc.DeleteSession(bad); err == nil {
+			t.Errorf("DeleteSession(%q) 应拒绝非法 ID", bad)
+		}
+	}
+
+	if err := svc.OpenDir("/etc"); err == nil {
+		t.Error("OpenDir 不应允许打开配置目录以外的路径")
+	}
+}

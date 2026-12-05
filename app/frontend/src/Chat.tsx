@@ -15,6 +15,7 @@ import {
 } from '../bindings/bossapp/chatapi'
 import type { Conversation } from '../bindings/bossapp/internal/store/models'
 import type { ModelOption } from '../bindings/bossapp/internal/chat/models'
+import ModelPicker from './ModelPicker'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -219,38 +220,15 @@ export default function Chat() {
 
       <section className="chat__main">
         <div className="chat__toolbar">
-          <label>
-            模型
-            <select
-              value={modelKey}
-              onChange={(event) => void changeModel(event.target.value)}
-              disabled={!activeId || streaming}
-            >
-              {!models.length && <option value="">（无可选模型）</option>}
-              {models.map((model) => {
-                const key = `${model.provider}/${model.id}`
-                return (
-                  <option key={key} value={key}>
-                    {key}
-                  </option>
-                )
-              })}
-            </select>
-          </label>
-          <label>
-            推理
-            <select
-              value={thinking}
-              onChange={(event) => void changeThinking(event.target.value)}
-              disabled={!activeId || streaming || levels.length <= 1}
-            >
-              {(levels.length ? levels : ['off']).map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ModelPicker
+            models={models}
+            modelKey={modelKey}
+            levels={levels}
+            thinking={thinking}
+            disabled={!activeId || streaming}
+            onModel={(key) => void changeModel(key)}
+            onThinking={(level) => void changeThinking(level)}
+          />
         </div>
 
         <div className="chat__messages">

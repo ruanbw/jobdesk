@@ -1,6 +1,7 @@
-import type { SyncState } from '@/lib/boss/outbox.ts';
+import type { SyncState } from '@/lib/boss/outbox.ts'
 
-import { Button, Notice } from '../ui'
+import { Button } from '../ui'
+import { IconAlert, IconRefresh } from '../ui/icons.tsx'
 
 interface Props {
   state: SyncState | null
@@ -10,8 +11,10 @@ interface Props {
 
 const hint = (error?: string) => {
   if (!error) return ''
-  if (/Failed to fetch|NetworkError|Load failed|ERR_/i.test(error)) return '连不上 app：确认 boss app 正在运行，且端口没被改。'
-  if (/\b403\b/.test(error)) return '请求来源被拒：检查是否有别的页面在调用本机接口。'
+  if (/Failed to fetch|NetworkError|Load failed|ERR_/i.test(error)) {
+    return '连接不到桌面端：请确认 boss app 正在运行且端口配置一致。'
+  }
+  if (/\b403\b/.test(error)) return '请求来源被拒绝：请检查是否有其他页面在访问本机接口。'
   return ''
 }
 
@@ -20,11 +23,15 @@ export function SyncBanner({ state, retrying, onRetry }: Props) {
   if (!state || state.ok) return null
 
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-danger bg-danger-soft px-3 py-2.5">
-      <p className="text-[13px] font-semibold text-danger">同步失败 · {state.pending} 条待上传</p>
-      {hint(state.error) && <Notice>{hint(state.error)}</Notice>}
-      {state.error && <Notice kind="muted">{state.error}</Notice>}
-      <Button className="mt-1 self-start" onClick={onRetry} disabled={retrying}>
+    <div className="flex flex-col gap-1.5 rounded-xl border border-danger/30 bg-danger-soft px-3.5 py-3">
+      <div className="flex items-center gap-1.5 text-[14px] font-semibold text-danger">
+        <IconAlert size={15} className="shrink-0" />
+        <span>同步失败 · {state.pending} 条待上传</span>
+      </div>
+      {hint(state.error) && <p className="text-[13px] leading-snug text-body2">{hint(state.error)}</p>}
+      {state.error && <p className="break-all font-mono text-[12px] text-muted">{state.error}</p>}
+      <Button size="sm" className="mt-1 self-start" onClick={onRetry} disabled={retrying}>
+        <IconRefresh size={13} className={retrying ? 'animate-spin' : ''} />
         {retrying ? '重试中…' : '立即重试'}
       </Button>
     </div>

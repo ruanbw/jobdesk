@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="stem-grad" x1="328" y1="206" x2="328" y2="834" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DCF6F2" />
+    </linearGradient>
+    <linearGradient id="bowl-grad" x1="390" y1="386" x2="740" y2="810" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" />
+      <stop offset="55%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#0D9488" />
+    </linearGradient>
+    <linearGradient id="spark-grad" x1="650" y1="208" x2="730" y2="356" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A7F3E8" />
+      <stop offset="100%" stop-color="#2DD4BF" />
+    </linearGradient>
+  </defs>
+  <path
+    fill-rule="evenodd"
+    clip-rule="evenodd"
+    d="M332 386H540C663.712 386 764 486.288 764 610C764 733.712 663.712 834 540 834H332V386ZM540 504H392V716H540C598.542 716 646 668.542 646 610C646 551.458 598.542 504 540 504Z"
+    fill="url(#bowl-grad)"
+  />
+  <rect x="264" y="206" width="128" height="628" rx="64" fill="url(#stem-grad)" />
+  <path
+    d="M666 208C672 256 690 274 740 282C690 290 672 308 666 356C660 308 642 290 592 282C642 274 660 256 666 208Z"
+    fill="url(#spark-grad)"
+  />
+</svg>

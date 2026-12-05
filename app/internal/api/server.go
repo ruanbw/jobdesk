@@ -32,6 +32,8 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 	mux.HandleFunc("GET /api/resume", s.getResume)
 	mux.HandleFunc("POST /api/greeting", s.postGreeting)
 	mux.HandleFunc("GET /api/providers", s.listProviders)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("POST /api/settings", s.postSettings)
 
 	return s.applyCORS(s.guard(mux))
 }
@@ -163,6 +165,36 @@ func (s *Server) getResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"resume": resume})
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	settings := s.providers.LoadSettings()
+	theme := settings.Theme
+	if theme != "light" && theme != "dark" && theme != "auto" {
+		theme = "auto"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"theme": theme})
+}
+
+func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Theme string `json:"theme"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
+		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if body.Theme != "auto" && body.Theme != "light" && body.Theme != "dark" {
+		httpError(w, http.StatusBadRequest, "invalid theme")
+		return
+	}
+	settings := s.providers.LoadSettings()
+	settings.Theme = body.Theme
+	if err := s.providers.SaveSettings(settings); err != nil {
+		httpError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "theme": settings.Theme})
 }
 
 // guard：本机接口不需要 token，但拒绝一切网页来源，并要求 JSON 请求体

@@ -1,47 +1,85 @@
-/* app 前端：共享设计令牌 + Tailwind（不引 preflight，避免重置细节） */
+/* app 前端：共享设计令牌 + Tailwind（显式声明层顺序，确保 utilities 永远覆盖 base/components） */
+@layer theme, base, components, utilities;
+
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "../../../shared/theme.css";
 
-/* 没有 preflight，这几个基础约束自己补 */
-html,
-body {
-  height: 100%;
-  margin: 0;
+@layer base {
+  html {
+    height: 100%;
+    font-size: 16px;
+  }
+
+  body {
+    height: 100%;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.55;
+    background: var(--bg);
+    color: var(--body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  button,
+  select,
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  ul,
+  ol,
+  dl,
+  dd,
+  dt,
+  pre {
+    margin: 0;
+  }
+
+  ul,
+  ol {
+    padding: 0;
+    list-style: none;
+  }
+
+  button {
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
 }
 
-* {
-  box-sizing: border-box;
-}
-
-button,
-select,
-input,
-textarea {
-  font: inherit;
-  color: inherit;
-}
-
-/* 表单控件的基础样式放进 components 层：工具类仍然可以覆盖 */
 @layer components {
   input:not([type='checkbox']):not([type='radio']),
   select,
   textarea {
-    @apply rounded-md border border-line bg-canvas px-2 py-1.5 text-[13px] text-body;
+    @apply rounded-lg border border-line-strong bg-canvas px-3 py-2 text-[14px] leading-snug text-body transition-colors placeholder:text-muted/75 hover:border-muted/60 focus:border-accent;
   }
 
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
-  button:focus-visible {
-    @apply outline-2 outline-offset-1 outline-accent;
-  }
-
-  button {
-    @apply cursor-pointer;
-  }
-
-  button:disabled {
-    @apply cursor-default;
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
   }
 }

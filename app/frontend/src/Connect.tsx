@@ -1,37 +1,71 @@
-import { Card, SectionTitle } from './ui'
+import { useState } from 'react'
+
+import { Button, PageHeader, SettingGroup, SettingRow } from './ui'
+import { IconCheck, IconCopy } from './ui/icons'
 
 interface Props {
   connection: Record<string, string | undefined>
 }
 
 export default function Connect({ connection }: Props) {
+  const [copiedKey, setCopiedKey] = useState('')
+
+  const copy = async (key: string, value?: string) => {
+    if (!value) return
+    await navigator.clipboard.writeText(value)
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1600)
+  }
+
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-muted">
-        扩展默认连 http://127.0.0.1:7382，不需要 token；对不上时改扩展选项里的地址。
-      </p>
+    <>
+      <PageHeader
+        title="连接与数据"
+        description="浏览器扩展默认连接本机 7382 端口同步岗位与简历，所有数据均保存在本地。"
+      />
 
-      <Card>
-        <SectionTitle>接口</SectionTitle>
-        <dl className="grid grid-cols-[92px_1fr] gap-x-4 gap-y-2 text-[13px]">
-          <dt className="text-muted">接口地址</dt>
-          <dd>{connection.baseUrl}</dd>
-          <dt className="text-muted">数据库</dt>
-          <dd className="break-all font-mono text-[12.5px]">{connection.dbPath}</dd>
-        </dl>
-      </Card>
+      <SettingGroup title="本机服务与数据库">
+        <SettingRow
+          title="接口地址"
+          description={<code className="font-mono text-[13px] text-body2">{connection.baseUrl || 'http://127.0.0.1:7382'}</code>}
+          control={
+            <Button size="sm" onClick={() => void copy('baseUrl', connection.baseUrl || 'http://127.0.0.1:7382')}>
+              {copiedKey === 'baseUrl' ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
+              {copiedKey === 'baseUrl' ? '已复制' : '复制'}
+            </Button>
+          }
+        />
+        <SettingRow
+          title="SQLite 数据库"
+          description={<code className="break-all font-mono text-[12px] text-muted">{connection.dbPath || '—'}</code>}
+          control={
+            connection.dbPath ? (
+              <Button size="sm" onClick={() => void copy('dbPath', connection.dbPath)}>
+                {copiedKey === 'dbPath' ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
+                {copiedKey === 'dbPath' ? '已复制' : '复制'}
+              </Button>
+            ) : null
+          }
+        />
+      </SettingGroup>
 
-      <Card>
-        <SectionTitle>目录</SectionTitle>
-        <dl className="grid grid-cols-[92px_1fr] gap-x-4 gap-y-2 text-[13px]">
-          <dt className="text-muted">配置</dt>
-          <dd className="break-all font-mono text-[12.5px]">~/.boss（providers.json / settings.json）</dd>
-          <dt className="text-muted">pi</dt>
-          <dd className="break-all font-mono text-[12.5px]">~/.boss/.pi（models.json / mcp.json / skills）</dd>
-          <dt className="text-muted">会话</dt>
-          <dd className="break-all font-mono text-[12.5px]">~/.boss/conversations/&lt;id&gt;/</dd>
-        </dl>
-      </Card>
-    </div>
+      <SettingGroup title="本地配置目录">
+        <SettingRow
+          title="应用配置"
+          description="提供商与偏好设置文件（providers.json / settings.json）"
+          control={<code className="font-mono text-[12px] text-muted">~/.boss</code>}
+        />
+        <SettingRow
+          title="Agent 配置"
+          description="pi 运行配置、MCP 服务与已装 Skills"
+          control={<code className="font-mono text-[12px] text-muted">~/.boss/.pi</code>}
+        />
+        <SettingRow
+          title="会话记录"
+          description="聊天会话与历史消息目录"
+          control={<code className="font-mono text-[12px] text-muted">~/.boss/conversations</code>}
+        />
+      </SettingGroup>
+    </>
   )
 }

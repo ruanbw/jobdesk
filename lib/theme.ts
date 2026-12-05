@@ -1,3 +1,5 @@
+import { api } from './api.ts'
+
 export type Theme = 'auto' | 'light' | 'dark'
 
 const KEY = 'boss:theme'
@@ -21,7 +23,42 @@ export async function loadTheme(): Promise<Theme> {
   return normalizeTheme(stored[KEY] as string | undefined)
 }
 
-export async function saveTheme(theme: Theme): Promise<void> {
+/** 先立即套用本地缓存，再尝试从 boss app 拉取统一主题 */
+export async function syncThemeFromApp(): Promise<Theme> {
+  const local = await loadTheme()
+  applyTheme(local)
+  try {
+    const remote = await api.getSettings()
+    const next = normalizeTheme(remote.theme)
+    if (next !== local) {
+      await browser.storage.local.set({ [KEY]: next })
+      applyTheme(next)
+    }
+    return next
+  } catch {
+    return local
+  }
+}
+
+export async function saveTheme(theme: Theme): Promise<boolean> {
   await browser.storage.local.set({ [KEY]: theme })
   applyTheme(theme)
+  try {
+    await api.saveTheme(theme)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 监听扩展其他页面对主题的修改，保证 sidepanel 与 options 实时同步 */
+export function watchThemeChanges(onChange?: (theme: Theme) => void): () => void {
+  const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    if (area !== 'local' || !changes[KEY]) return
+    const next = normalizeTheme(changes[KEY].newValue as string | undefined)
+    applyTheme(next)
+    onChange?.(next)
+  }
+  browser.storage.onChanged.addListener(listener)
+  return () => browser.storage.onChanged.removeListener(listener)
 }

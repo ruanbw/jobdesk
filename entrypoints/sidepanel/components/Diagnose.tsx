@@ -30,8 +30,8 @@ export function Diagnose() {
         {busy ? '诊断中…' : '抓取诊断'}
       </Button>
       {output && (
-        <Description muted>
-          <span className="max-h-80 overflow-auto font-mono text-[11.5px]">{output}</span>
+        <Description muted className="mt-2 w-full">
+          <pre className="max-h-80 overflow-auto font-mono text-[12px] leading-relaxed">{output}</pre>
         </Description>
       )}
     </>

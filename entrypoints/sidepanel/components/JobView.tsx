@@ -1,96 +1,119 @@
-import { useState } from 'react';
+import { useState } from 'react'
 
-import type { Assessment, GreetingResult } from '@/lib/api.ts';
-import type { JobInfo } from '@/lib/boss/messages.ts';
-import { Button, Notice, Hint } from '../ui';
+import type { Assessment, GreetingResult } from '@/lib/api.ts'
+import type { JobInfo } from '@/lib/boss/messages.ts'
+import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
+import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
 
 interface Props {
-  job: JobInfo;
-  onRefresh: () => void;
+  job: JobInfo
+  onRefresh: () => void
   /** app 里是否已有可用的模型（没有就禁用生成） */
-  modelReady: boolean;
+  modelReady: boolean
 }
 
 export function JobView({ job, onRefresh, modelReady }: Props) {
-  const [copied, setCopied] = useState(false);
-  const [greeting, setGreeting] = useState('');
-  const [assessment, setAssessment] = useState<Assessment | null>(null);
-  const [violations, setViolations] = useState<string[]>([]);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [filled, setFilled] = useState(false);
+  const [copiedAll, setCopiedAll] = useState(false)
+  const [copiedGreeting, setCopiedGreeting] = useState(false)
+  const [greeting, setGreeting] = useState('')
+  const [assessment, setAssessment] = useState<Assessment | null>(null)
+  const [violations, setViolations] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [filled, setFilled] = useState(false)
 
   const copyAll = async () => {
-    const text = [job.title, job.salary, job.company, job.meta.join(' · '), '', job.description].filter(Boolean).join('\n');
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+    const text = [job.title, job.salary, job.company, job.meta.join(' · '), '', job.description].filter(Boolean).join('\n')
+    await navigator.clipboard.writeText(text)
+    setCopiedAll(true)
+    setTimeout(() => setCopiedAll(false), 1500)
+  }
+
+  const copyGreeting = async () => {
+    if (!greeting) return
+    await navigator.clipboard.writeText(greeting)
+    setCopiedGreeting(true)
+    setTimeout(() => setCopiedGreeting(false), 1500)
+  }
 
   const generate = async () => {
-    setBusy(true);
-    setError('');
-    setFilled(false);
+    setBusy(true)
+    setError('')
+    setFilled(false)
     try {
       const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job })) as
         | (Partial<GreetingResult> & { error?: string })
-        | undefined;
+        | undefined
       if (result?.error) {
-        setError(result.error);
-        return;
+        setError(result.error)
+        return
       }
       if (!result?.text) {
-        setError('没有拿到内容，检查 app 里的模型配置');
-        return;
+        setError('没有拿到内容，请检查桌面端设置里的模型配置')
+        return
       }
-      setGreeting(result.text);
-      setAssessment(result.assessment ?? null);
-      setViolations(result.violations ?? []);
+      setGreeting(result.text)
+      setAssessment(result.assessment ?? null)
+      setViolations(result.violations ?? [])
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false);
+      setBusy(false)
     }
-  };
+  }
 
   /** 把生成结果填进页面上打开的沟通窗口 */
   const fillIntoChat = async () => {
-    if (!greeting) return;
+    if (!greeting) return
     try {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-      await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: greeting });
-      setFilled(true);
-      setTimeout(() => setFilled(false), 1500);
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
+      if (!tab?.id) return
+      await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: greeting })
+      setFilled(true)
+      setTimeout(() => setFilled(false), 1500)
     } catch {
-      setError('这个页面没找到可编辑的输入框，先在页面上打开沟通窗口再试');
+      setError('当前页面未找到可编辑输入框，请先打开沟通窗口后再试')
     }
-  };
+  }
 
   return (
     <>
       <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
-        <h1 className="text-lg font-semibold leading-snug">{job.title || '未命名岗位'}</h1>
-        {job.salary && <span className="text-[15px] font-semibold text-accent">{job.salary}</span>}
-        {job.company && <p className="text-[13px] text-muted">{job.company}</p>}
+        <div className="flex items-baseline justify-between gap-2">
+          <h1 className="text-[17px] font-semibold leading-snug tracking-[-0.01em] text-body">
+            {job.title || '未命名岗位'}
+          </h1>
+          {job.salary && <span className="shrink-0 text-[15px] font-semibold text-accent tabular-nums">{job.salary}</span>}
+        </div>
+        {job.company && <p className="text-[14px] text-body2">{job.company}</p>}
         {job.meta.length > 0 && (
           <ul className="mt-1 flex flex-wrap gap-1.5">
             {job.meta.map((item) => (
-              <li key={item}>{item}</li>
+              <li
+                key={item}
+                className="rounded-md border border-line bg-surface px-2 py-0.5 text-[12px] text-muted"
+              >
+                {item}
+              </li>
             ))}
           </ul>
         )}
       </header>
 
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">打招呼语</h2>
+          <SectionTitle className="inline-flex items-center gap-1.5">
+            <IconSparkles size={14} className="text-accent" />
+            打招呼语
+          </SectionTitle>
           <Button
-            className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2"
+            size="sm"
+            variant={greeting ? 'ghost' : 'primary'}
             onClick={() => void generate()}
             disabled={busy || !modelReady}
-            title={modelReady ? '' : '先在 app 的「模型」页添加平台并选择默认模型'}
+            title={modelReady ? '' : '请先在桌面端「设置 → 模型提供商」添加平台并选择默认模型'}
           >
+            <IconSparkles size={13} />
             {busy ? '生成中…' : greeting ? '重新生成' : '生成'}
           </Button>
         </div>
@@ -98,30 +121,40 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
         {greeting ? (
           <>
             {assessment && (
-              <div className={`flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 ${assessment.level === 'low' ? 'border-danger bg-danger-soft' : 'border-line bg-surface'}`}>
-                <span className="text-xs font-semibold">
-                  {assessment.level === 'high' ? '匹配度高' : assessment.level === 'medium' ? '方向相关' : '技术栈差距较大'}
-                </span>
-                {assessment.gaps.length > 0 && <Hint>简历缺：{assessment.gaps.join('、')}</Hint>}
-                {assessment.transferable.length > 0 && (
-                  <Hint>可迁移：{assessment.transferable.join('、')}</Hint>
+              <div
+                className={cn(
+                  'flex flex-col gap-1 rounded-xl border px-3 py-2.5',
+                  assessment.level === 'low' ? 'border-danger/30 bg-danger-soft' : 'border-line bg-surface',
                 )}
-                {assessment.level === 'low' && (
-                  <Hint>已按「诚实自荐」生成，不会声称具备该技术栈。</Hint>
-                )}
+              >
+                <div className="flex items-center gap-2">
+                  <Badge
+                    tone={
+                      assessment.level === 'high' ? 'success' : assessment.level === 'medium' ? 'accent' : 'danger'
+                    }
+                  >
+                    {assessment.level === 'high' ? '匹配度高' : assessment.level === 'medium' ? '方向相关' : '技术栈差距较大'}
+                  </Badge>
+                </div>
+                {assessment.gaps.length > 0 && <Hint>简历缺口：{assessment.gaps.join('、')}</Hint>}
+                {assessment.transferable.length > 0 && <Hint>可迁移能力：{assessment.transferable.join('、')}</Hint>}
+                {assessment.level === 'low' && <Hint>已按「诚实自荐」方式生成，不虚构未具备的经历。</Hint>}
                 {violations.length > 0 && (
-                  <p className="text-xs text-danger">
-                    ⚠ 重写后仍提到 {violations.join('、')}，发之前先手动改掉。
+                  <p className="inline-flex items-start gap-1.5 text-[12px] text-danger">
+                    <IconAlert size={14} className="mt-0.5 shrink-0" />
+                    <span>重写后仍提及 {violations.join('、')}，发送前建议手动核对。</span>
                   </p>
                 )}
               </div>
             )}
-            <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{greeting}</div>
+            <Description>{greeting}</Description>
             <div className="flex items-center gap-2">
-              <Button onClick={() => void navigator.clipboard.writeText(greeting)}>
-                复制
+              <Button onClick={() => void copyGreeting()}>
+                {copiedGreeting ? <IconCheck size={14} className="text-success" /> : <IconCopy size={14} />}
+                {copiedGreeting ? '已复制' : '复制'}
               </Button>
               <Button variant="primary" onClick={() => void fillIntoChat()}>
+                {filled ? <IconCheck size={14} /> : <IconSend size={14} />}
                 {filled ? '已填入' : '填入沟通窗口'}
               </Button>
             </div>
@@ -129,45 +162,51 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
         ) : (
           <Hint>
             {busy
-              ? '正在用你配置的模型读简历和岗位要求…'
+              ? '正在结合你的简历与当前岗位要求生成打招呼语…'
               : modelReady
-                ? '基于「我的」里的简历 + 这个岗位的要求生成一句打招呼语。'
-                : '还没有可用的模型：先到 app 的「模型」页添加平台并选择默认模型，这里才能生成。'}
+                ? '结合「我的」里的简历与当前岗位描述，生成一句真诚且有针对性的打招呼语。'
+                : '尚未配置可用模型：请先在桌面端「设置 → 模型提供商」中添加平台并选择默认模型。'}
           </Hint>
         )}
 
-        {error && <Notice kind="ok">{error}</Notice>}
+        {error && <Notice kind="error">{error}</Notice>}
       </section>
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">职位描述</h2>
+        <SectionTitle>职位描述</SectionTitle>
         {job.description ? (
-          <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{job.description}</div>
+          <Description>{job.description}</Description>
         ) : (
-          <p className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed text-muted">这一页没有解析到职位描述。</p>
+          <Description muted>这一页没有解析到职位描述。</Description>
         )}
       </section>
 
       {job.tags.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">福利 / 标签</h2>
+          <SectionTitle>福利 / 标签</SectionTitle>
           <ul className="flex flex-wrap gap-1.5">
             {job.tags.map((tag) => (
-              <li key={tag}>{tag}</li>
+              <li key={tag} className="rounded-md bg-surface2 px-2.5 py-0.5 text-[12px] text-body2">
+                {tag}
+              </li>
             ))}
           </ul>
         </section>
       )}
 
       <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
-        <Button variant="primary" onClick={onRefresh}>
+        <Button variant="primary" size="sm" onClick={onRefresh}>
+          <IconRefresh size={13} />
           刷新
         </Button>
-        <Button onClick={() => void copyAll()}>
-          {copied ? '已复制' : '复制全文'}
+        <Button size="sm" onClick={() => void copyAll()}>
+          {copiedAll ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
+          {copiedAll ? '已复制' : '复制全文'}
         </Button>
-        <span className="ml-auto text-xs text-muted">{new Date(job.extractedAt).toLocaleTimeString()}</span>
+        <span className="ml-auto text-[12px] text-muted tabular-nums">
+          {new Date(job.extractedAt).toLocaleTimeString()}
+        </span>
       </div>
     </>
-  );
+  )
 }

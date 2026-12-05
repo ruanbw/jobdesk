@@ -1,22 +1,23 @@
-import { useState } from 'react';
+import { useState } from 'react'
 
-import type { Resume } from '@/lib/api.ts';
-import { Button, Notice, Hint } from '../ui';
+import type { Resume } from '@/lib/api.ts'
+import { Button, Description, Hint, Notice, cn } from '../ui'
+import { IconCheck, IconChevronDown, IconCopy, IconRefresh } from '../ui/icons.tsx'
 
 interface Props {
-  resume: Resume | null;
-  notice: string;
-  syncing: boolean;
-  offline: boolean;
-  onSync: () => void;
+  resume: Resume | null
+  notice: string
+  syncing: boolean
+  offline: boolean
+  onSync: () => void
 }
 
 export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) {
-  const [copied, setCopied] = useState(false);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>(null)
 
   const copyAll = async () => {
-    if (!resume) return;
+    if (!resume) return
     const text = [
       resume.name,
       resume.phone,
@@ -25,70 +26,82 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
       ...resume.sections.map((section) => `## ${section.label}\n${section.text}`),
     ]
       .filter(Boolean)
-      .join('\n');
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+      .join('\n')
+    await navigator.clipboard.writeText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
 
   return (
     <>
-      {offline && <Notice kind="ok">app 没在运行，简历要在 app 里同步和查看。</Notice>}
+      {offline && <Notice kind="muted">桌面端未运行，启动 boss app 后可同步并查看本地简历。</Notice>}
 
       {resume ? (
         <>
-          <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
-            <h1 className="text-lg font-semibold leading-snug">{resume.name || '我的简历'}</h1>
+          <header className="flex flex-col gap-1 border-b border-line pb-3.5">
+            <h1 className="text-[17px] font-semibold leading-snug text-body">{resume.name || '我的简历'}</h1>
             {(resume.phone || resume.email) && (
-              <p className="text-[13px] text-muted">{[resume.phone, resume.email].filter(Boolean).join(' · ')}</p>
+              <p className="text-[14px] text-body2">{[resume.phone, resume.email].filter(Boolean).join(' · ')}</p>
             )}
-            <Hint>
+            <Hint className="text-[12px] tabular-nums">
               同步于 {new Date(resume.syncedAt).toLocaleString()} · {resume.sections.length} 个分区
             </Hint>
           </header>
 
           {resume.sections.length > 0 ? (
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-2">
               {resume.sections.map((section) => {
-                const open = expanded === section.key;
+                const open = expanded === section.key
                 return (
-                  <li key={section.key} className="overflow-hidden rounded-lg border border-line bg-surface">
-                    <Button
-                      className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[13px] font-semibold text-body hover:text-accent"
+                  <li key={section.key} className="overflow-hidden rounded-xl border border-line bg-surface">
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[14px] font-medium text-body transition-colors hover:bg-surface2/60"
                       onClick={() => setExpanded(open ? null : section.key)}
                       aria-expanded={open}
                     >
                       <span>{section.label}</span>
-                      <span className="font-normal text-muted">{open ? '−' : '+'}</span>
-                    </Button>
-                    {open && <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{section.text}</div>}
+                      <IconChevronDown
+                        size={15}
+                        className={cn('shrink-0 text-muted transition-transform duration-150', open && 'rotate-180')}
+                      />
+                    </button>
+                    {open && (
+                      <div className="whitespace-pre-wrap break-words border-t border-line bg-canvas px-3.5 py-3 text-[14px] leading-[1.68] text-body">
+                        {section.text}
+                      </div>
+                    )}
                   </li>
-                );
+                )
               })}
             </ul>
           ) : (
-            <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{resume.text.slice(0, 4000)}</div>
+            <Description>{resume.text.slice(0, 4000)}</Description>
           )}
         </>
       ) : (
-        <div className="flex flex-col items-start gap-3 text-[13.5px] text-muted">
-          <p>app 里还没有简历。</p>
-          <p>在 BOSS 里打开「在线简历」页面，回到这里点「同步简历」，数据会存进 app 的本地数据库。</p>
+        <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-surface p-4 text-[14px] text-muted">
+          <p className="font-medium text-body">桌面端还没有简历快照</p>
+          <p className="text-[13px] leading-relaxed">
+            在 BOSS 直聘里打开「在线简历」页面，回到这里点击「同步简历」，即可存入本机数据库用于匹配岗位。
+          </p>
         </div>
       )}
 
       {notice && <Notice kind="ok">{notice}</Notice>}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <Button variant="primary" onClick={onSync} disabled={syncing}>
+        <Button variant="primary" size="sm" onClick={onSync} disabled={syncing}>
+          <IconRefresh size={13} className={syncing ? 'animate-spin' : ''} />
           {syncing ? '同步中…' : resume ? '重新同步' : '同步简历'}
         </Button>
         {resume && (
-          <Button onClick={() => void copyAll()}>
+          <Button size="sm" onClick={() => void copyAll()}>
+            {copied ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
             {copied ? '已复制' : '复制全文'}
           </Button>
         )}
       </div>
     </>
-  );
+  )
 }

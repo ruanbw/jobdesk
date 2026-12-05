@@ -94,6 +94,9 @@ export const api = {
   postResume: (resume: Resume) => request<{ ok: boolean }>('/api/resume', { method: 'POST', body: JSON.stringify(resume) }),
   getResume: () => request<{ resume: Resume | null }>('/api/resume').then((r) => r.resume ?? null),
   providers: () => request<{ ready: boolean; providers: ProviderSummary[] }>('/api/providers'),
+  getSettings: () => request<{ theme: string }>('/api/settings', {}, 2500),
+  saveTheme: (theme: string) =>
+    request<{ ok: boolean; theme: string }>('/api/settings', { method: 'POST', body: JSON.stringify({ theme }) }, 2500),
   generateGreeting: (job: JobInput) =>
     request<GreetingResult>('/api/greeting', { method: 'POST', body: JSON.stringify(job) }, 120_000),
 };

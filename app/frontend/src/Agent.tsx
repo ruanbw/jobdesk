@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { AgentInfo, ChatPrompt, OpenDir, RestartAgent, SaveChatPrompt, SaveMCP } from '../bindings/bossapp/chatapi'
 import type { AgentInfo as AgentInfoModel } from '../bindings/bossapp/internal/chat/models'
-import { Button, Card, Notice, SectionTitle, TextArea } from './ui'
+import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, TextArea } from './ui'
+import { IconFolderOpen, IconRefresh } from './ui/icons'
 
 export default function Agent() {
   const [info, setInfo] = useState<AgentInfoModel | null>(null)
@@ -18,8 +19,10 @@ export default function Agent() {
   }, [])
 
   useEffect(() => {
-    void load()
-    void ChatPrompt().then(setPrompt)
+    void load().catch(() => {})
+    void ChatPrompt()
+      .then(setPrompt)
+      .catch(() => {})
   }, [load])
 
   const savePrompt = async () => {
@@ -28,7 +31,7 @@ export default function Agent() {
     try {
       await SaveChatPrompt(prompt)
       await RestartAgent()
-      setStatus({ text: '已保存聊天提示词并重启 agent，下一条消息生效' })
+      setStatus({ text: '已保存聊天提示词并重启 Agent，下一条消息生效。' })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
     } finally {
@@ -43,7 +46,7 @@ export default function Agent() {
       await SaveMCP(mcp)
       await RestartAgent()
       await load()
-      setStatus({ text: '已保存并重启 agent 进程，下一条消息生效' })
+      setStatus({ text: '已保存 MCP 配置并重启 Agent 进程，下一条消息生效。' })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
     } finally {
@@ -52,86 +55,97 @@ export default function Agent() {
   }
 
   return (
-    <div className="flex flex-col gap-4 overflow-y-auto px-6 pb-8 pt-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="mb-1 text-lg font-semibold">Agent</h2>
-          <p className="text-[13px] text-muted">
-            聊天由随 app 打包的 pi 驱动，配置与用户自己的 pi 完全隔离，放在下面的目录里。
-          </p>
-        </div>
-      </div>
+    <>
+      <PageHeader
+        title="Agent"
+        description="聊天由随应用内置的 pi 驱动，配置与系统环境完全隔离，保存在独立目录中。"
+      />
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
-      <Card className="gap-2.5">
+      <SettingGroup title="运行环境目录">
         {[
           { label: '配置目录', value: info?.agentDir, open: true },
           { label: 'Skills 目录', value: info?.skillsDir, open: true },
           { label: '运行时', value: info?.runtimeDir, open: false },
         ].map((row) => (
-          <div key={row.label} className="flex items-center gap-2">
-            <span className="w-[84px] shrink-0 text-xs text-muted">{row.label}</span>
-            <code className="min-w-0 flex-1 truncate text-xs">{row.value}</code>
-            {row.open && (
-              <Button size="sm" onClick={() => void OpenDir(row.value ?? '')}>
-                打开
-              </Button>
-            )}
-          </div>
+          <SettingRow
+            key={row.label}
+            title={row.label}
+            description={<code className="break-all font-mono text-[12px] text-muted">{row.value || '—'}</code>}
+            control={
+              row.open ? (
+                <Button size="sm" onClick={() => void OpenDir(row.value ?? '')}>
+                  <IconFolderOpen size={13} />
+                  打开目录
+                </Button>
+              ) : null
+            }
+          />
         ))}
-      </Card>
+      </SettingGroup>
 
-      <section>
-        <SectionTitle>已装 skills（{info?.skills.length ?? 0}）</SectionTitle>
-        {info?.skills.length ? (
-          <ul className="flex flex-wrap gap-1.5 text-xs text-muted">
-            {info.skills.map((skill) => (
-              <li key={skill} className="rounded bg-surface2 px-1.5 py-0.5">{skill}</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[13px] text-muted">
-            把 skill 目录（含 SKILL.md）放进上面的 Skills 目录，再点「保存并重启」即可加载。
-          </p>
-        )}
-      </section>
-
-      <section>
-        <SectionTitle>聊天系统提示词</SectionTitle>
-        <p className="text-[13px] text-muted">
-          只作用于「聊天」页，和「打招呼语」的提示词是两套：打招呼语是固定的求职者口吻（120 字、不虚构），
-          聊天这里是通用求职助手人设。
-        </p>
-        <TextArea
-          className="min-h-[160px] font-mono text-xs leading-relaxed"
-          value={prompt}
-          spellCheck={false}
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-        <div className="mt-2 flex items-center gap-2.5">
-          <Button variant="primary" onClick={() => void savePrompt()} disabled={busy}>
-            保存并重启 agent
-          </Button>
+      <SettingGroup title={`已安装 Skills（${info?.skills.length ?? 0}）`}>
+        <div className="px-4 py-3.5">
+          {info?.skills.length ? (
+            <ul className="flex flex-wrap gap-1.5">
+              {info.skills.map((skill) => (
+                <li key={skill}>
+                  <Badge tone="neutral" className="rounded-md px-2.5 py-1 font-mono text-[12px]">
+                    {skill}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] leading-relaxed text-muted">
+              将包含 <code className="font-mono text-body2">SKILL.md</code> 的技能文件夹放入上方的 Skills 目录，再点击下方「保存并重启」即可自动加载。
+            </p>
+          )}
         </div>
-      </section>
+      </SettingGroup>
 
-      <section>
-        <SectionTitle>MCP 配置（mcp.json）</SectionTitle>
-        <p className="text-[13px] text-muted">支持 Claude Desktop / Cursor 的 mcpServers 写法，服务名只允许字母、数字、_、-。</p>
-        <TextArea
-          className="min-h-[200px] font-mono text-xs leading-relaxed"
-          value={mcp}
-          spellCheck={false}
-          onChange={(event) => setMcp(event.target.value)}
-        />
-        <div className="mt-2 flex items-center gap-2.5">
-          <Button variant="primary" onClick={() => void save()} disabled={busy}>
-            {busy ? '保存中…' : '保存并重启'}
-          </Button>
-          <Button onClick={() => void load()}>重新读取</Button>
+      <SettingGroup
+        title="聊天系统提示词"
+        description="仅作用于桌面端「聊天」页；扩展的「打招呼语」使用独立的求职者人设提示词。"
+      >
+        <div className="flex flex-col gap-3 p-4">
+          <TextArea
+            className="min-h-[160px] bg-canvas font-mono text-[13px] leading-relaxed"
+            value={prompt}
+            spellCheck={false}
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+          <div className="flex items-center justify-end">
+            <Button variant="primary" onClick={() => void savePrompt()} disabled={busy}>
+              保存并重启 Agent
+            </Button>
+          </div>
         </div>
-      </section>
-    </div>
+      </SettingGroup>
+
+      <SettingGroup
+        title="MCP 服务配置（mcp.json）"
+        description="兼容 Claude Desktop / Cursor 的 mcpServers 格式，服务名仅允许字母、数字、下划线和连字符。"
+      >
+        <div className="flex flex-col gap-3 p-4">
+          <TextArea
+            className="min-h-[200px] bg-canvas font-mono text-[13px] leading-relaxed"
+            value={mcp}
+            spellCheck={false}
+            onChange={(event) => setMcp(event.target.value)}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <Button onClick={() => void load()} disabled={busy}>
+              <IconRefresh size={14} />
+              重新读取
+            </Button>
+            <Button variant="primary" onClick={() => void save()} disabled={busy}>
+              {busy ? '保存中…' : '保存并重启'}
+            </Button>
+          </div>
+        </div>
+      </SettingGroup>
+    </>
   )
 }

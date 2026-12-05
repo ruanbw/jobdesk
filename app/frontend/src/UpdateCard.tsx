@@ -3,7 +3,8 @@ import { Events } from '@wailsio/runtime'
 
 import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/bossapp/updateapi'
 import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
-import { Button, Card, Notice, Select, Toggle } from './ui'
+import { Badge, Button, Notice, PageHeader, Select, SettingGroup, SettingRow, Switch } from './ui'
+import { BrandMark, IconRefresh } from './ui/icons'
 
 const INTERVALS = [
   { hours: 1, label: '每小时' },
@@ -25,8 +26,12 @@ export default function UpdateCard() {
   const [settings, setSettings] = useState<UpdateSettings | null>(null)
 
   useEffect(() => {
-    void Version().then(setCurrent)
-    void Settings().then(setSettings)
+    void Version()
+      .then(setCurrent)
+      .catch(() => {})
+    void Settings()
+      .then(setSettings)
+      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -35,13 +40,12 @@ export default function UpdateCard() {
         const data = payload?.data ?? payload
         if (data && typeof data.written === 'number') setProgress({ written: data.written, total: data.total ?? 0 })
       }),
-      Events.On('wails:updater:verifying', () => setStatus('校验签名…')),
-      Events.On('wails:updater:installing', () => setStatus('安装中，即将重启…')),
+      Events.On('wails:updater:verifying', () => setStatus('正在校验签名…')),
+      Events.On('wails:updater:installing', () => setStatus('正在安装更新，应用即将重启…')),
       Events.On('wails:updater:error', (payload: any) => {
         setBusy(false)
-        setStatus(`失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`)
+        setStatus(`更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`)
       }),
-      // 后台定时检查发现新版本
       Events.On('boss:update:available', (payload: any) => {
         const info = payload?.data ?? payload
         if (info?.latest) {
@@ -66,14 +70,14 @@ export default function UpdateCard() {
 
   const check = useCallback(async () => {
     setBusy(true)
-    setStatus('检查中…')
+    setStatus('正在检查更新…')
     setProgress(null)
     try {
       const info = await Check()
       setLatest(info.latest ?? '')
       setNotes(info.notes ?? '')
       setAvailable(Boolean(info.available))
-      setStatus(info.available ? `发现新版本 ${info.latest}` : '已是最新版本')
+      setStatus(info.available ? `发现新版本 ${info.latest}` : '当前已是最新版本')
     } catch (err) {
       setStatus(`检查失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -83,11 +87,11 @@ export default function UpdateCard() {
 
   const install = async () => {
     setBusy(true)
-    setStatus('开始下载…')
+    setStatus('开始下载更新包…')
     try {
       await Install()
       const state = await State()
-      setStatus(`下载完成（${state}），重启后生效`)
+      setStatus(`下载完成（${state}），重启应用后生效`)
     } catch (err) {
       setStatus(`安装失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -95,73 +99,114 @@ export default function UpdateCard() {
     }
   }
 
-  const percent = progress && progress.total > 0 ? Math.round((progress.written / progress.total) * 100) : null
+  const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.written / progress.total) * 100)) : null
 
   return (
-    <Card className="gap-2.5">
-      <h2 className="text-[15px] font-semibold">版本与更新</h2>
-      <p className="text-[13px] text-muted">
-        当前版本 <code>{current || '…'}</code>
-        {latest && available && (
-          <>
-            {' '}
-            · 最新 <code>{latest}</code>
-          </>
-        )}
-      </p>
-      {notes && available && <p className="text-[13px] text-muted">{notes}</p>}
+    <>
+      <PageHeader title="版本与更新" description="管理 boss 桌面端的版本检查与自动更新策略。" />
 
-      {settings && (
-        <div className="flex flex-col gap-2 pt-1">
-          <Toggle checked={settings.autoCheck} onChange={(value) => void saveSettings({ ...settings, autoCheck: value })}>
-            自动检测新版本
-          </Toggle>
+      <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-5">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <BrandMark size={44} className="shrink-0" />
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[16px] font-semibold text-body">boss</span>
+                <Badge tone="neutral" className="font-mono">
+                  v{current || '…'}
+                </Badge>
+                {available && latest && <Badge tone="accent">新版本 v{latest}</Badge>}
+              </div>
+              <span className="text-[13px] text-muted">BOSS 求职岗位管理与 AI 助手</span>
+            </div>
+          </div>
 
-          <Toggle
-            checked={settings.autoDownload}
-            disabled={!settings.autoCheck}
-            onChange={(value) => void saveSettings({ ...settings, autoDownload: value })}
-          >
-            检测到就自动下载并安装（会重启应用）
-          </Toggle>
-
-          <label className="flex items-center gap-2 text-[13px]">
-            <span>检测频率</span>
-            <Select
-              className="w-auto"
-              value={settings.intervalHours}
-              disabled={!settings.autoCheck}
-              onChange={(event) => void saveSettings({ ...settings, intervalHours: Number(event.target.value) })}
-            >
-              {INTERVALS.map((item) => (
-                <option key={item.hours} value={item.hours}>
-                  {item.label}
-                </option>
-              ))}
-            </Select>
-          </label>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={() => void check()} disabled={busy}>
+              <IconRefresh size={14} className={busy ? 'animate-spin' : ''} />
+              检查更新
+            </Button>
+            {available && (
+              <Button variant="primary" onClick={() => void install()} disabled={busy}>
+                下载并安装
+              </Button>
+            )}
+          </div>
         </div>
-      )}
 
-      {progress && (
-        <p className="text-[13px] text-muted">
-          下载 {percent !== null ? `${percent}%` : ''}（{(progress.written / 1024 / 1024).toFixed(1)} MB
-          {progress.total ? ` / ${(progress.total / 1024 / 1024).toFixed(1)} MB` : ''}）
-        </p>
-      )}
-
-      <div className="flex items-center gap-2.5">
-        <Button onClick={() => void check()} disabled={busy}>
-          立即检查
-        </Button>
-        {available && (
-          <Button variant="primary" onClick={() => void install()} disabled={busy}>
-            下载并安装
-          </Button>
+        {notes && available && (
+          <div className="rounded-lg border border-line bg-canvas px-3.5 py-2.5 text-[13px] leading-relaxed text-body2">
+            {notes}
+          </div>
         )}
+
+        {progress && (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[13px] text-muted tabular-nums">
+              <span>下载进度</span>
+              <span>
+                {percent !== null ? `${percent}% · ` : ''}
+                {(progress.written / 1024 / 1024).toFixed(1)} MB
+                {progress.total ? ` / ${(progress.total / 1024 / 1024).toFixed(1)} MB` : ''}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface2">
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-150"
+                style={{ width: `${percent ?? 35}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {status && <Notice kind={status.includes('失败') ? 'error' : 'muted'}>{status}</Notice>}
       </div>
 
-      {status && <Notice kind="muted">{status}</Notice>}
-    </Card>
+      {settings && (
+        <SettingGroup title="自动更新偏好">
+          <SettingRow
+            title="自动检测新版本"
+            description="在后台定期检查是否有可用更新。"
+            control={
+              <Switch
+                label="自动检测新版本"
+                checked={settings.autoCheck}
+                onChange={(value) => void saveSettings({ ...settings, autoCheck: value })}
+              />
+            }
+          />
+          <SettingRow
+            title="自动下载并安装"
+            description="检测到新版本后自动下载并在安装完成后重启应用。"
+            control={
+              <Switch
+                label="自动下载并安装"
+                checked={settings.autoDownload}
+                disabled={!settings.autoCheck}
+                onChange={(value) => void saveSettings({ ...settings, autoDownload: value })}
+              />
+            }
+          />
+          <SettingRow
+            title="检测频率"
+            description="设置后台轮询检查的时间间隔。"
+            control={
+              <Select
+                className="w-[128px] py-1.5 text-[13px]"
+                value={settings.intervalHours}
+                disabled={!settings.autoCheck}
+                onChange={(event) => void saveSettings({ ...settings, intervalHours: Number(event.target.value) })}
+              >
+                {INTERVALS.map((item) => (
+                  <option key={item.hours} value={item.hours}>
+                    {item.label}
+                  </option>
+                ))}
+              </Select>
+            }
+          />
+        </SettingGroup>
+      )}
+    </>
   )
 }

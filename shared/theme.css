@@ -1,78 +1,200 @@
-/* 共享的设计令牌：app（Wails）与扩展（WXT）都引用这一个文件。
-   主题模块以后只需要覆盖这里的 CSS 变量（例如 [data-theme="light"]），
-   两端的 Tailwind 语义类会自动跟随。 */
+/* 共享的设计令牌：app（Wails）与扩展（WXT）共用这一个文件。
+   支持 Light / Dark / 跟随系统（auto），全局默认字号 14px。 */
 
 :root {
   color-scheme: light dark;
 
   --bg: #ffffff;
-  --surface: #f6f7f9;
+  --rail: #f4f5f7;
+  --surface: #f8f9fb;
   --surface-2: #eef0f4;
-  --line: #e5e7eb;
-  --body: #111318;
-  --muted: #5c636e;
-  --accent: #00a6a6;
-  --accent-soft: rgba(0, 166, 166, 0.1);
-  --danger: #d64545;
-  --danger-soft: rgba(214, 69, 69, 0.1);
+  --surface-hover: #e5e8ef;
+  --line: #e5e7ec;
+  --line-strong: #d1d5df;
+
+  --body: #14171f;
+  --body-2: #384152;
+  --muted: #646c79;
+
+  --accent: #0d9488;
+  --accent-hover: #0f766e;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(13, 148, 136, 0.10);
+  --accent-ring: rgba(13, 148, 136, 0.28);
+
+  --success: #16a34a;
+  --success-soft: rgba(22, 163, 74, 0.10);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+
+  --tooltip-bg: #181c24;
+  --tooltip-fg: #f8fafc;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16181d;
-    --surface: #1e2128;
-    --surface-2: #22262f;
-    --line: #2c313b;
-    --body: #e8eaed;
-    --muted: #9aa1ab;
-    --accent: #3ddad7;
-    --accent-soft: rgba(61, 218, 215, 0.12);
-    --danger: #ff6b6b;
-    --danger-soft: rgba(255, 107, 107, 0.12);
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #13161b;
+    --rail: #0e1015;
+    --surface: #1a1e25;
+    --surface-2: #232832;
+    --surface-hover: #2c3240;
+    --line: #272d38;
+    --line-strong: #374050;
+
+    --body: #eceff4;
+    --body-2: #c9d1de;
+    --muted: #8d96a6;
+
+    --accent: #2dd4bf;
+    --accent-hover: #14b8a6;
+    --accent-fg: #06211e;
+    --accent-soft: rgba(45, 212, 191, 0.13);
+    --accent-ring: rgba(45, 212, 191, 0.34);
+
+    --success: #4ade80;
+    --success-soft: rgba(74, 222, 128, 0.13);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.14);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.13);
+
+    --tooltip-bg: #eceff4;
+    --tooltip-fg: #111318;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.32);
   }
 }
 
-/* 显式主题（主题模块用）：html[data-theme] 时覆盖系统偏好 */
 :root[data-theme='light'] {
+  color-scheme: light;
+
   --bg: #ffffff;
-  --surface: #f6f7f9;
+  --rail: #f4f5f7;
+  --surface: #f8f9fb;
   --surface-2: #eef0f4;
-  --line: #e5e7eb;
-  --body: #111318;
-  --muted: #5c636e;
-  --accent: #00a6a6;
-  --accent-soft: rgba(0, 166, 166, 0.1);
-  --danger: #d64545;
-  --danger-soft: rgba(214, 69, 69, 0.1);
+  --surface-hover: #e5e8ef;
+  --line: #e5e7ec;
+  --line-strong: #d1d5df;
+
+  --body: #14171f;
+  --body-2: #384152;
+  --muted: #646c79;
+
+  --accent: #0d9488;
+  --accent-hover: #0f766e;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(13, 148, 136, 0.10);
+  --accent-ring: rgba(13, 148, 136, 0.28);
+
+  --success: #16a34a;
+  --success-soft: rgba(22, 163, 74, 0.10);
+  --warning: #d97706;
+  --warning-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+
+  --tooltip-bg: #181c24;
+  --tooltip-fg: #f8fafc;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 :root[data-theme='dark'] {
-  --bg: #16181d;
-  --surface: #1e2128;
-  --surface-2: #22262f;
-  --line: #2c313b;
-  --body: #e8eaed;
-  --muted: #9aa1ab;
-  --accent: #3ddad7;
-  --accent-soft: rgba(61, 218, 215, 0.12);
-  --danger: #ff6b6b;
-  --danger-soft: rgba(255, 107, 107, 0.12);
+  color-scheme: dark;
+
+  --bg: #13161b;
+  --rail: #0e1015;
+  --surface: #1a1e25;
+  --surface-2: #232832;
+  --surface-hover: #2c3240;
+  --line: #272d38;
+  --line-strong: #374050;
+
+  --body: #eceff4;
+  --body-2: #c9d1de;
+  --muted: #8d96a6;
+
+  --accent: #2dd4bf;
+  --accent-hover: #14b8a6;
+  --accent-fg: #06211e;
+  --accent-soft: rgba(45, 212, 191, 0.13);
+  --accent-ring: rgba(45, 212, 191, 0.34);
+
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, 0.13);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.13);
+
+  --tooltip-bg: #eceff4;
+  --tooltip-fg: #111318;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.32);
 }
 
-/* 把令牌映射成 Tailwind 语义类：bg-canvas / text-muted / border-line… */
+/* 映射为 Tailwind v4 语义令牌 */
 @theme inline {
   --color-canvas: var(--bg);
+  --color-rail: var(--rail);
   --color-surface: var(--surface);
   --color-surface2: var(--surface-2);
+  --color-surface-hover: var(--surface-hover);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-body: var(--body);
+  --color-body2: var(--body-2);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-ring: var(--accent-ring);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-tooltip-bg: var(--tooltip-bg);
+  --color-tooltip-fg: var(--tooltip-fg);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
-  --radius-card: 10px;
-  --radius-control: 7px;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  --radius-card: 12px;
+  --radius-control: 8px;
+}
+
+/* 浏览器表面细节：文本选中、光标与细滚动条 */
+::selection {
+  background: var(--accent-soft);
+  color: var(--body);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }

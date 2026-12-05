@@ -1,9 +1,12 @@
 package store
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -43,6 +46,19 @@ type Resume struct {
 	SyncedAt int64     `json:"syncedAt"`
 }
 
+// Provider 是用户配置的一个模型平台（密钥按用户选择明文存库）
+type Provider struct {
+	ID           string   `json:"id"`
+	PresetID     string   `json:"presetId"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	BaseURL      string   `json:"baseUrl"`
+	APIKey       string   `json:"apiKey"`
+	Models       []string `json:"models"`
+	DefaultModel string   `json:"defaultModel"`
+	UpdatedAt    int64    `json:"updatedAt"`
+}
+
 type Store struct {
 	db *sql.DB
 }
@@ -68,6 +84,17 @@ CREATE TABLE IF NOT EXISTS visits (
 );
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
+CREATE TABLE IF NOT EXISTS providers (
+	id            TEXT PRIMARY KEY,
+	preset_id     TEXT NOT NULL DEFAULT '',
+	name          TEXT NOT NULL DEFAULT '',
+	kind          TEXT NOT NULL DEFAULT 'openai',
+	base_url      TEXT NOT NULL DEFAULT '',
+	api_key       TEXT NOT NULL DEFAULT '',
+	models        TEXT NOT NULL DEFAULT '[]',
+	default_model TEXT NOT NULL DEFAULT '',
+	updated_at    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS resumes (
 	id        INTEGER PRIMARY KEY AUTOINCREMENT,
 	name      TEXT NOT NULL DEFAULT '',
@@ -222,4 +249,76 @@ func orEmptySections(values []Section) []Section {
 		return []Section{}
 	}
 	return values
+}
+
+func newID() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buf)
+}
+
+func (s *Store) ListProviders() ([]Provider, error) {
+	rows, err := s.db.Query(`
+SELECT id, preset_id, name, kind, base_url, api_key, models, default_model, updated_at
+FROM providers ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	providers := make([]Provider, 0, 8)
+	for rows.Next() {
+		var p Provider
+		var models string
+		if err := rows.Scan(&p.ID, &p.PresetID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &p.DefaultModel, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		json.Unmarshal([]byte(models), &p.Models)
+		providers = append(providers, p)
+	}
+	return providers, rows.Err()
+}
+
+// UpsertProvider 保存平台配置；id 为空时新建
+func (s *Store) UpsertProvider(p Provider) (Provider, error) {
+	if p.BaseURL == "" {
+		return p, errors.New("baseUrl 不能为空")
+	}
+	if p.ID == "" {
+		p.ID = newID()
+	}
+	if p.Kind == "" {
+		p.Kind = "openai"
+	}
+	p.UpdatedAt = nowMillis()
+
+	models, _ := json.Marshal(orEmpty(p.Models))
+	_, err := s.db.Exec(`
+INSERT INTO providers (id, preset_id, name, kind, base_url, api_key, models, default_model, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+	preset_id     = excluded.preset_id,
+	name          = excluded.name,
+	kind          = excluded.kind,
+	base_url      = excluded.base_url,
+	api_key       = excluded.api_key,
+	models        = excluded.models,
+	default_model = excluded.default_model,
+	updated_at    = excluded.updated_at`,
+		p.ID, p.PresetID, p.Name, p.Kind, p.BaseURL, p.APIKey, string(models), p.DefaultModel, p.UpdatedAt)
+	return p, err
+}
+
+func (s *Store) DeleteProvider(id string) error {
+	_, err := s.db.Exec(`DELETE FROM providers WHERE id = ?`, id)
+	return err
+}
+
+// SaveProviderModels 缓存拉到的模型列表
+func (s *Store) SaveProviderModels(id string, models []string) error {
+	encoded, _ := json.Marshal(orEmpty(models))
+	_, err := s.db.Exec(`UPDATE providers SET models = ?, updated_at = ? WHERE id = ?`, string(encoded), nowMillis(), id)
+	return err
 }

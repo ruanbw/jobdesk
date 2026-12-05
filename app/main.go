@@ -15,6 +15,7 @@ import (
 
 	"bossapp/internal/api"
 	"bossapp/internal/config"
+	"bossapp/internal/llm"
 	"bossapp/internal/store"
 )
 
@@ -33,6 +34,24 @@ type DataService struct {
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
 
 func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
+
+// Catalog 返回内置的平台目录（来自 models.dev 快照）
+func (d *DataService) Catalog() map[string]any {
+	return map[string]any{"syncedAt": llm.CatalogSyncedAt(), "providers": llm.Presets()}
+}
+
+func (d *DataService) Providers() ([]store.Provider, error) { return d.store.ListProviders() }
+
+func (d *DataService) SaveProvider(provider store.Provider) (store.Provider, error) {
+	return d.store.UpsertProvider(provider)
+}
+
+func (d *DataService) DeleteProvider(id string) error { return d.store.DeleteProvider(id) }
+
+// FetchModels 用平台自己的协议现拉模型列表
+func (d *DataService) FetchModels(kind, baseURL, apiKey string) ([]string, error) {
+	return llm.FetchModels(context.Background(), kind, baseURL, apiKey)
+}
 
 // Connection 给前端展示扩展该怎么配
 func (d *DataService) Connection() map[string]string {

@@ -63,9 +63,9 @@ func Resolve() (Paths, error) {
 		if err := store.SaveSettings(defaultSettings); err != nil {
 			return Paths{}, err
 		}
-	} else if current := store.LoadSettings(); current.Theme == "" {
-		current.Theme = "auto"
-		if err := store.SaveSettings(current); err != nil {
+	} else {
+		// 统一写回一次：补齐新字段（theme 等），文件始终是完整的
+		if err := store.SaveSettings(store.LoadSettings()); err != nil {
 			return Paths{}, err
 		}
 	}

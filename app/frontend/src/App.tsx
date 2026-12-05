@@ -1,3 +1,4 @@
+/** 窗口主界面：岗位 / 简历 / 聊天 / 设置 四个标签。 */
 import { useEffect, useMemo, useState } from 'react'
 
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'

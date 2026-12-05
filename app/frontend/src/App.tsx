@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
 import Chat from './Chat'
 import Settings from './Settings'
+import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
+import { applyTheme, normalizeTheme } from './theme'
 import { Badge, Notice } from './ui'
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import type { Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
@@ -28,6 +30,12 @@ export default function App() {
   const [connection, setConnection] = useState<Record<string, string | undefined>>({})
   const [selected, setSelected] = useState<string | null>(null)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    void fetchSettings()
+      .then((settings) => applyTheme(normalizeTheme(settings.theme)))
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     const load = async () => {

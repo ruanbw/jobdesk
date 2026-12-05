@@ -202,9 +202,10 @@ type Settings struct {
 	AutoDownload  bool   `json:"autoDownload"`
 	IntervalHours int    `json:"intervalHours"`
 	ChatPrompt    string `json:"chatPrompt"`
+	Theme         string `json:"theme"` // auto | light | dark
 }
 
-var defaultSettings = Settings{AutoCheck: true, AutoDownload: false, IntervalHours: 6}
+var defaultSettings = Settings{AutoCheck: true, AutoDownload: false, IntervalHours: 6, Theme: "auto"}
 
 func (p *ProviderStore) LoadSettings() Settings {
 	raw, err := os.ReadFile(p.paths.Settings)

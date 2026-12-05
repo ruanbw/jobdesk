@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react';
 
 import { DEFAULT_BASE_URL, api, getSettings, saveSettings } from '@/lib/api.ts';
+import { applyTheme, loadTheme, saveTheme, type Theme } from '@/lib/theme.ts';
 
 
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useState<Theme>('auto');
 
   useEffect(() => {
     void getSettings().then((settings) => setBaseUrl(settings.baseUrl));
+    void loadTheme().then((value) => {
+      setTheme(value)
+      applyTheme(value)
+    });
   }, []);
 
   const onSave = async () => {
@@ -45,6 +51,22 @@ export default function App() {
       <label className="flex flex-col gap-1.5">
         <span>接口地址</span>
         <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder={DEFAULT_BASE_URL} />
+      </label>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="text-xs font-semibold text-muted">主题</span>
+        <select
+          value={theme}
+          onChange={(event) => {
+            const next = event.target.value as Theme;
+            setTheme(next);
+            void saveTheme(next);
+          }}
+        >
+          <option value="auto">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
       </label>
 
       <div className="flex items-center gap-2.5">

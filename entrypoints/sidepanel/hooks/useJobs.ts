@@ -20,9 +20,18 @@ export function useJobs() {
 
   useEffect(() => {
     void refresh();
-    // app 在更新数据时面板不会收到推送，靠轮询跟上
-    const timer = setInterval(() => void refresh(), 15_000);
-    return () => clearInterval(timer);
+    // app 在更新数据时面板不会收到推送，靠轮询跟上；页面隐藏时暂停轮询
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 15_000);
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refresh]);
 
   return { jobs, offline, pending, refresh };

@@ -25,7 +25,7 @@ export default function App() {
 
   const currentView =
     status === 'ready' && job ? (
-      <JobView job={job} onRefresh={() => void refresh()} modelReady={modelReady} />
+      <JobView key={job.url} job={job} onRefresh={() => void refresh()} modelReady={modelReady} />
     ) : (
       <div className="flex flex-col items-start gap-3 rounded-xl border border-line bg-surface p-4 text-[14px] text-muted">
         {status === 'loading' && <p>正在读取当前页面岗位信息…</p>}

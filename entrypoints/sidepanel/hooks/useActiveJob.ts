@@ -24,10 +24,14 @@ export function useActiveJob() {
   const [job, setJob] = useState<JobInfo | null>(null);
   const [status, setStatus] = useState<JobStatus>('loading');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reqIdRef = useRef(0);
 
   const refresh = useCallback(async (retry = true) => {
+    const reqId = ++reqIdRef.current;
+
     for (let attempt = 0; attempt < (retry ? 3 : 1); attempt++) {
       const { job: next, onJobPage } = await readJobFromActiveTab();
+      if (reqId !== reqIdRef.current) return;
 
       if (!onJobPage) {
         setJob(null);
@@ -40,8 +44,12 @@ export function useActiveJob() {
         return;
       }
       if (attempt === 0) setStatus('loading');
-      await sleep(600);
+      if (attempt + 1 < (retry ? 3 : 1)) {
+        await sleep(600);
+        if (reqId !== reqIdRef.current) return;
+      }
     }
+    if (reqId !== reqIdRef.current) return;
     setJob(null);
     setStatus('no-data');
   }, []);
@@ -56,8 +64,11 @@ export function useActiveJob() {
     void refresh();
 
     const onActivated = () => scheduleRefresh();
-    const onUpdated = (_tabId: number, info: { status?: string; url?: string }) => {
-      if (info.status === 'complete' || info.url) scheduleRefresh();
+    const onUpdated = (tabId: number, info: { status?: string; url?: string }) => {
+      if (info.status !== 'complete' && !info.url) return;
+      void browser.tabs.query({ active: true, currentWindow: true }).then(([active]) => {
+        if (active?.id === tabId) scheduleRefresh();
+      });
     };
     const onMessage = (message: unknown) => {
       if ((message as { type?: string } | undefined)?.type === 'JOB_INFO_UPDATED') void refresh(false);
@@ -68,6 +79,7 @@ export function useActiveJob() {
     browser.runtime.onMessage.addListener(onMessage);
 
     return () => {
+      reqIdRef.current += 1;
       browser.tabs.onActivated.removeListener(onActivated);
       browser.tabs.onUpdated.removeListener(onUpdated);
       browser.runtime.onMessage.removeListener(onMessage);

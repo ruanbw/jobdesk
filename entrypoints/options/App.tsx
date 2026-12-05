@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { DEFAULT_BASE_URL, api, getSettings, saveSettings } from '@/lib/api.ts'
-import { saveTheme, syncThemeFromApp, type Theme } from '@/lib/theme.ts'
+import { saveTheme, syncThemeFromApp, watchThemeChanges, type Theme } from '@/lib/theme.ts'
 import { Button, Notice, cn } from '@/entrypoints/sidepanel/ui'
 import { BrandMark, IconCheck, IconMonitor, IconMoon, IconSun } from '@/entrypoints/sidepanel/ui/icons.tsx'
 
@@ -61,18 +61,41 @@ export default function App() {
   useEffect(() => {
     void getSettings().then((settings) => setBaseUrl(settings.baseUrl))
     void syncThemeFromApp().then(setTheme)
+    return watchThemeChanges(setTheme)
   }, [])
 
+  const normalizeBaseUrl = (raw: string): string | null => {
+    const candidate = raw.trim() || DEFAULT_BASE_URL
+    try {
+      const parsed = new URL(candidate)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+      return candidate.replace(/\/+$/, '')
+    } catch {
+      return null
+    }
+  }
+
   const onSave = async () => {
-    await saveSettings({ baseUrl: baseUrl.trim() || DEFAULT_BASE_URL })
+    const normalized = normalizeBaseUrl(baseUrl)
+    if (!normalized) {
+      setStatus({ text: '接口地址格式不正确，请填写 http:// 或 https:// 开头的地址', kind: 'error' })
+      return
+    }
+    setBaseUrl(normalized)
+    await saveSettings({ baseUrl: normalized })
     setStatus({ text: '接口地址已保存', kind: 'ok' })
   }
 
   const onTest = async () => {
+    const normalized = normalizeBaseUrl(baseUrl)
+    if (!normalized) {
+      setStatus({ text: '接口地址格式不正确，请填写 http:// 或 https:// 开头的地址', kind: 'error' })
+      return
+    }
     setBusy(true)
     setStatus({ text: '正在测试连接…', kind: 'muted' })
     try {
-      await api.health()
+      await api.health(normalized)
       setStatus({ text: 'boss 桌面端在线，数据同步正常', kind: 'ok' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { Assessment, GreetingResult } from '@/lib/api.ts'
 import type { JobInfo } from '@/lib/boss/messages.ts'
@@ -21,19 +21,46 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [filled, setFilled] = useState(false)
+  const mountedRef = useRef(true)
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      for (const id of timersRef.current) clearTimeout(id)
+      timersRef.current = []
+    }
+  }, [])
+
+  const schedule = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current = timersRef.current.filter((item) => item !== id)
+      if (mountedRef.current) fn()
+    }, ms)
+    timersRef.current.push(id)
+  }
 
   const copyAll = async () => {
     const text = [job.title, job.salary, job.company, job.meta.join(' · '), '', job.description].filter(Boolean).join('\n')
-    await navigator.clipboard.writeText(text)
-    setCopiedAll(true)
-    setTimeout(() => setCopiedAll(false), 1500)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedAll(true)
+      schedule(() => setCopiedAll(false), 1500)
+    } catch {
+      setError('复制失败，请检查浏览器剪贴板权限')
+    }
   }
 
   const copyGreeting = async () => {
     if (!greeting) return
-    await navigator.clipboard.writeText(greeting)
-    setCopiedGreeting(true)
-    setTimeout(() => setCopiedGreeting(false), 1500)
+    try {
+      await navigator.clipboard.writeText(greeting)
+      setCopiedGreeting(true)
+      schedule(() => setCopiedGreeting(false), 1500)
+    } catch {
+      setError('复制失败，请检查浏览器剪贴板权限')
+    }
   }
 
   const generate = async () => {
@@ -44,6 +71,7 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
       const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job })) as
         | (Partial<GreetingResult> & { error?: string })
         | undefined
+      if (!mountedRef.current) return
       if (result?.error) {
         setError(result.error)
         return
@@ -56,21 +84,29 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
       setAssessment(result.assessment ?? null)
       setViolations(result.violations ?? [])
     } catch (err) {
+      if (!mountedRef.current) return
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (mountedRef.current) setBusy(false)
     }
   }
 
   /** 把生成结果填进页面上打开的沟通窗口 */
   const fillIntoChat = async () => {
     if (!greeting) return
+    setError('')
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) return
-      await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: greeting })
+      const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: greeting })) as
+        | { ok?: boolean }
+        | undefined
+      if (!res?.ok) {
+        setError('当前页面未找到可编辑输入框，请先打开沟通窗口后再试')
+        return
+      }
       setFilled(true)
-      setTimeout(() => setFilled(false), 1500)
+      schedule(() => setFilled(false), 1500)
     } catch {
       setError('当前页面未找到可编辑输入框，请先打开沟通窗口后再试')
     }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import type { Assessment, GreetingResult } from '@/lib/api.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
+import { Button, Notice, Hint } from '../ui';
 
 interface Props {
   job: JobInfo;
@@ -84,14 +85,14 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">打招呼语</h2>
-          <button
+          <Button
             className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2"
             onClick={() => void generate()}
             disabled={busy || !modelReady}
             title={modelReady ? '' : '先在 app 的「模型」页添加平台并选择默认模型'}
           >
             {busy ? '生成中…' : greeting ? '重新生成' : '生成'}
-          </button>
+          </Button>
         </div>
 
         {greeting ? (
@@ -101,12 +102,12 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
                 <span className="text-xs font-semibold">
                   {assessment.level === 'high' ? '匹配度高' : assessment.level === 'medium' ? '方向相关' : '技术栈差距较大'}
                 </span>
-                {assessment.gaps.length > 0 && <p className="text-xs text-muted">简历缺：{assessment.gaps.join('、')}</p>}
+                {assessment.gaps.length > 0 && <Hint>简历缺：{assessment.gaps.join('、')}</Hint>}
                 {assessment.transferable.length > 0 && (
-                  <p className="text-xs text-muted">可迁移：{assessment.transferable.join('、')}</p>
+                  <Hint>可迁移：{assessment.transferable.join('、')}</Hint>
                 )}
                 {assessment.level === 'low' && (
-                  <p className="text-xs text-muted">已按「诚实自荐」生成，不会声称具备该技术栈。</p>
+                  <Hint>已按「诚实自荐」生成，不会声称具备该技术栈。</Hint>
                 )}
                 {violations.length > 0 && (
                   <p className="text-xs text-danger">
@@ -117,25 +118,25 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
             )}
             <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{greeting}</div>
             <div className="flex items-center gap-2">
-              <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void navigator.clipboard.writeText(greeting)}>
+              <Button onClick={() => void navigator.clipboard.writeText(greeting)}>
                 复制
-              </button>
-              <button className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void fillIntoChat()}>
+              </Button>
+              <Button variant="primary" onClick={() => void fillIntoChat()}>
                 {filled ? '已填入' : '填入沟通窗口'}
-              </button>
+              </Button>
             </div>
           </>
         ) : (
-          <p className="text-xs text-muted">
+          <Hint>
             {busy
               ? '正在用你配置的模型读简历和岗位要求…'
               : modelReady
                 ? '基于「我的」里的简历 + 这个岗位的要求生成一句打招呼语。'
                 : '还没有可用的模型：先到 app 的「模型」页添加平台并选择默认模型，这里才能生成。'}
-          </p>
+          </Hint>
         )}
 
-        {error && <p className="text-[12.5px] text-accent">{error}</p>}
+        {error && <Notice kind="ok">{error}</Notice>}
       </section>
 
       <section className="flex flex-col gap-2">
@@ -159,12 +160,12 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
       )}
 
       <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
-        <button className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white hover:brightness-105" onClick={onRefresh}>
+        <Button variant="primary" onClick={onRefresh}>
           刷新
-        </button>
-        <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void copyAll()}>
+        </Button>
+        <Button onClick={() => void copyAll()}>
           {copied ? '已复制' : '复制全文'}
-        </button>
+        </Button>
         <span className="ml-auto text-xs text-muted">{new Date(job.extractedAt).toLocaleTimeString()}</span>
       </div>
     </>

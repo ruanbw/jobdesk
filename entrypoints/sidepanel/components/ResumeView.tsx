@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import type { Resume } from '@/lib/api.ts';
+import { Button, Notice, Hint } from '../ui';
 
 interface Props {
   resume: Resume | null;
@@ -32,7 +33,7 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
 
   return (
     <>
-      {offline && <p className="text-[12.5px] text-accent">app 没在运行，简历要在 app 里同步和查看。</p>}
+      {offline && <Notice kind="ok">app 没在运行，简历要在 app 里同步和查看。</Notice>}
 
       {resume ? (
         <>
@@ -41,9 +42,9 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
             {(resume.phone || resume.email) && (
               <p className="text-[13px] text-muted">{[resume.phone, resume.email].filter(Boolean).join(' · ')}</p>
             )}
-            <p className="text-xs text-muted">
+            <Hint>
               同步于 {new Date(resume.syncedAt).toLocaleString()} · {resume.sections.length} 个分区
-            </p>
+            </Hint>
           </header>
 
           {resume.sections.length > 0 ? (
@@ -52,14 +53,14 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
                 const open = expanded === section.key;
                 return (
                   <li key={section.key} className="overflow-hidden rounded-lg border border-line bg-surface">
-                    <button
+                    <Button
                       className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-[13px] font-semibold text-body hover:text-accent"
                       onClick={() => setExpanded(open ? null : section.key)}
                       aria-expanded={open}
                     >
                       <span>{section.label}</span>
                       <span className="font-normal text-muted">{open ? '−' : '+'}</span>
-                    </button>
+                    </Button>
                     {open && <div className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-[13.5px] leading-relaxed">{section.text}</div>}
                   </li>
                 );
@@ -76,16 +77,16 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
         </div>
       )}
 
-      {notice && <p className="text-[12.5px] text-accent">{notice}</p>}
+      {notice && <Notice kind="ok">{notice}</Notice>}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <button className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white hover:brightness-105" onClick={onSync} disabled={syncing}>
+        <Button variant="primary" onClick={onSync} disabled={syncing}>
           {syncing ? '同步中…' : resume ? '重新同步' : '同步简历'}
-        </button>
+        </Button>
         {resume && (
-          <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void copyAll()}>
+          <Button onClick={() => void copyAll()}>
             {copied ? '已复制' : '复制全文'}
-          </button>
+          </Button>
         )}
       </div>
     </>

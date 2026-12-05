@@ -47,9 +47,9 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   if (selected) {
     return (
       <>
-        <button className="self-start rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => setSelectedId(null)}>
+        <Button className="self-start" onClick={() => setSelectedId(null)}>
           ← 返回列表
-        </button>
+        </Button>
 
         <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
           <h1 className="text-lg font-semibold leading-snug">{selected.title || '未命名岗位'}</h1>
@@ -62,9 +62,9 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
               ))}
             </ul>
           )}
-          <p className="text-xs text-muted">
+          <Hint>
             {formatTime(selected.lastSeen)} · 共 {selected.visits} 次 · 最近 {formatFull(selected.lastSeen)}
-          </p>
+          </Hint>
         </header>
 
         <section className="flex flex-col gap-2">
@@ -73,9 +73,9 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
         </section>
 
         <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
-          <button className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => onOpen(selected.url)}>
+          <Button variant="primary" onClick={() => onOpen(selected.url)}>
             打开原页面
-          </button>
+          </Button>
         </div>
       </>
     );
@@ -86,14 +86,14 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
       <ul className="flex flex-col gap-1.5">
         {jobs.map((job) => (
           <li key={job.id}>
-            <button className="flex w-full flex-col gap-0.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left text-body hover:border-accent" onClick={() => setSelectedId(job.id)}>
+            <Button className="flex w-full flex-col gap-0.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-left text-body hover:border-accent" onClick={() => setSelectedId(job.id)}>
               <span className="line-clamp-2 text-[13.5px] font-semibold leading-snug">{job.title || job.url}</span>
               <span className="truncate text-xs text-muted">{[job.salary, job.company].filter(Boolean).join(' · ') || '—'}</span>
               <span className="text-[11.5px] text-muted/80">
                 {formatTime(job.lastSeen)}
                 {job.visits > 1 && ` · ${job.visits} 次`}
               </span>
-            </button>
+            </Button>
           </li>
         ))}
       </ul>

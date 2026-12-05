@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -42,9 +44,10 @@ var appIcon []byte
 
 // DataService 直接读同一个 SQLite，窗口里不留第二套数据来源
 type DataService struct {
-	store     *store.Store
-	cfg       *config.Config
-	providers *appcfg.ProviderStore
+	store            *store.Store
+	cfg              *config.Config
+	providers        *appcfg.ProviderStore
+	onProviderChange func()
 }
 
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
@@ -171,10 +174,22 @@ func (d *DataService) SaveProvider(provider store.Provider) (store.Provider, err
 	if provider.DefaultModel != "" && !llm.IsChatModel(provider.DefaultModel) {
 		return provider, fmt.Errorf("%s 是生图/视频/语音类模型，不能作为默认对话模型", provider.DefaultModel)
 	}
-	return d.providers.UpsertProvider(provider)
+	saved, err := d.providers.UpsertProvider(provider)
+	if err == nil && d.onProviderChange != nil {
+		d.onProviderChange()
+	}
+	return saved, err
 }
 
-func (d *DataService) DeleteProvider(id string) error { return d.providers.DeleteProvider(id) }
+func (d *DataService) DeleteProvider(id string) error {
+	if err := d.providers.DeleteProvider(id); err != nil {
+		return err
+	}
+	if d.onProviderChange != nil {
+		d.onProviderChange()
+	}
+	return nil
+}
 
 // FetchModels 用平台自己的协议现拉模型列表
 func (d *DataService) FetchModels(kind, baseURL, apiKey string) ([]string, error) {
@@ -212,11 +227,18 @@ func main() {
 	providers.MigrateFromDB(st)
 	log.Printf("配置目录: %s（提供商 %s）", paths.Root, paths.Providers)
 
+	var appRef atomic.Pointer[application.App]
+
 	// 扩展用的本机 API：和窗口共用同一个 store
 	srv := &http.Server{
-		Addr:              net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
-		Handler:           api.New(st, providers, greetFunc(st, providers)),
+		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
+		Handler: api.New(st, providers, greetFunc(st, providers), api.WithOnThemeChange(func(theme string) {
+			if a := appRef.Load(); a != nil {
+				a.Event.Emit("boss:settings:theme", theme)
+			}
+		})),
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -225,29 +247,28 @@ func main() {
 	}()
 
 	bundled := bundledRuntimeDir()
-	runtime := runtimeDir(cfg.Dir, bundled)
+	// 先把打包运行时复制到 app data，再解析实际运行时目录，保证首次启动即用独立副本
 	if err := ensureRuntime(cfg.Dir, bundled); err != nil {
 		log.Printf("警告：准备运行时失败: %v", err)
 	}
+	runtime := runtimeDir(cfg.Dir, bundled)
 	if _, err := os.Stat(filepath.Join(runtime, "bun")); err != nil {
 		log.Printf("警告：找不到运行时（%s），聊天功能不可用", runtime)
 	} else {
 		log.Printf("运行时: %s", runtime)
 	}
 
-	var appRef *application.App
-
 	chatService := chat.New(providers, runtime, nil)
 
 	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {
-			if appRef != nil {
-				appRef.Event.Emit(name, payload)
+			if a := appRef.Load(); a != nil {
+				a.Event.Emit(name, payload)
 			}
 		},
 		func() {
-			if appRef != nil {
-				appRef.Quit()
+			if a := appRef.Load(); a != nil {
+				a.Quit()
 			}
 		})
 	if err != nil {
@@ -258,7 +279,12 @@ func main() {
 		Name:        "boss",
 		Description: "BOSS 岗位与简历本地库",
 		Services: []application.Service{
-			application.NewService(&DataService{store: st, cfg: cfg, providers: providers}),
+			application.NewService(&DataService{
+				store:            st,
+				cfg:              cfg,
+				providers:        providers,
+				onProviderChange: func() { _ = chatService.Restart() },
+			}),
 			application.NewService(&ChatAPI{service: chatService}),
 			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version}),
 		},
@@ -271,15 +297,18 @@ func main() {
 		},
 	})
 
-	appRef = app
+	appRef.Store(app)
 	chatService.SetEmitter(func(event string, payload any) {
 		app.Event.Emit(event, payload)
 	})
 
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	defer stopLoop()
+
 	// 本地验证/调试用：BOSS_UPDATE_AUTOCHECK=1 时启动即检查并安装
 	if os.Getenv("BOSS_UPDATE_AUTOCHECK") == "1" && updateService != nil {
 		go func() {
-			info, err := updateService.Check(context.Background())
+			info, err := updateService.Check(loopCtx)
 			if err != nil {
 				log.Printf("自动检查更新失败: %v", err)
 				return
@@ -289,18 +318,18 @@ func main() {
 				return
 			}
 			log.Printf("发现新版本 %s，开始安装", info.Latest)
-			if err := updateService.Install(context.Background()); err != nil {
+			if err := updateService.Install(loopCtx); err != nil {
 				log.Printf("安装失败: %v", err)
 				return
 			}
 			log.Printf("安装完成，重启应用")
-			if err := updateService.Restart(context.Background()); err != nil {
+			if err := updateService.Restart(loopCtx); err != nil {
 				log.Printf("重启失败: %v", err)
 			}
 		}()
 	}
 
-	go runUpdateLoop(updateService, providers, app)
+	go runUpdateLoop(loopCtx, updateService, providers, app)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "boss",
@@ -335,6 +364,9 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Printf("退出: %v", err)
 	}
+
+	stopLoop()
+	_ = chatService.Restart()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -406,16 +438,30 @@ func copyTree(src, dst string) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
 		mode := os.FileMode(0o644)
 		if info.Mode()&0o111 != 0 {
 			mode = 0o755
 		}
-		return os.WriteFile(target, data, mode)
+		return copyFile(path, target, mode)
 	})
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func envOr(key, fallback string) string {
@@ -426,17 +472,19 @@ func envOr(key, fallback string) string {
 }
 
 // runUpdateLoop 按用户设置定时检查；开了自动下载就直接装并重启。
-func runUpdateLoop(service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
+func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
 	if service == nil {
 		return
 	}
 	// 启动后缓一下，别和首屏加载抢资源
-	time.Sleep(20 * time.Second)
+	if !sleepContext(ctx, 20*time.Second) {
+		return
+	}
 
 	for {
 		settings := providers.LoadSettings()
 		if settings.AutoCheck {
-			info, err := service.Check(context.Background())
+			info, err := service.Check(ctx)
 			switch {
 			case err != nil:
 				log.Printf("检查更新失败: %v", err)
@@ -444,11 +492,11 @@ func runUpdateLoop(service *update.Service, providers *appcfg.ProviderStore, app
 				log.Printf("发现新版本 %s（自动下载=%v）", info.Latest, settings.AutoDownload)
 				app.Event.Emit("boss:update:available", info)
 				if settings.AutoDownload {
-					if err := service.Install(context.Background()); err != nil {
+					if err := service.Install(ctx); err != nil {
 						log.Printf("自动安装失败: %v", err)
 					} else {
 						log.Printf("自动安装完成，重启应用")
-						if err := service.Restart(context.Background()); err != nil {
+						if err := service.Restart(ctx); err != nil {
 							log.Printf("重启失败: %v", err)
 						}
 						return
@@ -457,6 +505,19 @@ func runUpdateLoop(service *update.Service, providers *appcfg.ProviderStore, app
 			}
 		}
 		// 每轮重新读设置，改频率下一轮生效
-		time.Sleep(time.Duration(settings.IntervalHours) * time.Hour)
+		if !sleepContext(ctx, time.Duration(settings.IntervalHours)*time.Hour) {
+			return
+		}
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }

@@ -4,14 +4,17 @@ import { HISTORY_KEY, clearHistory, getHistory, removeEntry, type HistoryEntry }
 
 import { HistoryView } from './components/HistoryView.tsx';
 import { JobView } from './components/JobView.tsx';
+import { ResumeView } from './components/ResumeView.tsx';
 import { useActiveJob } from './hooks/useActiveJob.ts';
+import { useResume } from './hooks/useResume.ts';
 
 import './App.css';
 
-type View = 'current' | 'history';
+type View = 'current' | 'history' | 'mine';
 
 export default function App() {
   const { job, status, refresh } = useActiveJob();
+  const { resume, notice, syncing, sync, clear } = useResume();
   const [view, setView] = useState<View>('current');
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
 
@@ -62,17 +65,22 @@ export default function App() {
           历史
           {entries.length > 0 && <span className="tab__badge">{entries.length}</span>}
         </button>
+        <button className={`tab ${view === 'mine' ? 'tab--active' : ''}`} onClick={() => setView('mine')}>
+          我的
+        </button>
       </nav>
 
-      {view === 'current' ? (
-        currentView
-      ) : (
+      {view === 'current' && currentView}
+      {view === 'history' && (
         <HistoryView
           entries={entries}
           onOpen={(url) => void browser.tabs.create({ url })}
           onDelete={(id) => void removeEntry(id)}
           onClear={() => void clearHistory()}
         />
+      )}
+      {view === 'mine' && (
+        <ResumeView resume={resume} notice={notice} syncing={syncing} onSync={() => void sync()} onClear={() => void clear()} />
       )}
     </main>
   );

@@ -1,5 +1,10 @@
 import type { JobInfo } from './extract.ts';
 
+/** 侧边栏 → 简历页内容脚本：请求当前在线简历 */
+export interface GetResumeMessage {
+  type: 'GET_RESUME';
+}
+
 /** 侧边栏 → 内容脚本：请求当前页面的岗位信息 */
 export interface GetJobInfoMessage {
   type: 'GET_JOB_INFO';
@@ -10,7 +15,7 @@ export interface JobInfoUpdatedMessage {
   type: 'JOB_INFO_UPDATED';
 }
 
-export type ContentMessage = GetJobInfoMessage;
+export type ContentMessage = GetJobInfoMessage | GetResumeMessage;
 export type PanelMessage = JobInfoUpdatedMessage;
 
 export type { JobInfo };

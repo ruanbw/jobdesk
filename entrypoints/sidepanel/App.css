@@ -247,6 +247,69 @@
   border-color: var(--border);
 }
 
+/* ---------- 我的简历 ---------- */
+
+.resume {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.resume__section {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.resume__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.resume__head:hover {
+  color: var(--accent);
+}
+
+.resume__chevron {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.resume__section .description {
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.notice {
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.actions--wrap {
+  flex-wrap: wrap;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+  filter: none;
+}
+
 .timestamp {
   margin-left: auto;
   font-size: 12px;

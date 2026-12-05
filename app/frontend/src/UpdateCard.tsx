@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/bossapp/updateapi'
-import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/update/models'
+import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
+import { Button, Card, Notice, Select, Toggle } from './ui'
 
 const INTERVALS = [
   { hours: 1, label: '每小时' },
@@ -97,7 +98,7 @@ export default function UpdateCard() {
   const percent = progress && progress.total > 0 ? Math.round((progress.written / progress.total) * 100) : null
 
   return (
-    <section className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-surface p-3.5">
+    <Card className="gap-2.5">
       <h2 className="text-[15px] font-semibold">版本与更新</h2>
       <p className="text-[13px] text-muted">
         当前版本 <code>{current || '…'}</code>
@@ -112,28 +113,22 @@ export default function UpdateCard() {
 
       {settings && (
         <div className="flex flex-col gap-2 pt-1">
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input
-              type="checkbox"
-              checked={settings.autoCheck}
-              onChange={(event) => void saveSettings({ ...settings, autoCheck: event.target.checked })}
-            />
-            <span>自动检测新版本</span>
-          </label>
+          <Toggle checked={settings.autoCheck} onChange={(value) => void saveSettings({ ...settings, autoCheck: value })}>
+            自动检测新版本
+          </Toggle>
 
-          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-            <input
-              type="checkbox"
-              checked={settings.autoDownload}
-              disabled={!settings.autoCheck}
-              onChange={(event) => void saveSettings({ ...settings, autoDownload: event.target.checked })}
-            />
-            <span>检测到就自动下载并安装（会重启应用）</span>
-          </label>
+          <Toggle
+            checked={settings.autoDownload}
+            disabled={!settings.autoCheck}
+            onChange={(value) => void saveSettings({ ...settings, autoDownload: value })}
+          >
+            检测到就自动下载并安装（会重启应用）
+          </Toggle>
 
           <label className="flex items-center gap-2 text-[13px]">
             <span>检测频率</span>
-            <select
+            <Select
+              className="w-auto"
               value={settings.intervalHours}
               disabled={!settings.autoCheck}
               onChange={(event) => void saveSettings({ ...settings, intervalHours: Number(event.target.value) })}
@@ -143,7 +138,7 @@ export default function UpdateCard() {
                   {item.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
       )}
@@ -156,17 +151,17 @@ export default function UpdateCard() {
       )}
 
       <div className="flex items-center gap-2.5">
-        <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void check()} disabled={busy}>
+        <Button onClick={() => void check()} disabled={busy}>
           立即检查
-        </button>
+        </Button>
         {available && (
-          <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void install()} disabled={busy}>
+          <Button variant="primary" onClick={() => void install()} disabled={busy}>
             下载并安装
-          </button>
+          </Button>
         )}
       </div>
 
-      {status && <p className="text-[13px] text-muted">{status}</p>}
-    </section>
+      {status && <Notice kind="muted">{status}</Notice>}
+    </Card>
   )
 }

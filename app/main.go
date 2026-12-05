@@ -18,6 +18,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"bossapp/internal/api"
+	"bossapp/internal/appcfg"
 	"bossapp/internal/chat"
 	"bossapp/internal/config"
 	"bossapp/internal/greet"
@@ -41,8 +42,9 @@ var appIcon []byte
 
 // DataService 直接读同一个 SQLite，窗口里不留第二套数据来源
 type DataService struct {
-	store *store.Store
-	cfg   *config.Config
+	store     *store.Store
+	cfg       *config.Config
+	providers *appcfg.ProviderStore
 }
 
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
@@ -54,9 +56,9 @@ func (d *DataService) ClientLog(message string) {
 
 func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
 
-func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, error) {
+func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job) (greet.Result, error) {
-		return greet.Generate(ctx, st, greet.Brief{
+		return greet.Generate(ctx, st, providers, greet.Brief{
 			Title:       job.Title,
 			Company:     job.Company,
 			Meta:        job.Meta,
@@ -68,9 +70,9 @@ func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, 
 
 // UpdateAPI 是给前端的更新接口
 type UpdateAPI struct {
-	service *update.Service
-	store   *store.Store
-	version string
+	service   *update.Service
+	providers *appcfg.ProviderStore
+	version   string
 }
 
 func (u *UpdateAPI) Version() string { return u.version }
@@ -89,10 +91,10 @@ func (u *UpdateAPI) Install() error {
 	return u.service.Install(context.Background())
 }
 
-func (u *UpdateAPI) Settings() update.Settings { return update.LoadSettings(u.store) }
+func (u *UpdateAPI) Settings() appcfg.Settings { return u.providers.LoadSettings() }
 
-func (u *UpdateAPI) SaveSettings(settings update.Settings) error {
-	return update.SaveSettings(u.store, settings)
+func (u *UpdateAPI) SaveSettings(settings appcfg.Settings) error {
+	return u.providers.SaveSettings(settings)
 }
 
 func (u *UpdateAPI) State() string {
@@ -155,7 +157,7 @@ func (c *ChatAPI) RestartAgent() error { return c.service.Restart() }
 
 // GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
 func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
-	return greet.Generate(context.Background(), d.store, greet.Brief{
+	return greet.Generate(context.Background(), d.store, d.providers, greet.Brief{
 		Title:       job.Title,
 		Company:     job.Company,
 		Meta:        job.Meta,
@@ -169,16 +171,16 @@ func (d *DataService) Catalog() map[string]any {
 	return map[string]any{"syncedAt": llm.CatalogSyncedAt(), "providers": llm.Presets()}
 }
 
-func (d *DataService) Providers() ([]store.Provider, error) { return d.store.ListProviders() }
+func (d *DataService) Providers() ([]store.Provider, error) { return d.providers.ListProviders() }
 
 func (d *DataService) SaveProvider(provider store.Provider) (store.Provider, error) {
 	if provider.DefaultModel != "" && !llm.IsChatModel(provider.DefaultModel) {
 		return provider, fmt.Errorf("%s 是生图/视频/语音类模型，不能作为默认对话模型", provider.DefaultModel)
 	}
-	return d.store.UpsertProvider(provider)
+	return d.providers.UpsertProvider(provider)
 }
 
-func (d *DataService) DeleteProvider(id string) error { return d.store.DeleteProvider(id) }
+func (d *DataService) DeleteProvider(id string) error { return d.providers.DeleteProvider(id) }
 
 // FetchModels 用平台自己的协议现拉模型列表
 func (d *DataService) FetchModels(kind, baseURL, apiKey string) ([]string, error) {
@@ -208,10 +210,18 @@ func main() {
 		log.Printf("清理旧数据失败: %v", err)
 	}
 
+	paths, err := appcfg.Resolve()
+	if err != nil {
+		log.Fatalf("准备 ~/.boss 配置目录失败: %v", err)
+	}
+	providers := appcfg.NewProviderStore(paths)
+	providers.MigrateFromDB(st)
+	log.Printf("配置目录: %s（提供商 %s）", paths.Root, paths.Providers)
+
 	// 扩展用的本机 API：和窗口共用同一个 store
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
-		Handler:           api.New(st, greetFunc(st)),
+		Handler:           api.New(st, providers, greetFunc(st, providers)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
@@ -233,12 +243,7 @@ func main() {
 
 	var appRef *application.App
 
-	home, _ := os.UserHomeDir()
-	workspace := filepath.Join(home, ".boss")
-	_ = os.MkdirAll(filepath.Join(workspace, "conversations"), 0o755)
-	_ = os.MkdirAll(filepath.Join(workspace, "sessions"), 0o755)
-
-	chatService := chat.New(st, runtime, cfg.Dir, workspace, nil)
+	chatService := chat.New(st, providers, runtime, nil)
 
 	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {
@@ -259,9 +264,9 @@ func main() {
 		Name:        "boss",
 		Description: "BOSS 岗位与简历本地库",
 		Services: []application.Service{
-			application.NewService(&DataService{store: st, cfg: cfg}),
+			application.NewService(&DataService{store: st, cfg: cfg, providers: providers}),
 			application.NewService(&ChatAPI{service: chatService}),
-			application.NewService(&UpdateAPI{service: updateService, store: st, version: version}),
+			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -301,7 +306,7 @@ func main() {
 		}()
 	}
 
-	go runUpdateLoop(updateService, st, app)
+	go runUpdateLoop(updateService, providers, app)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "boss",
@@ -427,7 +432,7 @@ func envOr(key, fallback string) string {
 }
 
 // runUpdateLoop 按用户设置定时检查；开了自动下载就直接装并重启。
-func runUpdateLoop(service *update.Service, st *store.Store, app *application.App) {
+func runUpdateLoop(service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
 	if service == nil {
 		return
 	}
@@ -435,7 +440,7 @@ func runUpdateLoop(service *update.Service, st *store.Store, app *application.Ap
 	time.Sleep(20 * time.Second)
 
 	for {
-		settings := update.LoadSettings(st)
+		settings := providers.LoadSettings()
 		if settings.AutoCheck {
 			info, err := service.Check(context.Background())
 			switch {
@@ -458,6 +463,6 @@ func runUpdateLoop(service *update.Service, st *store.Store, app *application.Ap
 			}
 		}
 		// 每轮重新读设置，改频率下一轮生效
-		time.Sleep(update.LoadSettings(st).Interval())
+		time.Sleep(time.Duration(settings.IntervalHours) * time.Hour)
 	}
 }

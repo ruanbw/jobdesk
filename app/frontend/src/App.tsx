@@ -5,6 +5,7 @@ import Agent from './Agent'
 import Chat from './Chat'
 import Models from './Models'
 import UpdateCard from './UpdateCard'
+import { Badge, Notice } from './ui'
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import type { Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 
@@ -66,17 +67,17 @@ export default function App() {
               }`}
             >
               {item.label}
-              {item.key === 'jobs' && jobs.length > 0 && (
-                <span className="min-w-[18px] rounded-full bg-accent-soft px-1.5 text-center text-[11px] leading-[17px] text-accent">
-                  {jobs.length}
-                </span>
-              )}
+              {item.key === 'jobs' && jobs.length > 0 && <Badge>{jobs.length}</Badge>}
             </button>
           ))}
         </nav>
       </header>
 
-      {error && <p className="mx-6 mt-3 text-[12.5px] text-danger">读取失败：{error}</p>}
+      {error && (
+        <div className="mx-6 mt-3">
+          <Notice>读取失败：{error}</Notice>
+        </div>
+      )}
 
       {tab === 'jobs' && (
         <div className="grid min-h-0 flex-1 grid-cols-[320px_1fr]">

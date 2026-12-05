@@ -8,18 +8,20 @@ import (
 	"strings"
 	"time"
 
+	"bossapp/internal/appcfg"
 	"bossapp/internal/greet"
 	"bossapp/internal/store"
 )
 
 type Server struct {
-	store *store.Store
-	greet func(context.Context, store.Job) (greet.Result, error)
+	store     *store.Store
+	providers *appcfg.ProviderStore
+	greet     func(context.Context, store.Job) (greet.Result, error)
 }
 
 // New 组装本机 API；greet 为 nil 时打招呼生成接口返回 503。
-func New(st *store.Store, generate func(context.Context, store.Job) (greet.Result, error)) http.Handler {
-	s := &Server{store: st, greet: generate}
+func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error)) http.Handler {
+	s := &Server{store: st, providers: providers, greet: generate}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -100,7 +102,7 @@ func (s *Server) postResume(w http.ResponseWriter, r *http.Request) {
 
 // listProviders 只暴露平台摘要（不含密钥），扩展据此决定生成按钮是否可用
 func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListProviders()
+	list, err := s.providers.ListProviders()
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, err.Error())
 		return

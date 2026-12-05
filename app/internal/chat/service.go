@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"bossapp/internal/appcfg"
 	"bossapp/internal/piagent"
 	"bossapp/internal/store"
 )
@@ -30,21 +31,21 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 // emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
 type Service struct {
 	store     *store.Store
+	providers *appcfg.ProviderStore
+	paths     appcfg.Paths
 	runtime   string // app/runtime：bun + pi
-	dataDir   string // app 数据目录（pi-agent 配置：models.json / skills / mcp.json）
-	workspace string // 聊天工作区：~/.boss
 	emit      func(event string, payload any)
 
 	mu      sync.Mutex
 	clients map[string]*piagent.Client
 }
 
-func New(st *store.Store, runtimeDir, dataDir, workspace string, emit func(string, any)) *Service {
+func New(st *store.Store, providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
 	return &Service{
 		store:     st,
+		providers: providers,
+		paths:     providers.Paths(),
 		runtime:   runtimeDir,
-		dataDir:   dataDir,
-		workspace: workspace,
 		emit:      emit,
 		clients:   map[string]*piagent.Client{},
 	}
@@ -52,7 +53,7 @@ func New(st *store.Store, runtimeDir, dataDir, workspace string, emit func(strin
 
 // ConversationDir 是某个会话的工作目录：~/.boss/conversations/<id>
 func (s *Service) ConversationDir(id string) string {
-	return filepath.Join(s.workspace, "conversations", id)
+	return filepath.Join(s.paths.Conversations, id)
 }
 
 // SetEmitter 由宿主在 app 创建后注入（Wails 事件推送）。
@@ -147,17 +148,15 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	}
 	s.mu.Unlock()
 
-	if err := s.writeModels(); err != nil {
-		return nil, err
+	if list, err := s.providers.ListProviders(); err == nil {
+		if err := s.providers.WriteModels(list); err != nil {
+			return nil, err
+		}
 	}
 
 	bun, entry := piagent.RuntimePaths(s.runtime)
-	agentDir := filepath.Join(s.dataDir, "pi-agent")
+	agentDir := s.paths.PiDir
 	if err := piagent.EnsureAgentDir(agentDir); err != nil {
-		return nil, err
-	}
-	sessionDir := filepath.Join(s.workspace, "sessions")
-	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 		return nil, err
 	}
 	// 每个会话一个独立工作目录，agent 只能在这里看到文件
@@ -165,8 +164,13 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
 		return nil, err
 	}
+	// pi 的会话文件跟着会话走：conversations/<id>/.pi-session/
+	sessionDir := filepath.Join(conversationDir, ".pi-session")
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		return nil, err
+	}
 
-	prompt := s.store.Setting("chat.systemPrompt", DefaultChatPrompt)
+	prompt := s.ChatPrompt()
 
 	client, err := piagent.Start(piagent.Options{
 		Bun:        bun,
@@ -199,71 +203,9 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	return client, nil
 }
 
-// writeModels 把 app 里配置的平台写成 pi 的 models.json（隔离在 app 数据目录）。
-func (s *Service) writeModels() error {
-	providers, err := s.store.ListProviders()
-	if err != nil {
-		return err
-	}
-	var provider *store.Provider
-	for i := range providers {
-		if providers[i].DefaultModel != "" {
-			provider = &providers[i]
-			break
-		}
-	}
-	if provider == nil {
-		return errors.New("还没有可用的模型：先在「模型」页添加平台并选择默认模型")
-	}
-
-	models := provider.Models
-	if len(models) == 0 {
-		models = []string{provider.DefaultModel}
-	}
-	entries := make([]map[string]any, 0, len(models))
-	for _, id := range models {
-		entry := map[string]any{"id": id}
-		// pi 只认得它内置目录里的模型能力；自定义 provider 要显式声明推理支持，
-		// 否则推理档位只会有 off
-		if looksReasoning(id) {
-			entry["reasoning"] = true
-		}
-		entries = append(entries, entry)
-	}
-
-	config := map[string]any{
-		"$schema": "https://pi.dev/schemas/models.schema.json",
-		"providers": map[string]any{
-			"boss": map[string]any{
-				"baseUrl": provider.BaseURL,
-				"api":     "openai-completions",
-				// pi 的 models.json schema 要求 apiKey 非空；本地网关用占位符即可
-				"apiKey": apiKeyOrPlaceholder(provider.APIKey),
-				"models": entries,
-			},
-		},
-	}
-
-	dir := filepath.Join(s.dataDir, "pi-agent")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	encoded, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "models.json"), encoded, 0o600)
-}
-
 func (s *Service) defaultModel() string {
-	providers, err := s.store.ListProviders()
-	if err != nil {
-		return ""
-	}
-	for i := range providers {
-		if providers[i].DefaultModel != "" {
-			return providers[i].DefaultModel
-		}
+	if provider, ok := s.providers.DefaultModel(); ok {
+		return provider.DefaultModel
 	}
 	return ""
 }
@@ -294,9 +236,9 @@ type AgentInfo struct {
 	RuntimeDir string   `json:"runtimeDir"`
 }
 
-func (s *Service) agentDir() string  { return filepath.Join(s.dataDir, "pi-agent") }
-func (s *Service) skillsDir() string { return filepath.Join(s.agentDir(), "skills") }
-func (s *Service) mcpPath() string   { return filepath.Join(s.agentDir(), "mcp.json") }
+func (s *Service) agentDir() string  { return s.paths.PiDir }
+func (s *Service) skillsDir() string { return s.paths.SkillsDir }
+func (s *Service) mcpPath() string   { return s.paths.MCPJSON }
 
 // Info 汇总 Agent 相关状态。
 func (s *Service) Info() (AgentInfo, error) {
@@ -499,13 +441,15 @@ func looksReasoning(id string) bool {
 
 // ChatPrompt 读当前聊天系统提示词（未自定义时是默认求职助手）。
 func (s *Service) ChatPrompt() string {
-	return s.store.Setting("chat.systemPrompt", DefaultChatPrompt)
+	if prompt := s.providers.LoadSettings().ChatPrompt; strings.TrimSpace(prompt) != "" {
+		return prompt
+	}
+	return DefaultChatPrompt
 }
 
 // SaveChatPrompt 保存自定义提示词；下次启动 pi 进程生效（Restart 后）。
 func (s *Service) SaveChatPrompt(text string) error {
-	if strings.TrimSpace(text) == "" {
-		return s.store.SetSetting("chat.systemPrompt", "")
-	}
-	return s.store.SetSetting("chat.systemPrompt", text)
+	settings := s.providers.LoadSettings()
+	settings.ChatPrompt = strings.TrimSpace(text)
+	return s.providers.SaveSettings(settings)
 }

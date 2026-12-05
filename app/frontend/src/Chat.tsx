@@ -16,6 +16,7 @@ import {
 import type { Conversation } from '../bindings/bossapp/internal/store/models'
 import type { ModelOption } from '../bindings/bossapp/internal/chat/models'
 import ModelPicker from './ModelPicker'
+import { Button, EmptyState, Notice, TextArea } from './ui'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -241,9 +242,9 @@ export default function Chat() {
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
           {messages.length === 0 && !streaming && (
-            <p className="text-[13px] text-muted">
+            <EmptyState>
               由 pi agent 驱动，随 app 打包，不需要另外安装。工具限定为只读（read / grep / find / ls / web）。
-            </p>
+            </EmptyState>
           )}
           {messages.map((message, index) => (
             <div
@@ -268,12 +269,16 @@ export default function Chat() {
           <div ref={bottomRef} />
         </div>
 
-        {error && <p className="px-4 text-[12.5px] text-danger">{error}</p>}
+        {error && (
+          <div className="px-4">
+            <Notice>{error}</Notice>
+          </div>
+        )}
 
         <div className="flex gap-2 border-t border-line px-4 pb-4 pt-3">
-          <textarea
+          <TextArea
             value={draft}
-            className="min-h-[64px] max-h-[180px] flex-1 resize-y rounded-lg border border-line bg-surface px-2.5 py-2 text-[13px]"
+            className="max-h-[180px] min-h-[64px] flex-1 rounded-lg bg-surface px-2.5 py-2"
             placeholder="问点什么，Enter 发送，Shift+Enter 换行"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -285,17 +290,11 @@ export default function Chat() {
           />
           <div className="flex items-end">
             {streaming ? (
-              <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void stop()}>
-                停止
-              </button>
+              <Button onClick={() => void stop()}>停止</Button>
             ) : (
-              <button
-                className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white enabled:hover:brightness-105 disabled:opacity-60"
-                onClick={() => void send()}
-                disabled={!draft.trim() || !activeId}
-              >
+              <Button variant="primary" onClick={() => void send()} disabled={!draft.trim() || !activeId}>
                 发送
-              </button>
+              </Button>
             )}
           </div>
         </div>

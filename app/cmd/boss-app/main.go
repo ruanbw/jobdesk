@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bossapp/internal/api"
+	"bossapp/internal/appcfg"
 	"bossapp/internal/config"
 	"bossapp/internal/greet"
 	"bossapp/internal/store"
@@ -38,10 +39,17 @@ func main() {
 		log.Printf("清理旧数据失败: %v", err)
 	}
 
+	paths, err := appcfg.Resolve()
+	if err != nil {
+		log.Fatalf("准备配置目录失败: %v", err)
+	}
+	providers := appcfg.NewProviderStore(paths)
+	providers.MigrateFromDB(st)
+
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", cfg.Port))
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(st, greetFn(st)),
+		Handler:           api.New(st, providers, greetFn(st, providers)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -65,9 +73,9 @@ func main() {
 	}
 }
 
-func greetFn(st *store.Store) func(context.Context, store.Job) (greet.Result, error) {
+func greetFn(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job) (greet.Result, error) {
-		return greet.Generate(ctx, st, greet.Brief{
+		return greet.Generate(ctx, st, providers, greet.Brief{
 			Title:       job.Title,
 			Company:     job.Company,
 			Meta:        job.Meta,

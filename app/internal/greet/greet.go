@@ -2,6 +2,7 @@
 package greet
 
 import (
+	"bossapp/internal/appcfg"
 	"context"
 	"errors"
 	"fmt"
@@ -110,22 +111,12 @@ type Result struct {
 }
 
 // Generate 评估匹配度后，按档位选 prompt 生成打招呼语。
-func Generate(ctx context.Context, st *store.Store, job Brief) (Result, error) {
-	providers, err := st.ListProviders()
-	if err != nil {
-		return Result{}, err
-	}
-
-	var provider *store.Provider
-	for i := range providers {
-		if providers[i].DefaultModel != "" {
-			provider = &providers[i]
-			break
-		}
-	}
-	if provider == nil {
+func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, job Brief) (Result, error) {
+	found, ok := providerStore.DefaultModel()
+	if !ok {
 		return Result{}, errors.New("还没有可用的模型：先在「模型」页添加平台并选择默认模型")
 	}
+	provider := &found
 	if !llm.IsChatModel(provider.DefaultModel) {
 		return Result{}, fmt.Errorf("默认模型 %s 不是对话模型（生图/视频/语音类），请在「模型」页换一个", provider.DefaultModel)
 	}

@@ -16,8 +16,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
-
-	"bossapp/internal/store"
 )
 
 // Info 是给界面看的检查结果。
@@ -230,55 +228,4 @@ func filetypeOf(name string) string {
 		return "gz"
 	}
 	return ""
-}
-
-// ---- 正式版的更新策略设置 ----
-
-// Settings 是用户在界面上可调的更新策略。
-type Settings struct {
-	AutoCheck     bool `json:"autoCheck"`     // 自动检测新版本
-	AutoDownload  bool `json:"autoDownload"`  // 检测到就自动下载并安装
-	IntervalHours int  `json:"intervalHours"` // 检测频率（小时）
-}
-
-const settingsKey = "update.settings"
-
-var defaultSettings = Settings{AutoCheck: true, AutoDownload: false, IntervalHours: 6}
-
-// LoadSettings 从 app 数据库读策略，缺失或损坏时回落默认值。
-func LoadSettings(st *store.Store) Settings {
-	raw := st.Setting(settingsKey, "")
-	if raw == "" {
-		return defaultSettings
-	}
-
-	settings := defaultSettings
-	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
-		return defaultSettings
-	}
-	return settings.normalized()
-}
-
-func SaveSettings(st *store.Store, settings Settings) error {
-	settings = settings.normalized()
-	encoded, err := json.Marshal(settings)
-	if err != nil {
-		return err
-	}
-	return st.SetSetting(settingsKey, string(encoded))
-}
-
-// normalized 把频率限制在 1 小时 ~ 7 天，避免填出疯狂轮询。
-func (s Settings) normalized() Settings {
-	if s.IntervalHours < 1 {
-		s.IntervalHours = 1
-	}
-	if s.IntervalHours > 168 {
-		s.IntervalHours = 168
-	}
-	return s
-}
-
-func (s Settings) Interval() time.Duration {
-	return time.Duration(s.normalized().IntervalHours) * time.Hour
 }

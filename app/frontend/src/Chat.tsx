@@ -6,10 +6,15 @@ import {
   CreateConversation,
   DeleteConversation,
   History,
+  Models,
   Send,
+  SetModel,
+  SetThinking,
   Stop,
+  Thinking,
 } from '../bindings/bossapp/chatapi'
 import type { Conversation } from '../bindings/bossapp/internal/store/models'
+import type { ModelOption } from '../bindings/bossapp/internal/chat/models'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -47,6 +52,10 @@ export default function Chat() {
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState('')
+  const [models, setModels] = useState<ModelOption[]>([])
+  const [modelKey, setModelKey] = useState('')
+  const [levels, setLevels] = useState<string[]>([])
+  const [thinking, setThinking] = useState('')
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   const loadConversations = useCallback(async () => {
@@ -70,9 +79,48 @@ export default function Chat() {
     void loadConversations()
   }, [loadConversations])
 
+  const loadModelState = useCallback(async (id: string) => {
+    try {
+      const [list, info] = await Promise.all([Models(id), Thinking(id)])
+      setModels((list ?? []) as ModelOption[])
+      const state = info as unknown as { levels?: string[]; current?: string; model?: string }
+      setLevels(state.levels ?? [])
+      setThinking(state.current ?? '')
+      setModelKey(state.model ?? '')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
   useEffect(() => {
-    if (activeId) void loadHistory(activeId)
-  }, [activeId, loadHistory])
+    if (activeId) {
+      void loadHistory(activeId)
+      void loadModelState(activeId)
+    }
+  }, [activeId, loadHistory, loadModelState])
+
+  const changeModel = async (value: string) => {
+    if (!activeId) return
+    const [provider, ...rest] = value.split('/')
+    const modelId = rest.join('/')
+    setModelKey(value)
+    try {
+      await SetModel(activeId, provider ?? '', modelId)
+      await loadModelState(activeId)
+    } catch (err) {
+      setError(`切换模型失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const changeThinking = async (level: string) => {
+    if (!activeId) return
+    setThinking(level)
+    try {
+      await SetThinking(activeId, level)
+    } catch (err) {
+      setError(`设置推理强度失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
 
   // pi 的事件流：只信 message_end，其余用来驱动状态
   useEffect(() => {
@@ -170,6 +218,41 @@ export default function Chat() {
       </aside>
 
       <section className="chat__main">
+        <div className="chat__toolbar">
+          <label>
+            模型
+            <select
+              value={modelKey}
+              onChange={(event) => void changeModel(event.target.value)}
+              disabled={!activeId || streaming}
+            >
+              {!models.length && <option value="">（无可选模型）</option>}
+              {models.map((model) => {
+                const key = `${model.provider}/${model.id}`
+                return (
+                  <option key={key} value={key}>
+                    {key}
+                  </option>
+                )
+              })}
+            </select>
+          </label>
+          <label>
+            推理
+            <select
+              value={thinking}
+              onChange={(event) => void changeThinking(event.target.value)}
+              disabled={!activeId || streaming || levels.length <= 1}
+            >
+              {(levels.length ? levels : ['off']).map((level) => (
+                <option key={level} value={level}>
+                  {level}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
         <div className="chat__messages">
           {messages.length === 0 && !streaming && (
             <p className="hint">

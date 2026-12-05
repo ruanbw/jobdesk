@@ -120,6 +120,22 @@ func (c *ChatAPI) Send(id, text string) error { return c.service.Send(id, text) 
 
 func (c *ChatAPI) Stop(id string) error { return c.service.Stop(id) }
 
+func (c *ChatAPI) Models(id string) ([]chat.ModelOption, error) { return c.service.Models(id) }
+
+func (c *ChatAPI) SetModel(id, provider, modelID string) error {
+	return c.service.SetModel(id, provider, modelID)
+}
+
+func (c *ChatAPI) Thinking(id string) (map[string]any, error) {
+	levels, current, model, err := c.service.Thinking(id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"levels": levels, "current": current, "model": model}, nil
+}
+
+func (c *ChatAPI) SetThinking(id, level string) error { return c.service.SetThinking(id, level) }
+
 func (c *ChatAPI) AgentInfo() (chat.AgentInfo, error) { return c.service.Info() }
 
 func (c *ChatAPI) SaveMCP(text string) error { return c.service.SaveMCP(text) }

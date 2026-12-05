@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"bossapp/internal/piagent"
 	"bossapp/internal/store"
@@ -187,9 +188,15 @@ func (s *Service) writeModels() error {
 	if len(models) == 0 {
 		models = []string{provider.DefaultModel}
 	}
-	entries := make([]map[string]string, 0, len(models))
+	entries := make([]map[string]any, 0, len(models))
 	for _, id := range models {
-		entries = append(entries, map[string]string{"id": id})
+		entry := map[string]any{"id": id}
+		// pi 只认得它内置目录里的模型能力；自定义 provider 要显式声明推理支持，
+		// 否则推理档位只会有 off
+		if looksReasoning(id) {
+			entry["reasoning"] = true
+		}
+		entries = append(entries, entry)
 	}
 
 	config := map[string]any{
@@ -198,8 +205,9 @@ func (s *Service) writeModels() error {
 			"boss": map[string]any{
 				"baseUrl": provider.BaseURL,
 				"api":     "openai-completions",
-				"apiKey":  provider.APIKey,
-				"models":  entries,
+				// pi 的 models.json schema 要求 apiKey 非空；本地网关用占位符即可
+				"apiKey": apiKeyOrPlaceholder(provider.APIKey),
+				"models": entries,
 			},
 		},
 	}
@@ -343,4 +351,116 @@ func (s *Service) Restart() error {
 		_ = client.Close()
 	}
 	return nil
+}
+
+// ModelOption 是 pi 返回的一个可选模型。
+type ModelOption struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+}
+
+// Models 列出当前配置里可用的模型。
+func (s *Service) Models(id string) ([]ModelOption, error) {
+	client, err := s.client(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Send("get_available_models", nil, 20*time.Second)
+	if err != nil {
+		return nil, err
+	}
+
+	var direct []ModelOption
+	if err := json.Unmarshal(resp.Data, &direct); err == nil && len(direct) > 0 {
+		return direct, nil
+	}
+	var wrapped struct {
+		Models []ModelOption `json:"models"`
+	}
+	if err := json.Unmarshal(resp.Data, &wrapped); err != nil {
+		return nil, err
+	}
+	return wrapped.Models, nil
+}
+
+// SetModel 切换会话使用的模型。
+func (s *Service) SetModel(id, provider, modelID string) error {
+	client, err := s.client(id)
+	if err != nil {
+		return err
+	}
+	_, err = client.Send("set_model", map[string]any{"provider": provider, "modelId": modelID}, 30*time.Second)
+	return err
+}
+
+// Thinking 返回当前模型支持的推理档位与当前档位，以及当前模型。
+func (s *Service) Thinking(id string) (levels []string, current string, model string, err error) {
+	client, err := s.client(id)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	resp, err := client.Send("get_available_thinking_levels", nil, 20*time.Second)
+	if err != nil {
+		return nil, "", "", err
+	}
+	var direct []string
+	if json.Unmarshal(resp.Data, &direct) == nil {
+		levels = direct
+	} else {
+		var wrapped struct {
+			Levels []string `json:"levels"`
+		}
+		if json.Unmarshal(resp.Data, &wrapped) == nil {
+			levels = wrapped.Levels
+		}
+	}
+
+	stateResp, err := client.Send("get_state", nil, 20*time.Second)
+	if err == nil {
+		var state struct {
+			ThinkingLevel string `json:"thinkingLevel"`
+			Model         struct {
+				Provider string `json:"provider"`
+				ID       string `json:"id"`
+			} `json:"model"`
+		}
+		if json.Unmarshal(stateResp.Data, &state) == nil {
+			current = state.ThinkingLevel
+			if state.Model.ID != "" {
+				model = state.Model.Provider + "/" + state.Model.ID
+			}
+		}
+	}
+	return levels, current, model, nil
+}
+
+// SetThinking 设置推理强度。
+func (s *Service) SetThinking(id, level string) error {
+	client, err := s.client(id)
+	if err != nil {
+		return err
+	}
+	_, err = client.Send("set_thinking_level", map[string]any{"level": level}, 20*time.Second)
+	return err
+}
+
+// apiKeyOrPlaceholder 给空 key 补占位符，满足 pi 的 schema 校验。
+func apiKeyOrPlaceholder(key string) string {
+	if strings.TrimSpace(key) == "" {
+		return "local"
+	}
+	return key
+}
+
+// looksReasoning 按模型名猜是否支持推理档位（自定义 provider 没有能力元数据）
+func looksReasoning(id string) bool {
+	lower := strings.ToLower(id)
+	for _, marker := range []string{"reason", "thinking", "-r1", "qwq", "o1", "o3", "o4", "deepseek-v4", "gpt-5"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }

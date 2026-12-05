@@ -13,8 +13,11 @@ import (
 )
 
 // 时间统一用毫秒，和扩展侧的 Date.now() 对齐。
-const retentionDays = 30
-const maxJobs = 200
+const (
+	retentionDays = 30
+	maxJobs       = 200
+	maxResumes    = 20
+)
 
 type Job struct {
 	ID          string   `json:"id"`
@@ -116,6 +119,8 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 单连接串行写入，彻底避免 SQLite WAL 在并发写入下的锁竞争
+	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
@@ -151,7 +156,7 @@ ON CONFLICT(id) DO UPDATE SET
 	tags        = CASE WHEN excluded.tags <> '[]' THEN excluded.tags ELSE jobs.tags END,
 	description = CASE WHEN excluded.description <> '' THEN excluded.description ELSE jobs.description END,
 	url         = CASE WHEN excluded.url <> '' THEN excluded.url ELSE jobs.url END,
-	last_seen   = excluded.last_seen`,
+	last_seen   = MAX(jobs.last_seen, excluded.last_seen)`,
 		job.ID, job.Title, job.Salary, job.Company, string(meta), string(tags), job.Description, job.URL, job.FirstSeen, job.LastSeen)
 	return err
 }
@@ -160,11 +165,19 @@ func (s *Store) AddVisit(jobID string, at int64) error {
 	if at == 0 {
 		at = nowMillis()
 	}
-	if _, err := s.db.Exec(`INSERT INTO visits (job_id, visited_at) VALUES (?, ?)`, jobID, at); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`UPDATE jobs SET visits = visits + 1, last_seen = ? WHERE id = ?`, at, jobID)
-	return err
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`INSERT INTO visits (job_id, visited_at) VALUES (?, ?)`, jobID, at); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE jobs SET visits = visits + 1, last_seen = MAX(last_seen, ?) WHERE id = ?`, at, jobID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ListJobs(limit int) ([]Job, error) {
@@ -187,8 +200,10 @@ FROM jobs ORDER BY last_seen DESC LIMIT ?`, limit)
 			&job.Description, &job.URL, &job.Visits, &job.FirstSeen, &job.LastSeen); err != nil {
 			return nil, err
 		}
-		json.Unmarshal([]byte(meta), &job.Meta)
-		json.Unmarshal([]byte(tags), &job.Tags)
+		_ = json.Unmarshal([]byte(meta), &job.Meta)
+		_ = json.Unmarshal([]byte(tags), &job.Tags)
+		job.Meta = orEmpty(job.Meta)
+		job.Tags = orEmpty(job.Tags)
 		jobs = append(jobs, job)
 	}
 	return jobs, rows.Err()
@@ -219,24 +234,42 @@ FROM resumes ORDER BY synced_at DESC LIMIT 1`).
 	if err != nil {
 		return nil, err
 	}
-	json.Unmarshal([]byte(sections), &resume.Sections)
+	_ = json.Unmarshal([]byte(sections), &resume.Sections)
+	resume.Sections = orEmptySections(resume.Sections)
 	return &resume, nil
 }
 
-// Prune 保留最近 30 天、最多 200 条岗位
+// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照
 func (s *Store) Prune(now time.Time) error {
 	cutoff := now.AddDate(0, 0, -retentionDays).UnixMilli()
-	if _, err := s.db.Exec(`DELETE FROM visits WHERE visited_at < ?`, cutoff); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`DELETE FROM jobs WHERE last_seen < ?`, cutoff); err != nil {
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM visits WHERE visited_at < ?`, cutoff); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`
+	if _, err := tx.Exec(`DELETE FROM jobs WHERE last_seen < ?`, cutoff); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
 DELETE FROM jobs WHERE id NOT IN (
 	SELECT id FROM jobs ORDER BY last_seen DESC LIMIT ?
-)`, maxJobs)
-	return err
+)`, maxJobs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM visits WHERE job_id NOT IN (SELECT id FROM jobs)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+DELETE FROM resumes WHERE id NOT IN (
+	SELECT id FROM resumes ORDER BY synced_at DESC, id DESC LIMIT ?
+)`, maxResumes); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nowMillis() int64 { return time.Now().UnixMilli() }
@@ -279,7 +312,8 @@ FROM providers ORDER BY updated_at DESC`)
 		if err := rows.Scan(&p.ID, &p.PresetID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &p.DefaultModel, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
-		json.Unmarshal([]byte(models), &p.Models)
+		_ = json.Unmarshal([]byte(models), &p.Models)
+		p.Models = orEmpty(p.Models)
 		providers = append(providers, p)
 	}
 	return providers, rows.Err()

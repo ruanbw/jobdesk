@@ -89,6 +89,19 @@ type resumeRecord struct {
 
 func (resumeRecord) TableName() string { return "resumes" }
 
+// schema 每张表写在一行里：AutoMigrate 的 SQLite 迁移器按逗号拆多行 DDL 会丢列，
+// 老库（早期手写 DDL）一旦触发重建就把 NOT NULL 列写成 NULL（first_seen 报错）。
+// 建表交给这里的 DDL，结构变更时在这里加列。
+const schema = `
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
+CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', synced_at INTEGER NOT NULL);
+`
+
 type Store struct {
 	db *gorm.DB
 }
@@ -109,7 +122,7 @@ func Open(path string) (*Store, error) {
 	// 单连接串行写入，彻底避免 SQLite WAL 在并发写入下的锁竞争
 	sqlDB.SetMaxOpenConns(1)
 
-	if err := db.AutoMigrate(&Job{}, &visitRecord{}, &settingRecord{}, &Provider{}, &resumeRecord{}); err != nil {
+	if err := db.Exec(schema).Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, err
 	}

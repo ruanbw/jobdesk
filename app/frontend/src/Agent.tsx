@@ -98,11 +98,11 @@ export default function Agent() {
         ))}
       </SettingGroup>
 
-      <SettingGroup title={`已安装 Skills（${info?.skills.length ?? 0}）`}>
+      <SettingGroup title={`已安装 Skills（${info?.skills?.length ?? 0}）`}>
         <div className="px-4 py-3.5">
-          {info?.skills.length ? (
+          {info?.skills?.length ? (
             <ul className="flex flex-wrap gap-1.5">
-              {info.skills.map((skill) => (
+              {(info.skills ?? []).map((skill) => (
                 <li key={skill}>
                   <Badge tone="neutral" className="rounded-md px-2.5 py-1 font-mono text-[12px]">
                     {skill}

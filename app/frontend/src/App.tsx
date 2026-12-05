@@ -384,9 +384,9 @@ export default function App() {
                         )}
                       </div>
                       {current.company && <p className="text-[14px] text-body2">{current.company}</p>}
-                      {current.meta?.length > 0 && (
+                      {(current.meta ?? []).length > 0 && (
                         <ul className="mt-1 flex flex-wrap gap-1.5">
-                          {current.meta.map((item) => (
+                          {(current.meta ?? []).map((item) => (
                             <li
                               key={item}
                               className="rounded-md border border-line bg-surface px-2.5 py-0.5 text-[12px] text-muted"
@@ -405,11 +405,11 @@ export default function App() {
                       </pre>
                     </section>
 
-                    {current.tags?.length > 0 && (
+                    {(current.tags ?? []).length > 0 && (
                       <section className="flex flex-col gap-2">
                         <h3 className="text-[13px] font-semibold text-body2">福利 / 标签</h3>
                         <ul className="flex flex-wrap gap-1.5">
-                          {current.tags.map((tag) => (
+                          {(current.tags ?? []).map((tag) => (
                             <li
                               key={tag}
                               className="rounded-md bg-surface2 px-2.5 py-1 text-[12px] text-body2"
@@ -481,9 +481,9 @@ export default function App() {
                     </p>
                   </header>
 
-                  {resume.sections?.length > 0 ? (
+                  {(resume.sections ?? []).length > 0 ? (
                     <div className="flex flex-col gap-4">
-                      {resume.sections.map((section) => (
+                      {(resume.sections ?? []).map((section) => (
                         <section key={section.key} className="flex flex-col gap-2">
                           <h3 className="text-[13px] font-semibold text-body2">{section.label}</h3>
                           <pre className="whitespace-pre-wrap break-words rounded-xl border border-line bg-surface p-4 font-sans text-[14px] leading-[1.7] text-body">

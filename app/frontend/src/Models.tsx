@@ -105,7 +105,7 @@ export default function Models() {
     setBusy(true)
     setStatus(null)
     try {
-      const models = await FetchModels(kind, baseUrl, apiKey)
+      const models = (await FetchModels(kind, baseUrl, apiKey)) ?? []
       setDraft((current) => {
         if (!current) return null
         const keepCurrent = current.defaultModel && (models.length === 0 || models.includes(current.defaultModel))
@@ -127,7 +127,7 @@ export default function Models() {
     }
     setBusy(true)
     try {
-      await SaveProvider(new Provider(draft))
+      await SaveProvider({ ...draft, updatedAt: 0 })
       await reload()
       setDraft(null)
       setStatus({ text: '平台配置已保存' })

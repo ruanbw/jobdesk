@@ -1,0 +1,4 @@
+/* Tailwind v4：只引入 theme + utilities，不引入 preflight，
+   避免把现有手写样式（style.css）整体重置掉。 */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);

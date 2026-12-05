@@ -2,6 +2,7 @@ package piagent
 
 import (
 	"bufio"
+	"container/ring"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,36 +59,37 @@ type Client struct {
 }
 
 type ringBuffer struct {
-	mu    sync.Mutex
-	lines []string
+	mu sync.Mutex
+	r  *ring.Ring
 }
 
 const stderrTailLimit = 40
 
-func (r *ringBuffer) add(line string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.lines = append(r.lines, line)
-	if len(r.lines) > stderrTailLimit*2 {
-		// 拷贝到新切片，避免底层数组无限增长
-		kept := make([]string, stderrTailLimit)
-		copy(kept, r.lines[len(r.lines)-stderrTailLimit:])
-		r.lines = kept
-	}
+func newRingBuffer(size int) *ringBuffer {
+	return &ringBuffer{r: ring.New(size)}
+}
+
+func (rb *ringBuffer) add(line string) {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	rb.r.Value = line
+	rb.r = rb.r.Next()
 }
 
 // Tail 返回最近的 stderr 行，出错时给用户看。
-func (r *ringBuffer) Tail() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.lines) == 0 {
+func (rb *ringBuffer) Tail() string {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	lines := make([]string, 0, stderrTailLimit)
+	rb.r.Do(func(v any) {
+		if s, ok := v.(string); ok {
+			lines = append(lines, s)
+		}
+	})
+	if len(lines) == 0 {
 		return ""
 	}
-	start := 0
-	if len(r.lines) > stderrTailLimit {
-		start = len(r.lines) - stderrTailLimit
-	}
-	return strings.Join(r.lines[start:], "\n") + "\n"
+	return strings.Join(lines, "\n") + "\n"
 }
 
 // Start 拉起 pi 的 RPC 子进程。
@@ -141,7 +143,7 @@ func Start(opts Options) (*Client, error) {
 		cmd:     cmd,
 		in:      stdin,
 		waiters: map[string]chan Response{},
-		stderr:  &ringBuffer{},
+		stderr:  newRingBuffer(stderrTailLimit),
 		done:    make(chan struct{}),
 	}
 

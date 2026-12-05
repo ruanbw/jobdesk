@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,12 +62,17 @@ type ringBuffer struct {
 	lines []string
 }
 
+const stderrTailLimit = 40
+
 func (r *ringBuffer) add(line string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.lines = append(r.lines, line)
-	if len(r.lines) > 40 {
-		r.lines = r.lines[len(r.lines)-40:]
+	if len(r.lines) > stderrTailLimit*2 {
+		// 拷贝到新切片，避免底层数组无限增长
+		kept := make([]string, stderrTailLimit)
+		copy(kept, r.lines[len(r.lines)-stderrTailLimit:])
+		r.lines = kept
 	}
 }
 
@@ -73,11 +80,14 @@ func (r *ringBuffer) add(line string) {
 func (r *ringBuffer) Tail() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := ""
-	for _, line := range r.lines {
-		out += line + "\n"
+	if len(r.lines) == 0 {
+		return ""
 	}
-	return out
+	start := 0
+	if len(r.lines) > stderrTailLimit {
+		start = len(r.lines) - stderrTailLimit
+	}
+	return strings.Join(r.lines[start:], "\n") + "\n"
 }
 
 // Start 拉起 pi 的 RPC 子进程。
@@ -135,9 +145,19 @@ func Start(opts Options) (*Client, error) {
 		done:    make(chan struct{}),
 	}
 
-	go client.readEvents(stdout)
-	go client.readStderr(stderr)
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
+		defer wg.Done()
+		client.readEvents(stdout)
+	}()
+	go func() {
+		defer wg.Done()
+		client.readStderr(stderr)
+	}()
+	go func() {
+		// os/exec 约定：先读完 stdout/stderr 管道再 Wait，避免提前关闭管道丢尾包
+		wg.Wait()
 		err := cmd.Wait()
 		client.mu.Lock()
 		closed := client.closed
@@ -210,21 +230,37 @@ func (c *Client) Send(command string, payload map[string]any, timeout time.Durat
 	c.waiters[id] = waiter
 	c.mu.Unlock()
 
+	cleanup := func() {
+		c.mu.Lock()
+		delete(c.waiters, id)
+		c.mu.Unlock()
+	}
+
 	record := map[string]any{"id": id, "type": command}
 	for key, value := range payload {
 		record[key] = value
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {
+		cleanup()
 		return Response{}, err
 	}
 
 	c.mu.Lock()
+	if c.closed {
+		delete(c.waiters, id)
+		c.mu.Unlock()
+		return Response{}, errors.New("pi 子进程已退出")
+	}
 	_, err = c.in.Write(append(encoded, '\n'))
 	c.mu.Unlock()
 	if err != nil {
+		cleanup()
 		return Response{}, err
 	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 
 	select {
 	case resp := <-waiter:
@@ -235,9 +271,11 @@ func (c *Client) Send(command string, payload map[string]any, timeout time.Durat
 			return resp, errors.New("命令执行失败")
 		}
 		return resp, nil
-	case <-time.After(timeout):
+	case <-timer.C:
+		cleanup()
 		return Response{}, errors.New("等待 pi 应答超时")
 	case <-c.done:
+		cleanup()
 		tail := c.stderr.Tail()
 		if tail != "" {
 			return Response{}, fmt.Errorf("pi 子进程退出: %s", tail)
@@ -272,10 +310,13 @@ func (c *Client) Close() error {
 	_ = c.in.Close()
 	c.mu.Unlock()
 
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+
 	select {
 	case <-c.done:
 		return nil
-	case <-time.After(3 * time.Second):
+	case <-timer.C:
 		if c.cmd.Process != nil {
 			_ = c.cmd.Process.Kill()
 		}
@@ -285,7 +326,7 @@ func (c *Client) Close() error {
 
 // RuntimePaths 返回随 app 打包的运行时路径（开发时是 app/runtime）。
 func RuntimePaths(base string) (bun string, entry string) {
-	return base + "/bun", base + "/pi/dist/bundle/cli.js"
+	return filepath.Join(base, "bun"), filepath.Join(base, "pi", "dist", "bundle", "cli.js")
 }
 
 // EnsureAgentDir 确保隔离的 pi 配置目录存在。

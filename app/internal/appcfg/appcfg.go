@@ -7,10 +7,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bossapp/internal/store"
@@ -75,6 +77,7 @@ func Resolve() (Paths, error) {
 // ProviderStore 是提供商的唯一入口：读写 providers.json，同时生成 models.json。
 type ProviderStore struct {
 	paths Paths
+	mu    sync.Mutex
 }
 
 func NewProviderStore(paths Paths) *ProviderStore { return &ProviderStore{paths: paths} }
@@ -82,6 +85,12 @@ func NewProviderStore(paths Paths) *ProviderStore { return &ProviderStore{paths:
 func (p *ProviderStore) Paths() Paths { return p.paths }
 
 func (p *ProviderStore) ListProviders() ([]store.Provider, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.listProvidersLocked()
+}
+
+func (p *ProviderStore) listProvidersLocked() ([]store.Provider, error) {
 	raw, err := os.ReadFile(p.paths.Providers)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -94,22 +103,43 @@ func (p *ProviderStore) ListProviders() ([]store.Provider, error) {
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return nil, err
 	}
+	if list == nil {
+		return []store.Provider{}, nil
+	}
 	return list, nil
 }
 
-func (p *ProviderStore) save(list []store.Provider) error {
+func (p *ProviderStore) saveLocked(list []store.Provider) error {
 	encoded, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(p.paths.Providers, append(encoded, '\n'), 0o600); err != nil {
+	if err := writeFileAtomic(p.paths.Providers, append(encoded, '\n'), 0o600); err != nil {
 		return err
 	}
-	return p.WriteModels(list)
+	return p.writeModelsLocked(list)
 }
 
 func (p *ProviderStore) UpsertProvider(provider store.Provider) (store.Provider, error) {
-	list, err := p.ListProviders()
+	provider.BaseURL = strings.TrimSpace(provider.BaseURL)
+	if provider.BaseURL == "" {
+		return provider, errors.New("baseUrl 不能为空")
+	}
+	provider.Name = strings.TrimSpace(provider.Name)
+	provider.APIKey = strings.TrimSpace(provider.APIKey)
+	provider.DefaultModel = strings.TrimSpace(provider.DefaultModel)
+	if provider.Kind == "" {
+		provider.Kind = "openai"
+	}
+	if provider.Models == nil {
+		provider.Models = []string{}
+	}
+	provider.UpdatedAt = time.Now().UnixMilli()
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	list, err := p.listProvidersLocked()
 	if err != nil {
 		return provider, err
 	}
@@ -127,11 +157,14 @@ func (p *ProviderStore) UpsertProvider(provider store.Provider) (store.Provider,
 	if !replaced {
 		list = append([]store.Provider{provider}, list...)
 	}
-	return provider, p.save(list)
+	return provider, p.saveLocked(list)
 }
 
 func (p *ProviderStore) DeleteProvider(id string) error {
-	list, err := p.ListProviders()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	list, err := p.listProvidersLocked()
 	if err != nil {
 		return err
 	}
@@ -141,7 +174,7 @@ func (p *ProviderStore) DeleteProvider(id string) error {
 			kept = append(kept, provider)
 		}
 	}
-	return p.save(kept)
+	return p.saveLocked(kept)
 }
 
 // DefaultModel 返回最近保存、且选了默认模型的提供商配置。
@@ -160,21 +193,43 @@ func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 
 // WriteModels 生成 pi 的 ~/.boss/.pi/models.json。
 func (p *ProviderStore) WriteModels(list []store.Provider) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.writeModelsLocked(list)
+}
+
+func (p *ProviderStore) writeModelsLocked(list []store.Provider) error {
+	if p.paths.ModelsJSON == "" {
+		return nil
+	}
 	provider := store.Provider{}
 	for _, item := range list {
-		if item.DefaultModel != "" {
+		if item.DefaultModel != "" && strings.TrimSpace(item.BaseURL) != "" {
 			provider = item
 			break
 		}
 	}
 	if provider.BaseURL == "" {
+		// 没有可用默认模型时清掉旧的 models.json，避免残留过期密钥与模型列表
+		if err := os.Remove(p.paths.ModelsJSON); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		return nil
 	}
 
-	models := provider.Models
-	if len(models) == 0 {
-		models = []string{provider.DefaultModel}
+	models := make([]string, 0, len(provider.Models)+1)
+	seen := make(map[string]bool, len(provider.Models)+1)
+	for _, id := range provider.Models {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			models = append(models, id)
+		}
 	}
+	if !seen[provider.DefaultModel] {
+		models = append([]string{provider.DefaultModel}, models...)
+	}
+
 	entries := make([]map[string]any, 0, len(models))
 	for _, id := range models {
 		entry := map[string]any{"id": id}
@@ -189,7 +244,7 @@ func (p *ProviderStore) WriteModels(list []store.Provider) error {
 		"providers": map[string]any{
 			"boss": map[string]any{
 				"baseUrl": provider.BaseURL,
-				"api":     "openai-completions",
+				"api":     piAPIForKind(provider.Kind),
 				"apiKey":  apiKeyOrPlaceholder(provider.APIKey),
 				"models":  entries,
 			},
@@ -199,7 +254,18 @@ func (p *ProviderStore) WriteModels(list []store.Provider) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p.paths.ModelsJSON, append(encoded, '\n'), 0o600)
+	return writeFileAtomic(p.paths.ModelsJSON, append(encoded, '\n'), 0o600)
+}
+
+func piAPIForKind(kind string) string {
+	switch kind {
+	case "anthropic":
+		return "anthropic-messages"
+	case "gemini":
+		return "google-generative-ai"
+	default:
+		return "openai-completions"
+	}
 }
 
 // Settings 是 ~/.boss/settings.json 的内容。
@@ -213,7 +279,25 @@ type Settings struct {
 
 var defaultSettings = Settings{AutoCheck: true, AutoDownload: false, IntervalHours: 6, Theme: "auto"}
 
+func normalizeSettings(settings Settings) Settings {
+	if settings.IntervalHours < 1 {
+		settings.IntervalHours = 1
+	}
+	if settings.IntervalHours > 168 {
+		settings.IntervalHours = 168
+	}
+	switch settings.Theme {
+	case "auto", "light", "dark":
+	default:
+		settings.Theme = "auto"
+	}
+	return settings
+}
+
 func (p *ProviderStore) LoadSettings() Settings {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	raw, err := os.ReadFile(p.paths.Settings)
 	if err != nil {
 		return defaultSettings
@@ -222,31 +306,25 @@ func (p *ProviderStore) LoadSettings() Settings {
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return defaultSettings
 	}
-	if settings.IntervalHours < 1 {
-		settings.IntervalHours = 1
-	}
-	if settings.IntervalHours > 168 {
-		settings.IntervalHours = 168
-	}
-	return settings
+	return normalizeSettings(settings)
 }
 
 func (p *ProviderStore) SaveSettings(settings Settings) error {
-	if settings.IntervalHours < 1 {
-		settings.IntervalHours = 1
-	}
-	if settings.IntervalHours > 168 {
-		settings.IntervalHours = 168
-	}
+	settings = normalizeSettings(settings)
 	encoded, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p.paths.Settings, append(encoded, '\n'), 0o600)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return writeFileAtomic(p.paths.Settings, append(encoded, '\n'), 0o600)
 }
 
 // MigrateFromDB 第一次启动时把旧数据库里的提供商/设置搬到文件里。
 func (p *ProviderStore) MigrateFromDB(st *store.Store) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if _, err := os.Stat(p.paths.Providers); err == nil {
 		return
 	}
@@ -254,7 +332,40 @@ func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	if err != nil || len(list) == 0 {
 		return
 	}
-	_ = p.save(list)
+	_ = p.saveLocked(list)
+}
+
+// writeFileAtomic 先写同目录临时文件再 rename，避免并发读写或崩溃留下半截 JSON。
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 func newID() string {

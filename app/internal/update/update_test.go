@@ -12,6 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"bossapp/internal/store"
 )
 
 func TestBuildManifestSignsDigest(t *testing.T) {
@@ -124,5 +127,42 @@ func TestCheckAgainstManifest(t *testing.T) {
 	}
 	if same.Available {
 		t.Errorf("同版本不该提示更新: %+v", same)
+	}
+}
+
+func TestSettingsRoundTrip(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// 默认值
+	def := LoadSettings(st)
+	if !def.AutoCheck || def.AutoDownload || def.IntervalHours != 6 {
+		t.Errorf("默认设置不对: %+v", def)
+	}
+
+	want := Settings{AutoCheck: false, AutoDownload: true, IntervalHours: 24}
+	if err := SaveSettings(st, want); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got := LoadSettings(st)
+	if got != want {
+		t.Errorf("读回 = %+v, want %+v", got, want)
+	}
+
+	// 频率越界要收敛
+	if err := SaveSettings(st, Settings{AutoCheck: true, IntervalHours: 9999}); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSettings(st).IntervalHours; got != 168 {
+		t.Errorf("上限应收到 168，得到 %d", got)
+	}
+	if err := SaveSettings(st, Settings{AutoCheck: true, IntervalHours: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadSettings(st).Interval(); got != time.Hour {
+		t.Errorf("下限应为 1 小时，得到 %v", got)
 	}
 }

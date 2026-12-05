@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS visits (
 );
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
+CREATE TABLE IF NOT EXISTS settings (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS conversations (
 	id         TEXT PRIMARY KEY,
 	title      TEXT NOT NULL DEFAULT '',
@@ -378,5 +382,24 @@ func (s *Store) TouchConversation(id string) error {
 
 func (s *Store) DeleteConversation(id string) error {
 	_, err := s.db.Exec(`DELETE FROM conversations WHERE id = ?`, id)
+	return err
+}
+
+// Setting 读一个设置项；不存在时返回 fallback。
+func (s *Store) Setting(key, fallback string) string {
+	var value string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value); err != nil {
+		return fallback
+	}
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`
+INSERT INTO settings (key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }

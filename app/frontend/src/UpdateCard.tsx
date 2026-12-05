@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { Check, Install, State, Version } from '../bindings/bossapp/updateapi'
+import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/bossapp/updateapi'
+import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/update/models'
+
+const INTERVALS = [
+  { hours: 1, label: '每小时' },
+  { hours: 3, label: '每 3 小时' },
+  { hours: 6, label: '每 6 小时' },
+  { hours: 12, label: '每 12 小时' },
+  { hours: 24, label: '每天' },
+  { hours: 168, label: '每周' },
+]
 
 export default function UpdateCard() {
   const [current, setCurrent] = useState('')
@@ -11,12 +21,13 @@ export default function UpdateCard() {
   const [status, setStatus] = useState('')
   const [progress, setProgress] = useState<{ written: number; total: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [settings, setSettings] = useState<UpdateSettings | null>(null)
 
   useEffect(() => {
     void Version().then(setCurrent)
+    void Settings().then(setSettings)
   }, [])
 
-  // updater 的进度/状态事件
   useEffect(() => {
     const offs = [
       Events.On('wails:updater:download-progress', (payload: any) => {
@@ -29,8 +40,27 @@ export default function UpdateCard() {
         setBusy(false)
         setStatus(`失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`)
       }),
+      // 后台定时检查发现新版本
+      Events.On('boss:update:available', (payload: any) => {
+        const info = payload?.data ?? payload
+        if (info?.latest) {
+          setLatest(info.latest)
+          setNotes(info.notes ?? '')
+          setAvailable(true)
+          setStatus(`后台检查发现新版本 ${info.latest}`)
+        }
+      }),
     ]
     return () => offs.forEach((off) => typeof off === 'function' && off())
+  }, [])
+
+  const saveSettings = useCallback(async (next: UpdateSettings) => {
+    setSettings(next)
+    try {
+      await SaveSettings(next)
+    } catch (err) {
+      setStatus(`保存设置失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }, [])
 
   const check = useCallback(async () => {
@@ -80,6 +110,44 @@ export default function UpdateCard() {
       </p>
       {notes && available && <p className="hint">{notes}</p>}
 
+      {settings && (
+        <div className="update__settings">
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={settings.autoCheck}
+              onChange={(event) => void saveSettings({ ...settings, autoCheck: event.target.checked })}
+            />
+            <span>自动检测新版本</span>
+          </label>
+
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={settings.autoDownload}
+              disabled={!settings.autoCheck}
+              onChange={(event) => void saveSettings({ ...settings, autoDownload: event.target.checked })}
+            />
+            <span>检测到就自动下载并安装（会重启应用）</span>
+          </label>
+
+          <label className="inline">
+            <span>检测频率</span>
+            <select
+              value={settings.intervalHours}
+              disabled={!settings.autoCheck}
+              onChange={(event) => void saveSettings({ ...settings, intervalHours: Number(event.target.value) })}
+            >
+              {INTERVALS.map((item) => (
+                <option key={item.hours} value={item.hours}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
       {progress && (
         <p className="hint">
           下载 {percent !== null ? `${percent}%` : ''}（{(progress.written / 1024 / 1024).toFixed(1)} MB
@@ -89,7 +157,7 @@ export default function UpdateCard() {
 
       <div className="actions">
         <button className="ghost" onClick={() => void check()} disabled={busy}>
-          检查更新
+          立即检查
         </button>
         {available && (
           <button className="primary" onClick={() => void install()} disabled={busy}>

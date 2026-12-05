@@ -64,6 +64,7 @@ func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, 
 // UpdateAPI 是给前端的更新接口
 type UpdateAPI struct {
 	service *update.Service
+	store   *store.Store
 	version string
 }
 
@@ -81,6 +82,12 @@ func (u *UpdateAPI) Install() error {
 		return errors.New("更新功能未启用")
 	}
 	return u.service.Install(context.Background())
+}
+
+func (u *UpdateAPI) Settings() update.Settings { return update.LoadSettings(u.store) }
+
+func (u *UpdateAPI) SaveSettings(settings update.Settings) error {
+	return update.SaveSettings(u.store, settings)
 }
 
 func (u *UpdateAPI) State() string {
@@ -224,7 +231,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(&DataService{store: st, cfg: cfg}),
 			application.NewService(&ChatAPI{service: chatService}),
-			application.NewService(&UpdateAPI{service: updateService, version: version}),
+			application.NewService(&UpdateAPI{service: updateService, store: st, version: version}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -263,6 +270,8 @@ func main() {
 			}
 		}()
 	}
+
+	go runUpdateLoop(updateService, st, app)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "boss",
@@ -385,4 +394,40 @@ func envOr(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// runUpdateLoop 按用户设置定时检查；开了自动下载就直接装并重启。
+func runUpdateLoop(service *update.Service, st *store.Store, app *application.App) {
+	if service == nil {
+		return
+	}
+	// 启动后缓一下，别和首屏加载抢资源
+	time.Sleep(20 * time.Second)
+
+	for {
+		settings := update.LoadSettings(st)
+		if settings.AutoCheck {
+			info, err := service.Check(context.Background())
+			switch {
+			case err != nil:
+				log.Printf("检查更新失败: %v", err)
+			case info.Available:
+				log.Printf("发现新版本 %s（自动下载=%v）", info.Latest, settings.AutoDownload)
+				app.Event.Emit("boss:update:available", info)
+				if settings.AutoDownload {
+					if err := service.Install(context.Background()); err != nil {
+						log.Printf("自动安装失败: %v", err)
+					} else {
+						log.Printf("自动安装完成，重启应用")
+						if err := service.Restart(context.Background()); err != nil {
+							log.Printf("重启失败: %v", err)
+						}
+						return
+					}
+				}
+			}
+		}
+		// 每轮重新读设置，改频率下一轮生效
+		time.Sleep(update.LoadSettings(st).Interval())
+	}
 }

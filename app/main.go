@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"bossapp/internal/api"
+	"bossapp/internal/chat"
 	"bossapp/internal/config"
 	"bossapp/internal/greet"
 	"bossapp/internal/llm"
@@ -48,6 +52,29 @@ func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, 
 		})
 	}
 }
+
+// ChatAPI 是给前端的聊天接口，只暴露需要的方法
+type ChatAPI struct {
+	service *chat.Service
+}
+
+func (c *ChatAPI) Conversations() ([]store.Conversation, error) { return c.service.Conversations() }
+
+func (c *ChatAPI) CreateConversation(title string) (store.Conversation, error) {
+	return c.service.CreateConversation(title)
+}
+
+func (c *ChatAPI) DeleteConversation(id string) error { return c.service.DeleteConversation(id) }
+
+func (c *ChatAPI) RenameConversation(id, title string) error {
+	return c.service.RenameConversation(id, title)
+}
+
+func (c *ChatAPI) History(id string) (json.RawMessage, error) { return c.service.History(id) }
+
+func (c *ChatAPI) Send(id, text string) error { return c.service.Send(id, text) }
+
+func (c *ChatAPI) Stop(id string) error { return c.service.Stop(id) }
 
 // GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
 func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
@@ -116,11 +143,14 @@ func main() {
 		}
 	}()
 
+	chatService := chat.New(st, runtimeDir(), cfg.Dir, nil)
+
 	app := application.New(application.Options{
 		Name:        "boss",
 		Description: "BOSS 岗位与简历本地库",
 		Services: []application.Service{
 			application.NewService(&DataService{store: st, cfg: cfg}),
+			application.NewService(&ChatAPI{service: chatService}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -129,6 +159,10 @@ func main() {
 			// 关窗不退出，收进托盘继续接收扩展数据
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
+	})
+
+	chatService.SetEmitter(func(event string, payload any) {
+		app.Event.Emit(event, payload)
 	})
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -168,4 +202,26 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+}
+
+// runtimeDir 找随 app 打包的 bun + pi：优先环境变量，其次 exe 同级/上一级
+func runtimeDir() string {
+	if dir := os.Getenv("BOSS_RUNTIME_DIR"); dir != "" {
+		return dir
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "runtime"
+	}
+	base := filepath.Dir(exe)
+	for _, candidate := range []string{
+		filepath.Join(base, "runtime"),
+		filepath.Join(base, "..", "runtime"),
+		filepath.Join(base, "..", "Resources", "runtime"),
+	} {
+		if _, err := os.Stat(filepath.Join(candidate, "bun")); err == nil {
+			return candidate
+		}
+	}
+	return filepath.Join(base, "runtime")
 }

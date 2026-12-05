@@ -30,3 +30,6 @@ app/bin
 app/frontend/node_modules
 app/frontend/dist
 app/frontend/bindings
+
+# 打包运行时（bun + pi），由 scripts/fetch-runtime.sh 生成
+app/runtime

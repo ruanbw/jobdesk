@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
+import Chat from './Chat'
 import Models from './Models'
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import type { Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 
-type Tab = 'jobs' | 'resume' | 'models' | 'connect'
+type Tab = 'jobs' | 'resume' | 'chat' | 'models' | 'connect'
 
 function formatTime(ts: number) {
   if (!ts) return '—'
@@ -48,6 +49,9 @@ export default function App() {
           </button>
           <button className={tab === 'resume' ? 'active' : ''} onClick={() => setTab('resume')}>
             简历
+          </button>
+          <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}>
+            聊天
           </button>
           <button className={tab === 'models' ? 'active' : ''} onClick={() => setTab('models')}>
             模型
@@ -127,6 +131,8 @@ export default function App() {
           )}
         </div>
       )}
+
+      {tab === 'chat' && <Chat />}
 
       {tab === 'models' && <Models />}
 

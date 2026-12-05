@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Button, PageHeader, SettingGroup, SettingRow } from './ui'
 import { IconCheck, IconCopy } from './ui/icons'
@@ -9,12 +9,20 @@ interface Props {
 
 export default function Connect({ connection }: Props) {
   const [copiedKey, setCopiedKey] = useState('')
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => clearTimeout(timerRef.current), [])
 
   const copy = async (key: string, value?: string) => {
     if (!value) return
-    await navigator.clipboard.writeText(value)
-    setCopiedKey(key)
-    setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1600)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedKey(key)
+      clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 1600)
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   return (

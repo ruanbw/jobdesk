@@ -20,7 +20,7 @@ export default function UpdateCard() {
   const [latest, setLatest] = useState('')
   const [notes, setNotes] = useState('')
   const [available, setAvailable] = useState(false)
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<{ text: string; kind: 'error' | 'ok' | 'muted' } | null>(null)
   const [progress, setProgress] = useState<{ written: number; total: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [settings, setSettings] = useState<UpdateSettings | null>(null)
@@ -40,11 +40,11 @@ export default function UpdateCard() {
         const data = payload?.data ?? payload
         if (data && typeof data.written === 'number') setProgress({ written: data.written, total: data.total ?? 0 })
       }),
-      Events.On('wails:updater:verifying', () => setStatus('正在校验签名…')),
-      Events.On('wails:updater:installing', () => setStatus('正在安装更新，应用即将重启…')),
+      Events.On('wails:updater:verifying', () => setStatus({ text: '正在校验签名…', kind: 'muted' })),
+      Events.On('wails:updater:installing', () => setStatus({ text: '正在安装更新，应用即将重启…', kind: 'muted' })),
       Events.On('wails:updater:error', (payload: any) => {
         setBusy(false)
-        setStatus(`更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`)
+        setStatus({ text: `更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`, kind: 'error' })
       }),
       Events.On('boss:update:available', (payload: any) => {
         const info = payload?.data ?? payload
@@ -52,34 +52,43 @@ export default function UpdateCard() {
           setLatest(info.latest)
           setNotes(info.notes ?? '')
           setAvailable(true)
-          setStatus(`后台检查发现新版本 ${info.latest}`)
+          setStatus({ text: `后台检查发现新版本 ${info.latest}`, kind: 'ok' })
         }
       }),
     ]
     return () => offs.forEach((off) => typeof off === 'function' && off())
   }, [])
 
-  const saveSettings = useCallback(async (next: UpdateSettings) => {
-    setSettings(next)
-    try {
-      await SaveSettings(next)
-    } catch (err) {
-      setStatus(`保存设置失败：${err instanceof Error ? err.message : String(err)}`)
-    }
-  }, [])
+  const saveSettings = useCallback(
+    async (next: UpdateSettings) => {
+      const previous = settings
+      setSettings(next)
+      try {
+        await SaveSettings(next)
+      } catch (err) {
+        setSettings(previous)
+        setStatus({ text: `保存设置失败：${err instanceof Error ? err.message : String(err)}`, kind: 'error' })
+      }
+    },
+    [settings],
+  )
 
   const check = useCallback(async () => {
     setBusy(true)
-    setStatus('正在检查更新…')
+    setStatus({ text: '正在检查更新…', kind: 'muted' })
     setProgress(null)
     try {
       const info = await Check()
       setLatest(info.latest ?? '')
       setNotes(info.notes ?? '')
       setAvailable(Boolean(info.available))
-      setStatus(info.available ? `发现新版本 ${info.latest}` : '当前已是最新版本')
+      setStatus(
+        info.available
+          ? { text: `发现新版本 ${info.latest}`, kind: 'ok' }
+          : { text: '当前已是最新版本', kind: 'muted' },
+      )
     } catch (err) {
-      setStatus(`检查失败：${err instanceof Error ? err.message : String(err)}`)
+      setStatus({ text: `检查失败：${err instanceof Error ? err.message : String(err)}`, kind: 'error' })
     } finally {
       setBusy(false)
     }
@@ -87,13 +96,13 @@ export default function UpdateCard() {
 
   const install = async () => {
     setBusy(true)
-    setStatus('开始下载更新包…')
+    setStatus({ text: '开始下载更新包…', kind: 'muted' })
     try {
       await Install()
       const state = await State()
-      setStatus(`下载完成（${state}），重启应用后生效`)
+      setStatus({ text: `下载完成（${state}），重启应用后生效`, kind: 'ok' })
     } catch (err) {
-      setStatus(`安装失败：${err instanceof Error ? err.message : String(err)}`)
+      setStatus({ text: `安装失败：${err instanceof Error ? err.message : String(err)}`, kind: 'error' })
     } finally {
       setBusy(false)
     }
@@ -159,7 +168,7 @@ export default function UpdateCard() {
           </div>
         )}
 
-        {status && <Notice kind={status.includes('失败') ? 'error' : 'muted'}>{status}</Notice>}
+        {status && <Notice kind={status.kind}>{status.text}</Notice>}
       </div>
 
       {settings && (

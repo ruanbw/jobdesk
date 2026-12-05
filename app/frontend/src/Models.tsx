@@ -64,7 +64,7 @@ export default function Models() {
       .filter(
         (preset) =>
           preset.name.toLowerCase().includes(needle) ||
-          preset.id.includes(needle) ||
+          preset.id.toLowerCase().includes(needle) ||
           preset.baseUrl.toLowerCase().includes(needle),
       )
       .slice(0, 40)
@@ -101,11 +101,16 @@ export default function Models() {
 
   const fetchModels = async () => {
     if (!draft) return
+    const { kind, baseUrl, apiKey } = draft
     setBusy(true)
     setStatus(null)
     try {
-      const models = await FetchModels(draft.kind, draft.baseUrl, draft.apiKey)
-      setDraft({ ...draft, models, defaultModel: draft.defaultModel || models[0] || '' })
+      const models = await FetchModels(kind, baseUrl, apiKey)
+      setDraft((current) => {
+        if (!current) return null
+        const keepCurrent = current.defaultModel && (models.length === 0 || models.includes(current.defaultModel))
+        return { ...current, models, defaultModel: keepCurrent ? current.defaultModel : models[0] || '' }
+      })
       setStatus({ text: `已获取 ${models.length} 个模型` })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
@@ -135,8 +140,16 @@ export default function Models() {
 
   const remove = async (id: string) => {
     if (!confirm('删除这个平台配置？')) return
-    await DeleteProvider(id)
-    await reload()
+    setBusy(true)
+    try {
+      await DeleteProvider(id)
+      await reload()
+      setStatus({ text: '平台配置已删除' })
+    } catch (err) {
+      setStatus({ text: `删除失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -245,7 +258,7 @@ export default function Models() {
             )}
           </div>
 
-          {draft.models.length > 0 && (
+          {draft.models.length > 0 ? (
             <Field label="默认对话模型">
               <Select
                 value={draft.defaultModel}
@@ -257,6 +270,14 @@ export default function Models() {
                   </option>
                 ))}
               </Select>
+            </Field>
+          ) : (
+            <Field label="默认对话模型（手动填写）" hint="如果该平台未开放 /models 接口，可直接填写模型 ID">
+              <TextInput
+                placeholder="例如 gpt-4o-mini / deepseek-chat"
+                value={draft.defaultModel}
+                onChange={(event) => setDraft({ ...draft, defaultModel: event.target.value })}
+              />
             </Field>
           )}
 

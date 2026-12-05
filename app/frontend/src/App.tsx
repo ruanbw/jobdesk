@@ -1,5 +1,6 @@
 /** 窗口主界面：左侧图标栏（聊天 / 岗位 / 简历 + 底部设置），带 hover 提示与快捷键。 */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Events } from '@wailsio/runtime'
 
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
 import type { Job, Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
@@ -58,6 +59,16 @@ function formatRelative(ts: number) {
 function formatTime(ts: number) {
   if (!ts) return '—'
   return new Date(ts).toLocaleString()
+}
+
+function isSafeHttpUrl(url?: string): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
 }
 
 function RailButton({
@@ -124,11 +135,20 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState('')
   const [error, setError] = useState('')
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
     void fetchSettings()
       .then((settings) => applyTheme(normalizeTheme(settings.theme)))
       .catch(() => {})
+    const off = Events.On('boss:settings:theme', (payload: any) => {
+      const theme = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
+      if (theme) applyTheme(normalizeTheme(theme))
+    })
+    return () => {
+      if (typeof off === 'function') off()
+      clearTimeout(copyTimerRef.current)
+    }
   }, [])
 
   // 键盘快捷键：⌘1 聊天 / ⌘2 岗位 / ⌘3 简历 / ⌘, 设置
@@ -154,20 +174,32 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    void Connection()
+      .then((info) => setConnection(info ?? {}))
+      .catch(() => {})
+
     const load = async () => {
       try {
-        const [list, latest, info] = await Promise.all([Jobs(200), Resume(), Connection()])
+        const [list, latest] = await Promise.all([Jobs(200), Resume()])
         setJobs(list ?? [])
         setResume(latest ?? null)
-        setConnection(info ?? {})
         setError('')
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err))
       }
     }
     void load()
-    const timer = setInterval(() => void load(), 10_000)
-    return () => clearInterval(timer)
+    const timer = setInterval(() => {
+      if (!document.hidden) void load()
+    }, 10_000)
+    const onVisible = () => {
+      if (!document.hidden) void load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [])
 
   const filteredJobs = useMemo(() => {
@@ -184,9 +216,14 @@ export default function App() {
   )
 
   const copyText = async (id: string, text: string) => {
-    await navigator.clipboard.writeText(text)
-    setCopiedId(id)
-    setTimeout(() => setCopiedId((prev) => (prev === id ? '' : prev)), 1500)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedId(id)
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopiedId((prev) => (prev === id ? '' : prev)), 1500)
+    } catch (err) {
+      setError(`复制失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   return (
@@ -319,15 +356,17 @@ export default function App() {
                       )}
                       {copiedId === `job:${current.id}` ? '已复制' : '复制全文'}
                     </Button>
-                    <a
-                      href={current.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[13px] font-medium text-accent-fg transition-colors hover:bg-accent-hover"
-                    >
-                      打开原页面
-                      <IconExternalLink size={13} />
-                    </a>
+                    {isSafeHttpUrl(current.url) && (
+                      <a
+                        href={current.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[13px] font-medium text-accent-fg transition-colors hover:bg-accent-hover"
+                      >
+                        打开原页面
+                        <IconExternalLink size={13} />
+                      </a>
+                    )}
                   </div>
                 )}
               </div>

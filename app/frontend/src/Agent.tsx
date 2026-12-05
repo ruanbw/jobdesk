@@ -13,10 +13,23 @@ export default function Agent() {
   const [prompt, setPrompt] = useState('')
 
   const load = useCallback(async () => {
-    const data = await AgentInfo()
-    setInfo(data)
-    setMcp(data.mcpText ?? '')
+    try {
+      const data = await AgentInfo()
+      setInfo(data)
+      setMcp(data.mcpText ?? '')
+    } catch (err) {
+      setStatus({ text: `读取 Agent 信息失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+    }
   }, [])
+
+  const openDir = async (dir?: string) => {
+    if (!dir) return
+    try {
+      await OpenDir(dir)
+    } catch (err) {
+      setStatus({ text: `打开目录失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+    }
+  }
 
   useEffect(() => {
     void load().catch(() => {})
@@ -75,7 +88,7 @@ export default function Agent() {
             description={<code className="break-all font-mono text-[12px] text-muted">{row.value || '—'}</code>}
             control={
               row.open ? (
-                <Button size="sm" onClick={() => void OpenDir(row.value ?? '')}>
+                <Button size="sm" disabled={!row.value} onClick={() => void openDir(row.value)}>
                   <IconFolderOpen size={13} />
                   打开目录
                 </Button>

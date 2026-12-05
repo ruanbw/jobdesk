@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Events } from '@wailsio/runtime'
 
 import { SaveSettings, Settings } from '../bindings/bossapp/updateapi'
 import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
@@ -99,16 +100,28 @@ export default function Appearance() {
         setCurrentTheme(normalized)
         applyTheme(normalized)
       })
-      .catch(() => {})
+      .catch((err) => {
+        setStatus({ text: `读取设置失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+      })
+    const off = Events.On('boss:settings:theme', (payload: any) => {
+      const next = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
+      if (!next) return
+      const normalized = normalizeTheme(next)
+      setCurrentTheme(normalized)
+      setSettings((prev) => (prev ? { ...prev, theme: normalized } : prev))
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
   }, [])
 
   const pick = async (theme: Theme) => {
     setCurrentTheme(theme)
     applyTheme(theme)
-    if (!settings) return
-    const next = { ...settings, theme }
-    setSettings(next)
     try {
+      const base = settings ?? (await Settings())
+      const next = { ...base, theme }
+      setSettings(next)
       await SaveSettings(next)
       setStatus({ text: '主题已保存，浏览器扩展将在打开时自动同步。' })
     } catch (err) {

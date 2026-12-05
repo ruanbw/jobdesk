@@ -40,9 +40,9 @@ function normalize(raw: unknown): ChatMessage[] {
   const list = data?.messages ?? []
   const out: ChatMessage[] = []
   for (const message of list) {
-    const role = message.role === 'assistant' ? 'assistant' : 'user'
+    if (message.role !== 'assistant' && message.role !== 'user') continue
     const text = textOf(message.content)
-    if (text.trim()) out.push({ role, text })
+    if (text.trim()) out.push({ role: message.role, text })
   }
   return out
 }
@@ -68,19 +68,24 @@ export default function Chat() {
   const [levels, setLevels] = useState<string[]>([])
   const [thinking, setThinking] = useState('')
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const activeIdRef = useRef<string | null>(null)
+  activeIdRef.current = activeId
 
   const loadConversations = useCallback(async () => {
     const list = await Sessions()
-    setConversations(list ?? [])
-    setActiveId((current) => current ?? list?.[0]?.id ?? null)
+    const next = list ?? []
+    setConversations(next)
+    setActiveId((current) => current ?? next[0]?.id ?? null)
   }, [])
 
   const loadHistory = useCallback(async (id: string) => {
     setError('')
     try {
       const raw = await History(id)
+      if (activeIdRef.current !== id) return
       setMessages(normalize(raw))
     } catch (err) {
+      if (activeIdRef.current !== id) return
       setMessages([])
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -88,25 +93,36 @@ export default function Chat() {
 
   useEffect(() => {
     void loadConversations().catch(() => {})
+    const off = Events.On('chat:sessions', () => {
+      void loadConversations().catch(() => {})
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
   }, [loadConversations])
 
   const loadModelState = useCallback(async (id: string) => {
     try {
       const [list, info] = await Promise.all([Models(id), Thinking(id)])
+      if (activeIdRef.current !== id) return
       setModels((list ?? []) as ModelOption[])
       const state = info as unknown as { levels?: string[]; current?: string; model?: string }
       setLevels(state.levels ?? [])
       setThinking(state.current ?? '')
       setModelKey(state.model ?? '')
     } catch (err) {
+      if (activeIdRef.current !== id) return
       setError(err instanceof Error ? err.message : String(err))
     }
   }, [])
 
   useEffect(() => {
+    setStreaming(false)
     if (activeId) {
       void loadHistory(activeId)
       void loadModelState(activeId)
+    } else {
+      setMessages([])
     }
   }, [activeId, loadHistory, loadModelState])
 
@@ -133,24 +149,56 @@ export default function Chat() {
     }
   }
 
-  // pi 的事件流：只信 message_end，其余用来驱动状态
+  // pi 的事件流：message_update 实时流式展示，message_end 落定最终内容
   useEffect(() => {
     const off = Events.On('chat:event', (payload: any) => {
       const event = payload?.data ?? payload
       if (!event || event.conversationId !== activeId) return
 
       if (event.type === 'agent_start' || event.type === 'turn_start') setStreaming(true)
-      if (event.type === 'agent_settled' || event.type === 'agent_end') setStreaming(false)
+      if (event.type === 'agent_settled' || event.type === 'agent_end') {
+        setStreaming(false)
+        setMessages((current) => {
+          const last = current[current.length - 1]
+          if (!last?.streaming) return current
+          return [...current.slice(0, -1), { role: last.role, text: last.text }]
+        })
+      }
       if (event.type === 'process_exit') {
         setStreaming(false)
         setError(event.error ? `pi 进程退出：${event.error}` : 'pi 进程退出')
       }
+      if (event.type === 'message_update') {
+        const update = event.raw?.assistantMessageEvent
+        if (update?.type === 'text_delta' && typeof update.delta === 'string' && update.delta) {
+          setMessages((current) => {
+            const last = current[current.length - 1]
+            if (last?.role === 'assistant' && last.streaming) {
+              return [...current.slice(0, -1), { ...last, text: last.text + update.delta }]
+            }
+            return [...current, { role: 'assistant', text: update.delta, streaming: true }]
+          })
+        }
+      }
       if (event.type === 'message_end') {
         const message = event.raw?.message
+        const role = message?.role
+        if (role !== 'assistant' && role !== 'user') return
         const text = textOf(message?.content)
-        if (text.trim()) {
-          setMessages((current) => [...current, { role: message.role === 'assistant' ? 'assistant' : 'user', text }])
-        }
+        if (!text.trim()) return
+
+        setMessages((current) => {
+          const last = current[current.length - 1]
+          // 用户消息发送时已乐观插入，避免 pi 回推的 user message_end 重复渲染
+          if (role === 'user' && last?.role === 'user' && last.text.trim() === text.trim()) {
+            return current
+          }
+          // 替换流式占位消息
+          if (role === 'assistant' && last?.role === 'assistant' && last.streaming) {
+            return [...current.slice(0, -1), { role: 'assistant', text }]
+          }
+          return [...current, { role, text }]
+        })
       }
     })
     return () => {
@@ -163,19 +211,31 @@ export default function Chat() {
   }, [messages, streaming])
 
   const create = async () => {
-    const conversation = await NewSession()
-    await loadConversations()
-    setActiveId(conversation.id)
-    setMessages([])
+    setError('')
+    try {
+      const conversation = await NewSession()
+      await loadConversations()
+      setActiveId(conversation.id)
+      setMessages([])
+    } catch (err) {
+      setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const remove = async (id: string) => {
     if (!confirm('删除这个会话？')) return
-    await DeleteSession(id)
-    const list = (await Sessions()) ?? []
-    setConversations(list)
-    setActiveId(list[0]?.id ?? null)
-    setMessages([])
+    setError('')
+    try {
+      await DeleteSession(id)
+      const list = (await Sessions()) ?? []
+      setConversations(list)
+      if (activeId === id) {
+        setActiveId(list[0]?.id ?? null)
+        setMessages([])
+      }
+    } catch (err) {
+      setError(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const send = async () => {
@@ -196,8 +256,12 @@ export default function Chat() {
 
   const stop = async () => {
     if (!activeId) return
-    await Stop(activeId)
-    setStreaming(false)
+    try {
+      await Stop(activeId)
+      setStreaming(false)
+    } catch (err) {
+      setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const activeSession = conversations.find((item) => item.id === activeId)
@@ -357,7 +421,7 @@ export default function Chat() {
               disabled={!activeId}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
                   void send()
                 }

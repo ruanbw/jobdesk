@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,14 +15,28 @@ import (
 )
 
 type Server struct {
-	store     *store.Store
-	providers *appcfg.ProviderStore
-	greet     func(context.Context, store.Job) (greet.Result, error)
+	store         *store.Store
+	providers     *appcfg.ProviderStore
+	greet         func(context.Context, store.Job) (greet.Result, error)
+	onThemeChange func(string)
+}
+
+// Option 是本机 API 的可选回调。
+type Option func(*Server)
+
+// WithOnThemeChange 在扩展修改主题时通知宿主（如推送到 Wails 窗口）。
+func WithOnThemeChange(fn func(string)) Option {
+	return func(s *Server) { s.onThemeChange = fn }
 }
 
 // New 组装本机 API；greet 为 nil 时打招呼生成接口返回 503。
-func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error)) http.Handler {
+func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error), opts ...Option) http.Handler {
 	s := &Server{store: st, providers: providers, greet: generate}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -53,8 +68,8 @@ func (s *Server) postJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.Prune(time.Now()); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
-		return
+		// 岗位已写入，清理失败只记录日志，不把请求判成 500 导致扩展重复上报
+		log.Printf("清理旧数据失败: %v", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": job.ID})
 }
@@ -194,14 +209,21 @@ func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.onThemeChange != nil {
+		s.onThemeChange(settings.Theme)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "theme": settings.Theme})
 }
 
-// guard：本机接口不需要 token，但拒绝一切网页来源，并要求 JSON 请求体
+func isExtensionOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "chrome-extension://") || strings.HasPrefix(origin, "moz-extension://")
+}
+
+// guard：本机接口不需要 token，但拒绝一切非浏览器扩展的 Origin（包含网页、null、file://），并要求 JSON 请求体
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://") {
+		if origin != "" && !isExtensionOrigin(origin) {
 			httpError(w, http.StatusForbidden, "origin not allowed")
 			return
 		}
@@ -215,8 +237,8 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 func (s *Server) applyCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 只回显扩展来源；不带 Origin 的请求（curl / 本机客户端）不需要 CORS
-		if origin := r.Header.Get("Origin"); strings.HasPrefix(origin, "chrome-extension://") {
+		// 只回显扩展来源（Chrome / Firefox）；不带 Origin 的请求（curl / 本机客户端）不需要 CORS
+		if origin := r.Header.Get("Origin"); isExtensionOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
 		}

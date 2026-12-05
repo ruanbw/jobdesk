@@ -34,7 +34,8 @@ func TestChatRoundTrip(t *testing.T) {
 	}
 	defer st.Close()
 
-	if _, err := st.UpsertProvider(store.Provider{
+	providerStore := newTestProviderStore(t)
+	if _, err := providerStore.UpsertProvider(store.Provider{
 		Name: "test", Kind: "openai", BaseURL: base, APIKey: "local",
 		DefaultModel: model, Models: []string{model},
 	}); err != nil {
@@ -42,7 +43,7 @@ func TestChatRoundTrip(t *testing.T) {
 	}
 
 	events := make(chan string, 500)
-	svc := New(st, runtimeDir, t.TempDir(), t.TempDir(), func(name string, payload any) {
+	svc := New(st, providerStore, runtimeDir, func(name string, payload any) {
 		if name != "chat:event" {
 			return
 		}

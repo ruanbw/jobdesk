@@ -7,8 +7,29 @@ import (
 	"strings"
 	"testing"
 
+	"bossapp/internal/appcfg"
 	"bossapp/internal/store"
 )
+
+func newTestProviderStore(t *testing.T) *appcfg.ProviderStore {
+	t.Helper()
+	root := t.TempDir()
+	piDir := filepath.Join(root, ".pi")
+	paths := appcfg.Paths{
+		Root:          root,
+		Providers:     filepath.Join(root, "providers.json"),
+		Settings:      filepath.Join(root, "settings.json"),
+		PiDir:         piDir,
+		ModelsJSON:    filepath.Join(piDir, "models.json"),
+		MCPJSON:       filepath.Join(piDir, "mcp.json"),
+		SkillsDir:     filepath.Join(piDir, "skills"),
+		Conversations: filepath.Join(root, "conversations"),
+	}
+	for _, dir := range []string{paths.PiDir, paths.SkillsDir, paths.Conversations} {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	return appcfg.NewProviderStore(paths)
+}
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
@@ -17,7 +38,7 @@ func newTestService(t *testing.T) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st, "runtime", t.TempDir(), t.TempDir(), func(string, any) {})
+	return New(st, newTestProviderStore(t), "runtime", func(string, any) {})
 }
 
 func TestAgentInfoCreatesDirsAndDefaultMCP(t *testing.T) {
@@ -92,8 +113,10 @@ func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
 	}
 	defer st.Close()
 
-	dataDir := t.TempDir()
-	if _, err := st.UpsertProvider(store.Provider{
+	providers := newTestProviderStore(t)
+	svc := New(st, providers, "runtime", func(string, any) {})
+
+	if _, err := providers.UpsertProvider(store.Provider{
 		Name: "magpie", Kind: "openai", BaseURL: "http://localhost:3425/v1",
 		APIKey:       "", // 本地网关没有 key：pi 的 schema 要求非空
 		DefaultModel: "auto/deepseek-v4.1-flash",
@@ -101,12 +124,15 @@ func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := New(st, "runtime", dataDir, t.TempDir(), func(string, any) {})
-	if err := svc.writeModels(); err != nil {
-		t.Fatalf("writeModels: %v", err)
+	list, err := providers.ListProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := providers.WriteModels(list); err != nil {
+		t.Fatalf("WriteModels: %v", err)
 	}
 
-	raw, err := os.ReadFile(filepath.Join(dataDir, "pi-agent", "models.json"))
+	raw, err := os.ReadFile(svc.paths.ModelsJSON)
 	if err != nil {
 		t.Fatal(err)
 	}

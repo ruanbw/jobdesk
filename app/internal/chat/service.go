@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,13 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"bossapp/internal/appcfg"
 	"bossapp/internal/piagent"
-	"bossapp/internal/store"
 )
 
 // DefaultChatPrompt 是聊天默认的人设：岗位/简历助手，而不是 pi 自带的编程助手。
@@ -30,7 +33,6 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 // Service 管聊天会话与它们背后的 pi 子进程。
 // emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
 type Service struct {
-	store     *store.Store
 	providers *appcfg.ProviderStore
 	paths     appcfg.Paths
 	runtime   string // app/runtime：bun + pi
@@ -40,9 +42,8 @@ type Service struct {
 	clients map[string]*piagent.Client
 }
 
-func New(st *store.Store, providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
+func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
 	return &Service{
-		store:     st,
 		providers: providers,
 		paths:     providers.Paths(),
 		runtime:   runtimeDir,
@@ -63,23 +64,69 @@ func (s *Service) SetEmitter(emit func(string, any)) {
 	s.emit = emit
 }
 
-func (s *Service) Conversations() ([]store.Conversation, error) { return s.store.ListConversations() }
+// Session 是 pi 自己的一份会话记录（我们不再另存一份）。
+type Session struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Messages  int    `json:"messages"`
+}
 
-func (s *Service) CreateConversation(title string) (store.Conversation, error) {
-	if strings.TrimSpace(title) == "" {
-		title = "新会话"
+// Sessions 扫 ~/.boss/.pi/sessions 下的 JSONL，标题取第一条用户消息。
+func (s *Service) Sessions() ([]Session, error) {
+	root := s.paths.SessionsDir
+	sessions := make([]Session, 0, 16)
+
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if info.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			return nil
+		}
+		session := Session{ID: sessionIDFromFile(path), UpdatedAt: info.ModTime().UnixMilli()}
+		session.Title, session.Messages = readSessionSummary(path)
+		if session.ID == "" {
+			return nil
+		}
+		sessions = append(sessions, session)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.store.CreateConversation(title, s.defaultModel())
+
+	sort.Slice(sessions, func(i, j int) bool { return sessions[i].UpdatedAt > sessions[j].UpdatedAt })
+	return sessions, nil
 }
 
-func (s *Service) DeleteConversation(id string) error {
+// NewSession 建一个新会话：目录定下来后交给 pi 自己写会话文件。
+func (s *Service) NewSession() (Session, error) {
+	id := randomID()
+	if _, err := s.client(id); err != nil {
+		return Session{}, err
+	}
+	return Session{ID: id, Title: "新会话", UpdatedAt: time.Now().UnixMilli()}, nil
+}
+
+// DeleteSession 删掉 pi 的会话文件与它的工作目录。
+func (s *Service) DeleteSession(id string) error {
 	s.stop(id)
-	return s.store.DeleteConversation(id)
+
+	_ = filepath.Walk(s.paths.SessionsDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		if sessionIDFromFile(path) == id {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
+	return os.RemoveAll(s.ConversationDir(id))
 }
 
-func (s *Service) RenameConversation(id, title string) error {
-	return s.store.RenameConversation(id, title)
-}
+// RenameSession 目前只用于把标题写进 UI；标题本身来自会话文件内容。
+func (s *Service) RenameSession(string, string) error { return nil }
 
 // History 从 pi 的会话文件里取回完整消息。
 func (s *Service) History(id string) (json.RawMessage, error) {
@@ -105,16 +152,8 @@ func (s *Service) Send(id, text string) error {
 		return err
 	}
 
-	if conversations, err := s.store.ListConversations(); err == nil {
-		for _, conversation := range conversations {
-			if conversation.ID == id && (conversation.Title == "" || conversation.Title == "新会话") {
-				_ = s.store.RenameConversation(id, truncate(text, 24))
-				s.emit("chat:conversations", nil)
-				break
-			}
-		}
-	}
-	return s.store.TouchConversation(id)
+	s.emit("chat:sessions", nil)
+	return nil
 }
 
 // Stop 中断当前这一轮（保留会话）。
@@ -164,8 +203,9 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
 		return nil, err
 	}
-	// pi 的会话文件跟着会话走：conversations/<id>/.pi-session/
-	sessionDir := filepath.Join(conversationDir, ".pi-session")
+	// 会话记录统一放 ~/.boss/.pi/sessions（Sessions() 从这里扫），
+	// 工作目录只放工具产生的文件
+	sessionDir := s.paths.SessionsDir
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -452,4 +492,85 @@ func (s *Service) SaveChatPrompt(text string) error {
 	settings := s.providers.LoadSettings()
 	settings.ChatPrompt = strings.TrimSpace(text)
 	return s.providers.SaveSettings(settings)
+}
+
+func randomID() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buf)
+}
+
+// sessionIDFromFile：pi 的文件名是 <timestamp>_<session-id>.jsonl
+func sessionIDFromFile(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	if idx := strings.LastIndex(base, "_"); idx >= 0 {
+		return base[idx+1:]
+	}
+	return base
+}
+
+// readSessionSummary 从 JSONL 里取第一条用户消息当标题，并统计消息条数。
+func readSessionSummary(path string) (string, int) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "新会话", 0
+	}
+	defer file.Close()
+
+	title := ""
+	count := 0
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var entry struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "message" {
+			continue
+		}
+		if entry.Message.Role == "" {
+			continue
+		}
+		count++
+		if title == "" && entry.Message.Role == "user" {
+			title = notifyText(entry.Message.Content)
+		}
+	}
+	if title == "" {
+		title = "新会话"
+	}
+	return truncate(title, 32), count
+}
+
+// notifyText 把 content（字符串或 parts 数组）压成一行文本。
+func notifyText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) == nil {
+		var builder strings.Builder
+		for _, part := range parts {
+			if part.Type == "text" {
+				builder.WriteString(part.Text)
+			}
+		}
+		return strings.TrimSpace(builder.String())
+	}
+	return ""
 }

@@ -28,12 +28,6 @@ func TestChatRoundTrip(t *testing.T) {
 		t.Skip("bundled runtime missing (run scripts/fetch-runtime.sh)")
 	}
 
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
 	providerStore := newTestProviderStore(t)
 	if _, err := providerStore.UpsertProvider(store.Provider{
 		Name: "test", Kind: "openai", BaseURL: base, APIKey: "local",
@@ -43,7 +37,7 @@ func TestChatRoundTrip(t *testing.T) {
 	}
 
 	events := make(chan string, 500)
-	svc := New(st, providerStore, runtimeDir, func(name string, payload any) {
+	svc := New(providerStore, runtimeDir, func(name string, payload any) {
 		if name != "chat:event" {
 			return
 		}
@@ -52,7 +46,7 @@ func TestChatRoundTrip(t *testing.T) {
 		}
 	})
 
-	conversation, err := svc.CreateConversation("round trip")
+	conversation, err := svc.NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}

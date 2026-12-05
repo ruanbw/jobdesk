@@ -2,19 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import {
-  Conversations,
-  CreateConversation,
-  DeleteConversation,
+  DeleteSession,
   History,
+  NewSession,
   Models,
+  Sessions,
   Send,
   SetModel,
   SetThinking,
   Stop,
   Thinking,
 } from '../bindings/bossapp/chatapi'
-import type { Conversation } from '../bindings/bossapp/internal/store/models'
-import type { ModelOption } from '../bindings/bossapp/internal/chat/models'
+import type { ModelOption, Session } from '../bindings/bossapp/internal/chat/models'
 import ModelPicker from './ModelPicker'
 import { Button, EmptyState, Notice, TextArea } from './ui'
 
@@ -48,7 +47,7 @@ function normalize(raw: unknown): ChatMessage[] {
 }
 
 export default function Chat() {
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [conversations, setConversations] = useState<Session[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
@@ -61,7 +60,7 @@ export default function Chat() {
   const bottomRef = useRef<HTMLDivElement | null>(null)
 
   const loadConversations = useCallback(async () => {
-    const list = await Conversations()
+    const list = await Sessions()
     setConversations(list ?? [])
     setActiveId((current) => current ?? list?.[0]?.id ?? null)
   }, [])
@@ -154,7 +153,7 @@ export default function Chat() {
   }, [messages, streaming])
 
   const create = async () => {
-    const conversation = await CreateConversation('新会话')
+    const conversation = await NewSession()
     await loadConversations()
     setActiveId(conversation.id)
     setMessages([])
@@ -162,8 +161,8 @@ export default function Chat() {
 
   const remove = async (id: string) => {
     if (!confirm('删除这个会话？')) return
-    await DeleteConversation(id)
-    const list = (await Conversations()) ?? []
+    await DeleteSession(id)
+    const list = (await Sessions()) ?? []
     setConversations(list)
     setActiveId(list[0]?.id ?? null)
     setMessages([])
@@ -213,7 +212,7 @@ export default function Chat() {
                 }`}
               >
                 <span className="truncate text-[13px] font-semibold text-body">{conversation.title || '新会话'}</span>
-                <span className="truncate text-xs text-muted/75">{conversation.model || '未选模型'}</span>
+                <span className="truncate text-xs text-muted/75">{new Date(conversation.updatedAt || Date.now()).toLocaleString()}</span>
               </button>
               <button
                 title="删除会话"

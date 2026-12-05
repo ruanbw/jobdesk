@@ -25,6 +25,7 @@ type Paths struct {
 	ModelsJSON    string
 	MCPJSON       string
 	SkillsDir     string
+	SessionsDir   string
 	Conversations string
 }
 
@@ -45,10 +46,11 @@ func Resolve() (Paths, error) {
 		ModelsJSON:    filepath.Join(piDir, "models.json"),
 		MCPJSON:       filepath.Join(piDir, "mcp.json"),
 		SkillsDir:     filepath.Join(piDir, "skills"),
+		SessionsDir:   filepath.Join(piDir, "sessions"),
 		Conversations: filepath.Join(root, "conversations"),
 	}
 
-	for _, dir := range []string{root, piDir, paths.SkillsDir, paths.Conversations} {
+	for _, dir := range []string{root, piDir, paths.SkillsDir, paths.SessionsDir, paths.Conversations} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return Paths{}, err
 		}

@@ -109,17 +109,11 @@ type ChatAPI struct {
 	service *chat.Service
 }
 
-func (c *ChatAPI) Conversations() ([]store.Conversation, error) { return c.service.Conversations() }
+func (c *ChatAPI) Sessions() ([]chat.Session, error) { return c.service.Sessions() }
 
-func (c *ChatAPI) CreateConversation(title string) (store.Conversation, error) {
-	return c.service.CreateConversation(title)
-}
+func (c *ChatAPI) NewSession() (chat.Session, error) { return c.service.NewSession() }
 
-func (c *ChatAPI) DeleteConversation(id string) error { return c.service.DeleteConversation(id) }
-
-func (c *ChatAPI) RenameConversation(id, title string) error {
-	return c.service.RenameConversation(id, title)
-}
+func (c *ChatAPI) DeleteSession(id string) error { return c.service.DeleteSession(id) }
 
 func (c *ChatAPI) History(id string) (json.RawMessage, error) { return c.service.History(id) }
 
@@ -243,7 +237,7 @@ func main() {
 
 	var appRef *application.App
 
-	chatService := chat.New(st, providers, runtime, nil)
+	chatService := chat.New(providers, runtime, nil)
 
 	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {

@@ -88,13 +88,6 @@ CREATE TABLE IF NOT EXISTS settings (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS conversations (
-	id         TEXT PRIMARY KEY,
-	title      TEXT NOT NULL DEFAULT '',
-	model      TEXT NOT NULL DEFAULT '',
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS providers (
 	id            TEXT PRIMARY KEY,
 	preset_id     TEXT NOT NULL DEFAULT '',
@@ -331,75 +324,5 @@ func (s *Store) DeleteProvider(id string) error {
 func (s *Store) SaveProviderModels(id string, models []string) error {
 	encoded, _ := json.Marshal(orEmpty(models))
 	_, err := s.db.Exec(`UPDATE providers SET models = ?, updated_at = ? WHERE id = ?`, string(encoded), nowMillis(), id)
-	return err
-}
-
-// Conversation 是一个聊天会话；真正的消息历史存在 pi 的 session 里
-type Conversation struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Model     string `json:"model"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
-}
-
-func (s *Store) ListConversations() ([]Conversation, error) {
-	rows, err := s.db.Query(`
-SELECT id, title, model, created_at, updated_at FROM conversations ORDER BY updated_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	list := make([]Conversation, 0, 8)
-	for rows.Next() {
-		var c Conversation
-		if err := rows.Scan(&c.ID, &c.Title, &c.Model, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, err
-		}
-		list = append(list, c)
-	}
-	return list, rows.Err()
-}
-
-func (s *Store) CreateConversation(title, model string) (Conversation, error) {
-	now := nowMillis()
-	c := Conversation{ID: newID(), Title: title, Model: model, CreatedAt: now, UpdatedAt: now}
-	_, err := s.db.Exec(`INSERT INTO conversations (id, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		c.ID, c.Title, c.Model, c.CreatedAt, c.UpdatedAt)
-	return c, err
-}
-
-func (s *Store) RenameConversation(id, title string) error {
-	_, err := s.db.Exec(`UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?`, title, nowMillis(), id)
-	return err
-}
-
-func (s *Store) TouchConversation(id string) error {
-	_, err := s.db.Exec(`UPDATE conversations SET updated_at = ? WHERE id = ?`, nowMillis(), id)
-	return err
-}
-
-func (s *Store) DeleteConversation(id string) error {
-	_, err := s.db.Exec(`DELETE FROM conversations WHERE id = ?`, id)
-	return err
-}
-
-// Setting 读一个设置项；不存在时返回 fallback。
-func (s *Store) Setting(key, fallback string) string {
-	var value string
-	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value); err != nil {
-		return fallback
-	}
-	if value == "" {
-		return fallback
-	}
-	return value
-}
-
-func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`
-INSERT INTO settings (key, value) VALUES (?, ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }

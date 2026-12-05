@@ -33,12 +33,7 @@ func newTestProviderStore(t *testing.T) *appcfg.ProviderStore {
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	return New(st, newTestProviderStore(t), "runtime", func(string, any) {})
+	return New(newTestProviderStore(t), "runtime", func(string, any) {})
 }
 
 func TestAgentInfoCreatesDirsAndDefaultMCP(t *testing.T) {
@@ -107,14 +102,8 @@ func TestSaveMCPEmptyFallsBack(t *testing.T) {
 }
 
 func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-
 	providers := newTestProviderStore(t)
-	svc := New(st, providers, "runtime", func(string, any) {})
+	svc := New(providers, "runtime", func(string, any) {})
 
 	if _, err := providers.UpsertProvider(store.Provider{
 		Name: "magpie", Kind: "openai", BaseURL: "http://localhost:3425/v1",

@@ -14,15 +14,29 @@ export default defineContentScript({
       sendResponse({ ok: insertText(payload.text) });
     });
 
-    // 页面是 SPA，沟通窗口随时开关：持续尝试挂按钮
-    const timer = setInterval(ensureButton, 2000);
-    const observer = new MutationObserver(() => ensureButton());
-    observer.observe(document.body, { childList: true, subtree: true });
+    // 页面是 SPA，沟通窗口随时开关：防抖监听 DOM 变化 + 低频兜底检查，避免高频布局重排
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleEnsure = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => ensureButton(), 300);
+    };
 
-    window.addEventListener('pagehide', () => {
-      clearInterval(timer);
-      observer.disconnect();
-    });
+    ensureButton();
+    const timer = setInterval(ensureButton, 2500);
+    const observer = new MutationObserver(scheduleEnsure);
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    window.addEventListener(
+      'pagehide',
+      () => {
+        clearTimeout(debounceTimer);
+        clearInterval(timer);
+        observer.disconnect();
+      },
+      { once: true },
+    );
   },
 });
 
@@ -66,8 +80,10 @@ function insertText(text: string): boolean {
   editor.focus();
 
   if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-    setter?.call(editor, text);
+    const proto = editor instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(editor, text);
+    else editor.value = text;
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     return true;
   }
@@ -96,8 +112,8 @@ function insertText(text: string): boolean {
 let modelReady: boolean | null = null;
 let checkedAt = 0;
 
-async function checkModelReady(): Promise<boolean> {
-  if (modelReady !== null && Date.now() - checkedAt < 60_000) return modelReady;
+async function checkModelReady(force = false): Promise<boolean> {
+  if (!force && modelReady !== null && Date.now() - checkedAt < 60_000) return modelReady;
 
   try {
     const result = (await browser.runtime.sendMessage({ type: 'MODEL_STATUS' })) as { ready?: boolean } | undefined;
@@ -117,9 +133,30 @@ function currentJob(): JobInfo {
   return { ...job, title: (titleEl?.innerText ?? '').trim().split('\n')[0] ?? '' };
 }
 
+function applyReadyState(button: HTMLButtonElement, ready: boolean) {
+  button.disabled = !ready;
+  button.style.opacity = ready ? '1' : '0.6';
+  button.textContent = ready ? '生成打招呼语' : '生成打招呼语（未配置模型）';
+  button.title = ready ? '' : '先在 app 的「模型」页添加平台并选择默认模型';
+}
+
 function ensureButton() {
-  if (document.getElementById(BUTTON_ID)) return false;
-  if (!findEditor()) return false;
+  const existing = document.getElementById(BUTTON_ID) as HTMLButtonElement | null;
+  const editor = findEditor();
+  if (!editor) {
+    // 沟通窗口已关闭时移除悬浮按钮
+    if (existing && existing.style.position === 'fixed') existing.remove();
+    return false;
+  }
+  if (existing) {
+    // 如果之前因未配置模型处于禁用状态，缓存过期后自动复查，无需刷新页面即可恢复可用
+    if (existing.disabled && existing.dataset.busy !== '1' && Date.now() - checkedAt >= 60_000) {
+      void checkModelReady(true).then((ready) => {
+        if (existing.isConnected && existing.dataset.busy !== '1') applyReadyState(existing, ready);
+      });
+    }
+    return false;
+  }
 
   const button = document.createElement('button');
   button.id = BUTTON_ID;
@@ -144,37 +181,46 @@ function ensureButton() {
   button.disabled = true;
   button.style.opacity = '0.6';
   void checkModelReady().then((ready) => {
-    button.disabled = !ready;
-    button.style.opacity = ready ? '1' : '0.6';
-    button.textContent = ready ? '生成打招呼语' : '生成打招呼语（未配置模型）';
-    if (!ready) button.title = '先在 app 的「模型」页添加平台并选择默认模型';
+    if (button.isConnected && button.dataset.busy !== '1') applyReadyState(button, ready);
   });
 
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
   button.addEventListener('click', async () => {
+    if (button.dataset.busy === '1') return;
+    clearTimeout(resetTimer);
+    button.dataset.busy = '1';
     button.disabled = true;
-    const label = button.textContent;
-    if (!(await checkModelReady())) {
+
+    const ready = await checkModelReady();
+    if (!ready) {
       button.textContent = '先在 app 里配置模型';
-      setTimeout(() => {
-        button.textContent = label;
+      resetTimer = setTimeout(() => {
+        button.dataset.busy = '';
+        if (button.isConnected) applyReadyState(button, false);
       }, 2500);
       return;
     }
+
     button.textContent = '生成中…';
     try {
       const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job: currentJob() })) as
-        | { text?: string; error?: string; assessment?: { level?: string; gaps?: string[] } }
+        | { text?: string; error?: string; assessment?: { level?: string; gaps?: string[] }; violations?: string[] }
         | undefined;
       if (result?.text) {
-        insertText(result.text);
-        const low = result.assessment?.level === 'low';
-        const violations = (result as { violations?: string[] }).violations ?? [];
-        button.textContent = violations.length ? '已填入（需检查）' : low ? '已填入（跨栈自荐）' : '已填入';
-        button.title = violations.length
-          ? `内容里仍提到 ${violations.join('、')}，请手动改掉再发`
-          : low
-            ? `简历缺：${(result.assessment?.gaps ?? []).join('、')}`
-            : '';
+        const ok = insertText(result.text);
+        if (!ok) {
+          button.textContent = '未找到输入框';
+          button.title = '请先打开聊天输入框再试';
+        } else {
+          const low = result.assessment?.level === 'low';
+          const violations = result.violations ?? [];
+          button.textContent = violations.length ? '已填入（需检查）' : low ? '已填入（跨栈自荐）' : '已填入';
+          button.title = violations.length
+            ? `内容里仍提到 ${violations.join('、')}，请手动改掉再发`
+            : low
+              ? `简历缺：${(result.assessment?.gaps ?? []).join('、')}`
+              : '';
+        }
       } else {
         const reason = result?.error ?? '没有返回内容';
         button.textContent = '生成失败（悬停看原因）';
@@ -187,9 +233,9 @@ function ensureButton() {
       button.title = reason;
       console.warn('[boss] 生成打招呼语失败:', reason);
     } finally {
-      setTimeout(() => {
-        button.textContent = label;
-        button.disabled = false;
+      resetTimer = setTimeout(() => {
+        button.dataset.busy = '';
+        if (button.isConnected) applyReadyState(button, Boolean(modelReady));
       }, 2000);
     }
   });

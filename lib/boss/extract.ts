@@ -100,18 +100,25 @@ function splitMeta(text: string): string[] {
 /** 导航/侧栏一类的容器，整页兑底时要排除 */
 const NOISE = /nav|header|footer|menu|sidebar|recommend|hot|banner|breadcrumb|dialog|modal|chat|login|captcha|list/i;
 
-/** 兑底：整页里最像正文的一块（含“任职要求/岗位职责”的块优先） */
+/** 兜底：整页里最像正文的一块（优先选更紧凑且含“任职要求/岗位职责”的容器，避免把整页外层套进来） */
 function largestTextBlock(): string {
   let best = '';
-  let bestScore = 0;
+  let bestScore = -Infinity;
 
   for (const el of document.querySelectorAll<HTMLElement>('div, section, article')) {
     if (typeof el.className === 'string' && NOISE.test(el.className)) continue;
 
-    const text = clean(el.innerText || '');
-    if (text.length < 300 || text.length > 20_000) continue;
+    // 先用无重排开销的 textContent 粗筛，避免对整页每个容器触发 innerText 同步布局
+    const rawLen = el.textContent?.length ?? 0;
+    if (rawLen < 200 || rawLen > 24_000) continue;
 
-    const score = text.length + (/任职要求|岗位职责|工作职责|职位描述|任职资格/.test(text) ? 400 : 0);
+    const text = clean(el.innerText || '');
+    if (text.length < 200 || text.length > 15_000) continue;
+
+    const hasKeyword = /任职要求|岗位职责|工作职责|职位描述|任职资格/.test(text);
+    // 偏好 300~5000 字且带岗位关键词的块；超过 6000 字多半是外层页面容器，适当扣分
+    const lengthScore = Math.min(text.length, 4000) - Math.max(0, text.length - 6000) * 0.5;
+    const score = lengthScore + (hasKeyword ? 1500 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = text;

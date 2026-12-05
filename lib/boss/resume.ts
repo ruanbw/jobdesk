@@ -22,15 +22,10 @@ const clean = (raw: string) =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-/** 找分区标题：标题本身要短，命中关键词后取所在容器的正文 */
-function findSection(pattern: RegExp): string {
-  const headings = Array.from(
-    document.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, [class*="title"], [class*="header"]'),
-  );
-
-  for (const heading of headings) {
-    const title = clean(heading.innerText || '');
-    if (!title || title.length > 14 || !pattern.test(title)) continue;
+/** 找分区标题：复用单次标题查询，命中关键词后取所在容器的正文 */
+function findSection(headings: { el: HTMLElement; title: string }[], pattern: RegExp): string {
+  for (const { el: heading, title } of headings) {
+    if (!pattern.test(title)) continue;
 
     const container =
       heading.closest<HTMLElement>('[class*="section"], [class*="card"], [class*="item"], [class*="group"]') ??
@@ -48,27 +43,48 @@ function findSection(pattern: RegExp): string {
   return '';
 }
 
-function firstMatch(pattern: RegExp): string {
-  const text = document.body?.innerText ?? '';
-  return pattern.exec(text)?.[0] ?? '';
+function pickName(): string {
+  const selectors = [
+    '[class*="resume"] [class*="user-name"]',
+    '[class*="resume"] [class*="userName"]',
+    '[class*="resume"] [class*="name"]',
+    '[class*="user-name"]',
+    '[class*="userName"]',
+    '[class*="name"]',
+    'h1',
+  ];
+  for (const selector of selectors) {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) continue;
+    const line = clean(el.innerText || '').split('\n')[0]?.trim() ?? '';
+    if (line && line.length <= 24) return line;
+  }
+  return '';
 }
 
 export function extractResume(): Resume {
+  const headings = Array.from(
+    document.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, [class*="title"], [class*="header"]'),
+  )
+    .map((el) => ({ el, title: clean(el.innerText || '') }))
+    .filter(({ title }) => title.length > 0 && title.length <= 14);
+
   const sections: ResumeSection[] = [];
   for (const { key, label, pattern } of SECTIONS) {
-    const text = findSection(pattern);
+    const text = findSection(headings, pattern);
     if (text) sections.push({ key, label, text });
   }
 
-  const nameEl = document.querySelector<HTMLElement>('[class*="name"], [class*="userName"], h1');
-  const name = nameEl ? (clean(nameEl.innerText || '').split('\n')[0] ?? '') : '';
+  const bodyText = document.body?.innerText ?? '';
+  const phone = /1[3-9]\d{9}/.exec(bodyText)?.[0] ?? '';
+  const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(bodyText)?.[0] ?? '';
 
   return {
-    name,
-    phone: firstMatch(/1[3-9]\d{9}/),
-    email: firstMatch(/[\w.+-]+@[\w-]+\.[\w.]+/),
+    name: pickName(),
+    phone,
+    email,
     sections,
-    text: clean(document.body?.innerText ?? '').slice(0, 40_000),
+    text: clean(bodyText).slice(0, 40_000),
     url: location.href,
     syncedAt: Date.now(),
   };

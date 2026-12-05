@@ -42,18 +42,27 @@ export default defineContentScript({
     };
 
     if (collect()) return;
+    if (!document.body) return;
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      clearTimeout(stopTimer);
+      observer.disconnect();
+    };
+
     const observer = new MutationObserver(() => {
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (!collect()) return;
-        observer.disconnect();
+        stop();
         browser.runtime.sendMessage({ type: 'JOB_INFO_UPDATED' }).catch(() => {});
       }, 400);
     });
 
     observer.observe(document.body, { childList: true, subtree: true });
-    setTimeout(() => observer.disconnect(), 15_000);
+    stopTimer = setTimeout(stop, 15_000);
+    window.addEventListener('pagehide', stop, { once: true });
   },
 });

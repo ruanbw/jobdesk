@@ -11,15 +11,27 @@ type Message =
   | { type: 'GENERATE_GREETING'; job: JobInfo }
   | { type: 'MODEL_STATUS' };
 
+const HANDLED_TYPES = new Set<Message['type']>([
+  'RECORD_JOB',
+  'SAVE_RESUME',
+  'FLUSH',
+  'PENDING',
+  'GENERATE_GREETING',
+  'MODEL_STATUS',
+]);
+
 export default defineBackground(() => {
   // 点击工具栏图标 → 直接在右侧打开侧边栏
   browser.sidePanel
     ?.setPanelBehavior({ openPanelOnActionClick: true })
     .catch((err) => console.error('setPanelBehavior failed', err));
 
-  // 唯一的写入入口：内容脚本 / 面板都只发消息过来，由这里落盘到 app
+  // 唯一的写入入口：只拦截属于 background 的消息，避免抢占面板与内容脚本间的消息应答
   browser.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
-    void handle(raw as Message | undefined)
+    const message = raw as Message | undefined;
+    if (!message || !HANDLED_TYPES.has(message.type)) return false;
+
+    void handle(message)
       .then(sendResponse)
       .catch((err) => sendResponse({ error: err instanceof Error ? err.message : String(err) }));
     return true;

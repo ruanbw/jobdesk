@@ -70,8 +70,8 @@ export async function saveSettings(settings: Settings): Promise<void> {
   await browser.storage.local.set({ [SETTINGS_KEY]: settings });
 }
 
-async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000): Promise<T> {
-  const { baseUrl } = await getSettings();
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000, baseUrlOverride?: string): Promise<T> {
+  const baseUrl = baseUrlOverride ?? (await getSettings()).baseUrl;
   const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
@@ -86,7 +86,7 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000
 }
 
 export const api = {
-  health: () => request<{ ok: boolean }>('/healthz'),
+  health: (baseUrl?: string) => request<{ ok: boolean }>('/healthz', {}, 5000, baseUrl),
   listJobs: (limit = 200) => request<{ jobs: Job[] }>(`/api/jobs?limit=${limit}`).then((r) => r.jobs ?? []),
   postJob: (job: JobInput) => request<{ ok: boolean }>('/api/jobs', { method: 'POST', body: JSON.stringify(job) }),
   postVisit: (jobId: string, visitedAt: number) =>

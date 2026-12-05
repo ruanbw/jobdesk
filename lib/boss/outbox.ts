@@ -1,9 +1,9 @@
 import { api, type JobInput, type Resume } from '../api.ts';
 
 export type OutboxOp =
-  | { kind: 'job'; payload: JobInput }
-  | { kind: 'visit'; payload: { jobId: string; visitedAt: number } }
-  | { kind: 'resume'; payload: Resume };
+  | { kind: 'job'; payload: JobInput; uid?: string }
+  | { kind: 'visit'; payload: { jobId: string; visitedAt: number }; uid?: string }
+  | { kind: 'resume'; payload: Resume; uid?: string };
 
 export interface FlushResult {
   sent: number;
@@ -24,6 +24,23 @@ const MAX_OPS = 300;
 
 // 同一时间只允许一个 flush 在跑，避免重复上报
 let running: Promise<FlushResult> | null = null;
+// 串行化 outbox 存储读写，防止 enqueue 与 flush 并发丢数据
+let storageChain: Promise<unknown> = Promise.resolve();
+let opSeq = 0;
+
+function nextUid(): string {
+  opSeq += 1;
+  return `${Date.now().toString(36)}-${opSeq.toString(36)}`;
+}
+
+function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = storageChain.then(fn, fn);
+  storageChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 async function read(): Promise<OutboxOp[]> {
   const stored = await browser.storage.local.get(KEY);
@@ -31,7 +48,8 @@ async function read(): Promise<OutboxOp[]> {
 }
 
 async function write(ops: OutboxOp[]): Promise<void> {
-  await browser.storage.local.set({ [KEY]: ops.slice(0, MAX_OPS) });
+  // 保留最新的 MAX_OPS 条，而不是截断新入队的记录
+  await browser.storage.local.set({ [KEY]: ops.slice(-MAX_OPS) });
 }
 
 function opKey(op: OutboxOp): string {
@@ -41,10 +59,13 @@ function opKey(op: OutboxOp): string {
 }
 
 /** 入队：同类型同一岗位只留最新一条，离线时不会无限堆积 */
-export async function enqueue(op: OutboxOp): Promise<void> {
-  const ops = await read();
-  const key = opKey(op);
-  await write([...ops.filter((item) => opKey(item) !== key), op]);
+export function enqueue(op: OutboxOp): Promise<void> {
+  const stamped: OutboxOp = { ...op, uid: op.uid ?? nextUid() };
+  return withStorageLock(async () => {
+    const ops = await read();
+    const key = opKey(stamped);
+    await write([...ops.filter((item) => opKey(item) !== key), stamped]);
+  });
 }
 
 export async function pendingCount(): Promise<number> {
@@ -66,28 +87,47 @@ export function flush(): Promise<FlushResult> {
 }
 
 async function runFlush(): Promise<FlushResult> {
-  const ops = await read();
-  if (!ops.length) return { sent: 0, pending: 0 };
+  const snapshot = await withStorageLock(async () => {
+    const ops = await read();
+    // 给旧版没有 uid 的记录补上标识，确保发送后能精准移除
+    let mutated = false;
+    const stamped = ops.map((op) => {
+      if (op.uid) return op;
+      mutated = true;
+      return { ...op, uid: nextUid() };
+    });
+    if (mutated) await write(stamped);
+    return stamped;
+  });
+  if (!snapshot.length) return { sent: 0, pending: 0 };
 
   let sent = 0;
   let error: string | undefined;
-  const remaining: OutboxOp[] = [];
+  const sentUids = new Set<string>();
 
-  for (let i = 0; i < ops.length; i++) {
-    const op = ops[i];
+  for (const op of snapshot) {
     if (!op) continue;
     try {
       await send(op);
       sent += 1;
+      if (op.uid) sentUids.add(op.uid);
     } catch (err) {
       // 第一条失败就停：多半是 app 没起来，后面的也不用试
       error = err instanceof Error ? err.message : String(err);
-      remaining.push(...ops.slice(i));
       break;
     }
   }
 
-  await write(remaining);
+  // 在锁内重新读取最新队列，只删掉本次成功送达的记录，避免覆盖并发新入队的数据
+  const remaining = await withStorageLock(async () => {
+    const latest = await read();
+    const next = sentUids.size > 0 ? latest.filter((item) => !item.uid || !sentUids.has(item.uid)) : latest;
+    if (next.length !== latest.length) {
+      await write(next);
+    }
+    return next;
+  });
+
   return { sent, pending: remaining.length, error };
 }
 
@@ -100,6 +140,13 @@ export async function enqueueAndFlush(op: OutboxOp): Promise<FlushResult> {
 /** flush 并把结果落盘，供面板展示 */
 export async function flushAndReport(): Promise<FlushResult> {
   const result = await flush();
+  if (result.sent === 0 && result.pending === 0 && !result.error) {
+    const stored = await browser.storage.local.get(SYNC_KEY);
+    const prev = stored[SYNC_KEY] as SyncState | undefined;
+    if (!prev || prev.ok) {
+      return result;
+    }
+  }
   const state: SyncState = { at: Date.now(), ok: !result.error, ...result };
   await browser.storage.local.set({ [SYNC_KEY]: state });
   return result;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { Catalog, DeleteProvider, FetchModels, Providers, SaveProvider } from '../bindings/bossapp/dataservice'
 import { Provider } from '../bindings/bossapp/internal/store/models'
+import { Button, Card, Field, Notice, Select, TextInput } from './ui'
 
 interface Preset {
   id: string
@@ -144,73 +145,79 @@ export default function Models() {
             平台目录来自 models.dev 快照（{syncedAt || '未同步'}，{presets.length} 个），密钥按你的选择明文存在本机数据库。
           </p>
         </div>
-        <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => { setDraft({ ...blank }); setStatus(null) }}>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setDraft({ ...blank })
+            setStatus(null)
+          }}
+        >
           + 添加平台
-        </button>
+        </Button>
       </div>
 
-      {status && <p className={status.error ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-accent'}>{status.text}</p>}
+      {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
       {draft ? (
-        <section className="flex flex-col gap-3 rounded-[10px] border border-line bg-surface p-4">
-          <label className="flex flex-col gap-1.5">
-            <span>从目录选平台（{matched.length}）</span>
-            <input placeholder="搜名字 / id / base URL" value={search} onChange={(event) => setSearch(event.target.value)} />
-            <select value={draft.presetId} onChange={(event) => pickPreset(event.target.value)}>
+        <Card>
+          <Field label={`从目录选平台（${matched.length}）`}>
+            <TextInput
+              placeholder="搜名字 / id / base URL"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <Select value={draft.presetId} onChange={(event) => pickPreset(event.target.value)}>
               <option value="">— 自定义（自己填 base URL）—</option>
               {matched.map((preset) => (
                 <option key={preset.id} value={preset.id}>
                   {preset.name} · {preset.kind} · {preset.baseUrl}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1.5">
-              <span>显示名称</span>
-              <input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-            </label>
-            <label className="flex flex-col gap-1.5">
-              <span>协议</span>
-              <select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value })}>
+            <Field label="显示名称">
+              <TextInput value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+            </Field>
+            <Field label="协议">
+              <Select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value })}>
                 <option value="openai">OpenAI 兼容</option>
                 <option value="anthropic">Anthropic</option>
                 <option value="gemini">Gemini</option>
-              </select>
-            </label>
+                </Select>
+            </Field>
           </div>
 
-          <label className="flex flex-col gap-1.5">
-            <span>Base URL</span>
-            <input
+          <Field label="Base URL">
+            <TextInput
               placeholder="https://api.example.com/v1"
               value={draft.baseUrl}
               onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
             />
-          </label>
+          </Field>
 
-          <label className="flex flex-col gap-1.5">
-            <span>API Key</span>
-            <input
+          <Field label="API Key" hint="本地网关可留空">
+            <TextInput
               type="password"
               placeholder="sk-..."
               value={draft.apiKey}
               onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
             />
-          </label>
+          </Field>
 
           <div className="flex items-center gap-2.5">
-            <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void fetchModels()} disabled={busy}>
+            <Button onClick={() => void fetchModels()} disabled={busy}>
               {busy ? '请求中…' : '获取模型列表'}
-            </button>
-            {draft.models.length > 0 && <span className="hint">已拉到 {draft.models.length} 个模型</span>}
+            </Button>
+            {draft.models.length > 0 && (
+              <span className="text-xs text-muted">已拉到 {draft.models.length} 个模型</span>
+            )}
           </div>
 
           {draft.models.length > 0 && (
-            <label className="flex flex-col gap-1.5">
-              <span>默认模型</span>
-              <select
+            <Field label="默认模型">
+              <Select
                 value={draft.defaultModel}
                 onChange={(event) => setDraft({ ...draft, defaultModel: event.target.value })}
               >
@@ -219,24 +226,23 @@ export default function Models() {
                     {model}
                   </option>
                 ))}
-              </select>
-            </label>
+              </Select>
+            </Field>
           )}
 
           <div className="flex items-center gap-2.5">
-            <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void save()} disabled={busy}>
+            <Button variant="primary" onClick={() => void save()} disabled={busy}>
               保存
-            </button>
-            <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => setDraft(null)}>
-              取消
-            </button>
+            </Button>
+            <Button onClick={() => setDraft(null)}>取消</Button>
           </div>
-        </section>
+        </Card>
       ) : (
         <ul className="flex flex-col gap-2">
           {providers.length === 0 && <li className="text-[13px] text-muted">还没有配置平台。</li>}
           {providers.map((provider) => (
-            <li key={provider.id} className="flex items-start justify-between gap-4 rounded-[10px] border border-line bg-surface px-3.5 py-3">
+            <li key={provider.id}>
+              <Card className="flex-row items-start justify-between">
               <div>
                 <p className="text-sm font-semibold">
                   {provider.name} <span className="ml-1.5 rounded bg-accent-soft px-1.5 py-px text-[11px] font-medium text-accent">{provider.kind}</span>
@@ -246,14 +252,13 @@ export default function Models() {
                   默认模型 {provider.defaultModel || '未选择'} · 缓存 {provider.models?.length ?? 0} 个模型
                 </p>
               </div>
-              <div className="flex gap-2">
-                <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => edit(provider)}>
-                  编辑
-                </button>
-                <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-danger hover:bg-danger-soft" onClick={() => void remove(provider.id)}>
-                  删除
-                </button>
-              </div>
+                <div className="flex gap-2">
+                  <Button onClick={() => edit(provider)}>编辑</Button>
+                  <Button variant="danger" onClick={() => void remove(provider.id)}>
+                    删除
+                  </Button>
+                </div>
+              </Card>
             </li>
           ))}
         </ul>

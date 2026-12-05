@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { AgentInfo, ChatPrompt, OpenDir, RestartAgent, SaveChatPrompt, SaveMCP } from '../bindings/bossapp/chatapi'
 import type { AgentInfo as AgentInfoModel } from '../bindings/bossapp/internal/chat/models'
+import { Button, Card, Notice, SectionTitle, TextArea } from './ui'
 
 export default function Agent() {
   const [info, setInfo] = useState<AgentInfoModel | null>(null)
@@ -61,31 +62,28 @@ export default function Agent() {
         </div>
       </div>
 
-      {status && <p className={status.error ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-accent'}>{status.text}</p>}
+      {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
-      <section className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-surface p-3.5">
-        <div>
-          <span className="w-[84px] text-xs text-muted">配置目录</span>
-          <code>{info?.agentDir}</code>
-          <button className="rounded-md border border-line px-2 py-0.5 text-xs text-body hover:bg-surface2" onClick={() => void OpenDir(info?.agentDir ?? '')}>
-            打开
-          </button>
-        </div>
-        <div>
-          <span className="w-[84px] text-xs text-muted">Skills 目录</span>
-          <code>{info?.skillsDir}</code>
-          <button className="rounded-md border border-line px-2 py-0.5 text-xs text-body hover:bg-surface2" onClick={() => void OpenDir(info?.skillsDir ?? '')}>
-            打开
-          </button>
-        </div>
-        <div>
-          <span className="w-[84px] text-xs text-muted">运行时</span>
-          <code>{info?.runtimeDir}</code>
-        </div>
-      </section>
+      <Card className="gap-2.5">
+        {[
+          { label: '配置目录', value: info?.agentDir, open: true },
+          { label: 'Skills 目录', value: info?.skillsDir, open: true },
+          { label: '运行时', value: info?.runtimeDir, open: false },
+        ].map((row) => (
+          <div key={row.label} className="flex items-center gap-2">
+            <span className="w-[84px] shrink-0 text-xs text-muted">{row.label}</span>
+            <code className="min-w-0 flex-1 truncate text-xs">{row.value}</code>
+            {row.open && (
+              <Button size="sm" onClick={() => void OpenDir(row.value ?? '')}>
+                打开
+              </Button>
+            )}
+          </div>
+        ))}
+      </Card>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">已装 skills（{info?.skills.length ?? 0}）</h3>
+        <SectionTitle>已装 skills（{info?.skills.length ?? 0}）</SectionTitle>
         {info?.skills.length ? (
           <ul className="flex flex-wrap gap-1.5 text-xs text-muted">
             {info.skills.map((skill) => (
@@ -100,30 +98,38 @@ export default function Agent() {
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">聊天系统提示词</h3>
+        <SectionTitle>聊天系统提示词</SectionTitle>
         <p className="text-[13px] text-muted">
           只作用于「聊天」页，和「打招呼语」的提示词是两套：打招呼语是固定的求职者口吻（120 字、不虚构），
           聊天这里是通用求职助手人设。
         </p>
-        <textarea className="w-full min-h-[160px] resize-y font-mono text-xs leading-relaxed" value={prompt} spellCheck={false} onChange={(event) => setPrompt(event.target.value)} />
+        <TextArea
+          className="min-h-[160px] font-mono text-xs leading-relaxed"
+          value={prompt}
+          spellCheck={false}
+          onChange={(event) => setPrompt(event.target.value)}
+        />
         <div className="mt-2 flex items-center gap-2.5">
-          <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void savePrompt()} disabled={busy}>
+          <Button variant="primary" onClick={() => void savePrompt()} disabled={busy}>
             保存并重启 agent
-          </button>
+          </Button>
         </div>
       </section>
 
       <section>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">MCP 配置（mcp.json）</h3>
+        <SectionTitle>MCP 配置（mcp.json）</SectionTitle>
         <p className="text-[13px] text-muted">支持 Claude Desktop / Cursor 的 mcpServers 写法，服务名只允许字母、数字、_、-。</p>
-        <textarea className="w-full min-h-[200px] resize-y font-mono text-xs leading-relaxed" value={mcp} spellCheck={false} onChange={(event) => setMcp(event.target.value)} />
+        <TextArea
+          className="min-h-[200px] font-mono text-xs leading-relaxed"
+          value={mcp}
+          spellCheck={false}
+          onChange={(event) => setMcp(event.target.value)}
+        />
         <div className="mt-2 flex items-center gap-2.5">
-          <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void save()} disabled={busy}>
+          <Button variant="primary" onClick={() => void save()} disabled={busy}>
             {busy ? '保存中…' : '保存并重启'}
-          </button>
-          <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void load()}>
-            重新读取
-          </button>
+          </Button>
+          <Button onClick={() => void load()}>重新读取</Button>
         </div>
       </section>
     </div>

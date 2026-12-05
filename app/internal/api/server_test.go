@@ -79,3 +79,56 @@ func TestPostSettingsTriggersThemeCallback(t *testing.T) {
 		t.Errorf("notified=%q, want dark", notified)
 	}
 }
+
+func TestJobsVisitsAndValidation(t *testing.T) {
+	handler := newTestServer(t, nil)
+
+	// CORS preflight for extension origin
+	optReq := httptest.NewRequest(http.MethodOptions, "/api/jobs", nil)
+	optReq.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
+	optReq.Header.Set("Access-Control-Request-Method", "POST")
+	optRec := httptest.NewRecorder()
+	handler.ServeHTTP(optRec, optReq)
+	if optRec.Code != http.StatusNoContent {
+		t.Fatalf("options status=%d, want 204", optRec.Code)
+	}
+	if optRec.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://abcdefghijklmnop" {
+		t.Errorf("options ACAO=%q", optRec.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// POST /api/jobs
+	postReq := httptest.NewRequest(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
+	postReq.Header.Set("Content-Type", "application/json")
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("post job status=%d body=%s", postRec.Code, postRec.Body.String())
+	}
+
+	// POST /api/visits missing jobId should fail Gin binding validation
+	badVisit := httptest.NewRequest(http.MethodPost, "/api/visits", bytes.NewBufferString(`{}`))
+	badVisit.Header.Set("Content-Type", "application/json")
+	badVisitRec := httptest.NewRecorder()
+	handler.ServeHTTP(badVisitRec, badVisit)
+	if badVisitRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad visit status=%d, want 400", badVisitRec.Code)
+	}
+
+	// POST /api/settings invalid theme should fail Gin oneof validation
+	badTheme := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"neon"}`))
+	badTheme.Header.Set("Content-Type", "application/json")
+	badThemeRec := httptest.NewRecorder()
+	handler.ServeHTTP(badThemeRec, badTheme)
+	if badThemeRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad theme status=%d, want 400", badThemeRec.Code)
+	}
+
+	// Non-JSON POST should be rejected with 415
+	plainReq := httptest.NewRequest(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{}`))
+	plainReq.Header.Set("Content-Type", "text/plain")
+	plainRec := httptest.NewRecorder()
+	handler.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("plain post status=%d, want 415", plainRec.Code)
+	}
+}

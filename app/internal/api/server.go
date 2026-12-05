@@ -2,17 +2,23 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gin-contrib/cors"
+	"github.com/gin-gonic/gin"
+
 	"bossapp/internal/appcfg"
 	"bossapp/internal/greet"
 	"bossapp/internal/store"
 )
+
+func init() {
+	gin.SetMode(gin.ReleaseMode)
+}
 
 type Server struct {
 	store         *store.Store
@@ -29,7 +35,7 @@ func WithOnThemeChange(fn func(string)) Option {
 	return func(s *Server) { s.onThemeChange = fn }
 }
 
-// New 组装本机 API；greet 为 nil 时打招呼生成接口返回 503。
+// New 组装本机 API（基于 Gin + gin-contrib/cors）；greet 为 nil 时打招呼生成接口返回 503。
 func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error), opts ...Option) http.Handler {
 	s := &Server{store: st, providers: providers, greet: generate}
 	for _, opt := range opts {
@@ -38,101 +44,111 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		}
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.health)
-	mux.HandleFunc("POST /api/jobs", s.postJob)
-	mux.HandleFunc("GET /api/jobs", s.listJobs)
-	mux.HandleFunc("POST /api/visits", s.postVisit)
-	mux.HandleFunc("POST /api/resume", s.postResume)
-	mux.HandleFunc("GET /api/resume", s.getResume)
-	mux.HandleFunc("POST /api/greeting", s.postGreeting)
-	mux.HandleFunc("GET /api/providers", s.listProviders)
-	mux.HandleFunc("GET /api/settings", s.getSettings)
-	mux.HandleFunc("POST /api/settings", s.postSettings)
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(cors.New(cors.Config{
+		AllowOriginFunc:           isExtensionOrigin,
+		AllowMethods:              []string{http.MethodGet, http.MethodPost, http.MethodOptions},
+		AllowHeaders:              []string{"Authorization", "Content-Type"},
+		MaxAge:                    600 * time.Second,
+		OptionsResponseStatusCode: http.StatusNoContent,
+	}))
+	r.Use(s.guard())
 
-	return s.applyCORS(s.guard(mux))
+	r.GET("/healthz", s.health)
+
+	apiGroup := r.Group("/api")
+	{
+		apiGroup.POST("/jobs", limitBody(1<<20), s.postJob)
+		apiGroup.GET("/jobs", s.listJobs)
+		apiGroup.POST("/visits", limitBody(1<<16), s.postVisit)
+		apiGroup.POST("/resume", limitBody(2<<20), s.postResume)
+		apiGroup.GET("/resume", s.getResume)
+		apiGroup.POST("/greeting", limitBody(1<<20), s.postGreeting)
+		apiGroup.GET("/providers", s.listProviders)
+		apiGroup.GET("/settings", s.getSettings)
+		apiGroup.POST("/settings", limitBody(1<<14), s.postSettings)
+	}
+
+	return r
 }
 
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": "boss-app"})
+func (s *Server) health(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "boss-app"})
 }
 
-func (s *Server) postJob(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postJob(c *gin.Context) {
 	var job store.Job
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&job); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	if err := c.ShouldBindJSON(&job); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
 	if err := s.store.UpsertJob(job); err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if err := s.store.Prune(time.Now()); err != nil {
 		// 岗位已写入，清理失败只记录日志，不把请求判成 500 导致扩展重复上报
 		log.Printf("清理旧数据失败: %v", err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": job.ID})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "id": job.ID})
 }
 
-func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+func (s *Server) listJobs(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
 	jobs, err := s.store.ListJobs(limit)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs})
+	c.JSON(http.StatusOK, gin.H{"jobs": jobs})
 }
 
-func (s *Server) postVisit(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postVisit(c *gin.Context) {
 	var body struct {
-		JobID     string `json:"jobId"`
+		JobID     string `json:"jobId" binding:"required"`
 		VisitedAt int64  `json:"visitedAt"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
-		return
-	}
-	if body.JobID == "" {
-		httpError(w, http.StatusBadRequest, "jobId 不能为空")
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
 	if err := s.store.AddVisit(body.JobID, body.VisitedAt); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (s *Server) postResume(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postResume(c *gin.Context) {
 	var resume store.Resume
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&resume); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	if err := c.ShouldBindJSON(&resume); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
 	if err := s.store.SaveResume(resume); err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // listProviders 只暴露平台摘要（不含密钥），扩展据此决定生成按钮是否可用
-func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
+func (s *Server) listProviders(c *gin.Context) {
 	list, err := s.providers.ListProviders()
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	ready := false
-	providers := make([]map[string]any, 0, len(list))
+	providers := make([]gin.H, 0, len(list))
 	for _, provider := range list {
 		// 只要配了平台并选了默认模型就算可用；模型类型不合适由生成时报错提示
 		if provider.DefaultModel != "" {
 			ready = true
 		}
-		providers = append(providers, map[string]any{
+		providers = append(providers, gin.H{
 			"id":           provider.ID,
 			"name":         provider.Name,
 			"kind":         provider.Kind,
@@ -140,32 +156,32 @@ func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
 			"defaultModel": provider.DefaultModel,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ready": ready, "providers": providers})
+	c.JSON(http.StatusOK, gin.H{"ready": ready, "providers": providers})
 }
 
 // postGreeting 依据岗位 + 已存简历生成一条打招呼语
-func (s *Server) postGreeting(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postGreeting(c *gin.Context) {
 	if s.greet == nil {
-		httpError(w, http.StatusServiceUnavailable, "生成功能未启用")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "生成功能未启用"})
 		return
 	}
 
 	var job store.Job
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&job); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+	if err := c.ShouldBindJSON(&job); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
 	if job.Title == "" && job.Description == "" {
-		httpError(w, http.StatusBadRequest, "缺少岗位信息")
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少岗位信息"})
 		return
 	}
 
-	result, err := s.greet(r.Context(), job)
+	result, err := s.greet(c.Request.Context(), job)
 	if err != nil {
-		httpError(w, http.StatusBadGateway, err.Error())
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	c.JSON(http.StatusOK, gin.H{
 		"text":        result.Text,
 		"assessment":  result.Assessment,
 		"violations":  result.Violations,
@@ -173,92 +189,67 @@ func (s *Server) postGreeting(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) getResume(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getResume(c *gin.Context) {
 	resume, err := s.store.LatestResume()
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"resume": resume})
+	c.JSON(http.StatusOK, gin.H{"resume": resume})
 }
 
-func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getSettings(c *gin.Context) {
 	settings := s.providers.LoadSettings()
 	theme := settings.Theme
 	if theme != "light" && theme != "dark" && theme != "auto" {
 		theme = "auto"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"theme": theme})
+	c.JSON(http.StatusOK, gin.H{"theme": theme})
 }
 
-func (s *Server) postSettings(w http.ResponseWriter, r *http.Request) {
+func (s *Server) postSettings(c *gin.Context) {
 	var body struct {
-		Theme string `json:"theme"`
+		Theme string `json:"theme" binding:"required,oneof=auto light dark"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&body); err != nil {
-		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
-		return
-	}
-	if body.Theme != "auto" && body.Theme != "light" && body.Theme != "dark" {
-		httpError(w, http.StatusBadRequest, "invalid theme")
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid theme"})
 		return
 	}
 	settings := s.providers.LoadSettings()
 	settings.Theme = body.Theme
 	if err := s.providers.SaveSettings(settings); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	if s.onThemeChange != nil {
 		s.onThemeChange(settings.Theme)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "theme": settings.Theme})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "theme": settings.Theme})
 }
 
 func isExtensionOrigin(origin string) bool {
 	return strings.HasPrefix(origin, "chrome-extension://") || strings.HasPrefix(origin, "moz-extension://")
 }
 
-// guard：本机接口不需要 token，但拒绝一切非浏览器扩展的 Origin（包含网页、null、file://），并要求 JSON 请求体
-func (s *Server) guard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
+// guard：本机接口不需要 token，但拒绝一切非浏览器扩展的 Origin（含同主机网页、null、file://），并要求 JSON 请求体
+func (s *Server) guard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
 		if origin != "" && !isExtensionOrigin(origin) {
-			httpError(w, http.StatusForbidden, "origin not allowed")
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin not allowed"})
 			return
 		}
-		if r.Method == http.MethodPost && !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
-			httpError(w, http.StatusUnsupportedMediaType, "content-type must be application/json")
+		if c.Request.Method == http.MethodPost && !strings.Contains(c.GetHeader("Content-Type"), "application/json") {
+			c.AbortWithStatusJSON(http.StatusUnsupportedMediaType, gin.H{"error": "content-type must be application/json"})
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
+		c.Next()
+	}
 }
 
-func (s *Server) applyCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 只回显扩展来源（Chrome / Firefox）；不带 Origin 的请求（curl / 本机客户端）不需要 CORS
-		if origin := r.Header.Get("Origin"); isExtensionOrigin(origin) {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Add("Vary", "Origin")
-		}
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Max-Age", "600")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func writeJSON(w http.ResponseWriter, status int, payload any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(payload)
-}
-
-func httpError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]any{"error": message})
+func limitBody(maxBytes int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		c.Next()
+	}
 }

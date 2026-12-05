@@ -5,6 +5,11 @@ export interface GetResumeMessage {
   type: 'GET_RESUME';
 }
 
+/** 侧边栏 → 内容脚本：抓取诊断（各选择器命中数 + 页面主要 class） */
+export interface DiagnoseMessage {
+  type: 'DIAGNOSE';
+}
+
 /** 侧边栏 → 内容脚本：请求当前页面的岗位信息 */
 export interface GetJobInfoMessage {
   type: 'GET_JOB_INFO';
@@ -15,7 +20,7 @@ export interface JobInfoUpdatedMessage {
   type: 'JOB_INFO_UPDATED';
 }
 
-export type ContentMessage = GetJobInfoMessage | GetResumeMessage;
+export type ContentMessage = GetJobInfoMessage | GetResumeMessage | DiagnoseMessage;
 export type PanelMessage = JobInfoUpdatedMessage;
 
 export type { JobInfo };

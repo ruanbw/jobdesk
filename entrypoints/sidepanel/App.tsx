@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import { HISTORY_KEY, clearHistory, getHistory, removeEntry, type HistoryEntry } from '@/lib/boss/history.ts';
-
+import { Diagnose } from './components/Diagnose.tsx';
 import { HistoryView } from './components/HistoryView.tsx';
 import { JobView } from './components/JobView.tsx';
 import { ResumeView } from './components/ResumeView.tsx';
+import { SyncBanner } from './components/SyncBanner.tsx';
 import { useActiveJob } from './hooks/useActiveJob.ts';
+import { useJobs } from './hooks/useJobs.ts';
 import { useResume } from './hooks/useResume.ts';
+import { useSyncState } from './hooks/useSyncState.ts';
 
 import './App.css';
 
@@ -14,26 +16,10 @@ type View = 'current' | 'history' | 'mine';
 
 export default function App() {
   const { job, status, refresh } = useActiveJob();
-  const { resume, notice, syncing, sync, clear } = useResume();
+  const { jobs, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs();
+  const { resume, notice, syncing, offline: resumeOffline, sync } = useResume();
+  const { state: syncState, retrying, retry } = useSyncState();
   const [view, setView] = useState<View>('current');
-  const [entries, setEntries] = useState<HistoryEntry[]>([]);
-
-  const loadHistory = useCallback(async () => {
-    setEntries(await getHistory());
-  }, []);
-
-  useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
-
-  // 内容脚本写入新记录时，历史列表实时跟着刷新
-  useEffect(() => {
-    const onChanged = (changes: Record<string, unknown>, area: string) => {
-      if (area === 'local' && HISTORY_KEY in changes) void loadHistory();
-    };
-    browser.storage.onChanged.addListener(onChanged);
-    return () => browser.storage.onChanged.removeListener(onChanged);
-  }, [loadHistory]);
 
   const currentView =
     status === 'ready' && job ? (
@@ -46,6 +32,7 @@ export default function App() {
         <button className="button" onClick={() => void refresh()}>
           重新读取
         </button>
+        {status !== 'loading' && <Diagnose />}
       </div>
     );
 
@@ -59,28 +46,31 @@ export default function App() {
           className={`tab ${view === 'history' ? 'tab--active' : ''}`}
           onClick={() => {
             setView('history');
-            void loadHistory();
+            void refreshJobs();
           }}
         >
           历史
-          {entries.length > 0 && <span className="tab__badge">{entries.length}</span>}
+          {jobs.length > 0 && <span className="tab__badge">{jobs.length}</span>}
         </button>
         <button className={`tab ${view === 'mine' ? 'tab--active' : ''}`} onClick={() => setView('mine')}>
           我的
         </button>
       </nav>
 
+      <SyncBanner
+        state={syncState}
+        retrying={retrying}
+        onRetry={() => {
+          void retry().then(() => void refreshJobs());
+        }}
+      />
+
       {view === 'current' && currentView}
       {view === 'history' && (
-        <HistoryView
-          entries={entries}
-          onOpen={(url) => void browser.tabs.create({ url })}
-          onDelete={(id) => void removeEntry(id)}
-          onClear={() => void clearHistory()}
-        />
+        <HistoryView jobs={jobs} offline={jobsOffline} pending={pending} onOpen={(url) => void browser.tabs.create({ url })} />
       )}
       {view === 'mine' && (
-        <ResumeView resume={resume} notice={notice} syncing={syncing} onSync={() => void sync()} onClear={() => void clear()} />
+        <ResumeView resume={resume} notice={notice} syncing={syncing} offline={resumeOffline} onSync={() => void sync()} />
       )}
     </main>
   );

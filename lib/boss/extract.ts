@@ -97,11 +97,71 @@ function splitMeta(text: string): string[] {
   return [...new Set(text.split(/[\s|、]+/).map((s) => s.trim()).filter(Boolean))];
 }
 
-export function extractJobInfo(): JobInfo {
-  const description = pick(DESCRIPTION) || sectionByHeading();
+/** 导航/侧栏一类的容器，整页兑底时要排除 */
+const NOISE = /nav|header|footer|menu|sidebar|recommend|hot|banner|breadcrumb|dialog|modal|chat|login|captcha|list/i;
+
+/** 兑底：整页里最像正文的一块（含“任职要求/岗位职责”的块优先） */
+function largestTextBlock(): string {
+  let best = '';
+  let bestScore = 0;
+
+  for (const el of document.querySelectorAll<HTMLElement>('div, section, article')) {
+    if (typeof el.className === 'string' && NOISE.test(el.className)) continue;
+
+    const text = clean(el.innerText || '');
+    if (text.length < 300 || text.length > 20_000) continue;
+
+    const score = text.length + (/任职要求|岗位职责|工作职责|职位描述|任职资格/.test(text) ? 400 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = text;
+    }
+  }
+  return best;
+}
+
+/** 标题兑底：BOSS 的 <title> 形如「高级前端工程师招聘-北京-某某公司-BOSS直聘」 */
+function titleFromDocument(): string {
+  return clean(document.title.split(/招聘|[-_|]/)[0] ?? '');
+}
+
+export interface Diagnostics {
+  url: string;
+  pageTitle: string;
+  descriptionLength: number;
+  matches: { selector: string; hits: number }[];
+  topClasses: { cls: string; count: number }[];
+}
+
+/** 选择器命中情况 + 页面上最常用的 class，用来对真实 DOM 调选择器 */
+export function diagnose(): Diagnostics {
+  const selectors = [...TITLE, ...SALARY, ...COMPANY, ...META, ...TAGS, ...DESCRIPTION];
+  const counts = new Map<string, number>();
+
+  for (const el of document.querySelectorAll<HTMLElement>('*')) {
+    if (typeof el.className !== 'string' || !el.className) continue;
+    for (const name of el.className.split(/\s+/)) {
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
 
   return {
-    title: pick(TITLE),
+    url: location.href,
+    pageTitle: document.title,
+    descriptionLength: extractJobInfo().description.length,
+    matches: selectors.map((selector) => ({ selector, hits: document.querySelectorAll(selector).length })),
+    topClasses: [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 40)
+      .map(([cls, count]) => ({ cls, count })),
+  };
+}
+
+export function extractJobInfo(): JobInfo {
+  const description = pick(DESCRIPTION) || sectionByHeading() || largestTextBlock();
+
+  return {
+    title: pick(TITLE) || titleFromDocument(),
     salary: pick(SALARY),
     company: pick(COMPANY),
     meta: splitMeta(pick(META)),

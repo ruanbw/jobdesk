@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { clearResume, isResumeUrl, loadResume, saveResume, type Resume } from '@/lib/boss/resume.ts';
+import { api, type Resume } from '@/lib/api.ts';
+import { isResumeUrl } from '@/lib/boss/resume.ts';
 
 export function useResume() {
   const [resume, setResume] = useState<Resume | null>(null);
   const [notice, setNotice] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [offline, setOffline] = useState(false);
 
+  /** 简历只从 app 读；app 没起来时标记离线 */
   const reload = useCallback(async () => {
-    setResume(await loadResume());
+    try {
+      setResume(await api.getResume());
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    }
   }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  /** 从当前标签页的在线简历页抓一次并保存 */
+  /** 从当前标签页的在线简历页抓一次，交给 background 上报到 app */
   const sync = useCallback(async () => {
     setSyncing(true);
     setNotice('');
@@ -32,9 +40,19 @@ export function useResume() {
         return;
       }
 
-      await saveResume({ ...data, syncedAt: Date.now() });
+      const result = (await browser.runtime.sendMessage({
+        type: 'SAVE_RESUME',
+        resume: { ...data, syncedAt: Date.now() },
+      })) as { sent?: number; pending?: number; error?: string } | undefined;
+
+      if (result?.error) {
+        setNotice(`已存入待同步队列（${result.pending ?? 0} 条），app 启动后会自动补传。`);
+        setOffline(true);
+        return;
+      }
+
+      setNotice(`已同步 ${data.sections.length} 个分区到 app。`);
       await reload();
-      setNotice(`已同步 ${data.sections.length} 个分区。`);
     } catch {
       setNotice('内容脚本还没就绪，刷新简历页后再点同步。');
     } finally {
@@ -42,11 +60,5 @@ export function useResume() {
     }
   }, [reload]);
 
-  const clear = useCallback(async () => {
-    await clearResume();
-    await reload();
-    setNotice('已删除本机保存的简历快照。');
-  }, [reload]);
-
-  return { resume, notice, syncing, sync, clear };
+  return { resume, notice, syncing, offline, sync };
 }

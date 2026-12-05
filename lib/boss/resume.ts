@@ -1,21 +1,4 @@
-export interface ResumeSection {
-  key: string;
-  label: string;
-  text: string;
-}
-
-export interface Resume {
-  name: string;
-  phone: string;
-  email: string;
-  sections: ResumeSection[];
-  /** 整页原文兜底：结构化字段抓不到时至少还有这份文本 */
-  text: string;
-  url: string;
-  syncedAt: number;
-}
-
-export const RESUME_KEY = 'boss:resume';
+import type { Resume, ResumeSection } from '../api.ts';
 
 /** BOSS 的在线简历页（编辑态） */
 export const RESUME_URL = /^https?:\/\/([a-z0-9-]+\.)*zhipin\.com\/(web\/)?geek\/resume/i;
@@ -85,22 +68,8 @@ export function extractResume(): Resume {
     phone: firstMatch(/1[3-9]\d{9}/),
     email: firstMatch(/[\w.+-]+@[\w-]+\.[\w.]+/),
     sections,
-    // 整页原文：去掉分区正文后剩下的部分也留着，避免结构化字段漏抓
     text: clean(document.body?.innerText ?? '').slice(0, 40_000),
     url: location.href,
     syncedAt: Date.now(),
   };
-}
-
-export async function saveResume(resume: Resume): Promise<void> {
-  await browser.storage.local.set({ [RESUME_KEY]: resume });
-}
-
-export async function loadResume(): Promise<Resume | null> {
-  const stored = await browser.storage.local.get(RESUME_KEY);
-  return (stored[RESUME_KEY] as Resume | undefined) ?? null;
-}
-
-export async function clearResume(): Promise<void> {
-  await browser.storage.local.remove(RESUME_KEY);
 }

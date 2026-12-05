@@ -1,12 +1,12 @@
 import { useState } from 'react';
 
-import type { HistoryEntry } from '@/lib/boss/history.ts';
+import type { Job } from '@/lib/api.ts';
 
 interface Props {
-  entries: HistoryEntry[];
+  jobs: Job[];
+  offline: boolean;
+  pending: number;
   onOpen: (url: string) => void;
-  onDelete: (id: string) => void;
-  onClear: () => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -23,12 +23,25 @@ function formatTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString();
 }
 
-export function HistoryView({ entries, onOpen, onDelete, onClear }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = entries.find((entry) => entry.id === selectedId) ?? null;
+function formatFull(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
+}
 
-  if (!entries.length) {
-    return <p className="placeholder">还没有浏览记录。打开任意 BOSS 直聘岗位详情页，这里会自动记下一条。</p>;
+export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = jobs.find((job) => job.id === selectedId) ?? null;
+
+  if (offline) {
+    return (
+      <div className="placeholder">
+        <p>app 没在运行，历史记录读不到。</p>
+        {pending > 0 && <p>{pending} 条数据还在待同步队列里，app 启动后自动补传。</p>}
+      </div>
+    );
+  }
+
+  if (!jobs.length) {
+    return <p className="placeholder">还没有岗位记录。打开任意 BOSS 岗位详情页，数据会由 app 存下来。</p>;
   }
 
   if (selected) {
@@ -50,21 +63,18 @@ export function HistoryView({ entries, onOpen, onDelete, onClear }: Props) {
             </ul>
           )}
           <p className="hint">
-            {formatTime(selected.visitedAt)} · 共 {selected.visits} 次 · 快照于 {new Date(selected.visitedAt).toLocaleDateString()}
+            {formatTime(selected.lastSeen)} · 共 {selected.visits} 次 · 最近 {formatFull(selected.lastSeen)}
           </p>
         </header>
 
         <section className="section">
-          <h2 className="section__title">职位描述（快照）</h2>
+          <h2 className="section__title">职位描述</h2>
           <div className="description">{selected.description || '这条记录没有存到描述。'}</div>
         </section>
 
         <div className="actions">
           <button className="button" onClick={() => onOpen(selected.url)}>
             打开原页面
-          </button>
-          <button className="button button--danger" onClick={() => onDelete(selected.id)}>
-            删除这条
           </button>
         </div>
       </>
@@ -74,16 +84,14 @@ export function HistoryView({ entries, onOpen, onDelete, onClear }: Props) {
   return (
     <>
       <ul className="history">
-        {entries.map((entry) => (
-          <li key={entry.id}>
-            <button className="history__item" onClick={() => setSelectedId(entry.id)}>
-              <span className="history__title">{entry.title || entry.url}</span>
-              <span className="history__sub">
-                {[entry.salary, entry.company].filter(Boolean).join(' · ') || '—'}
-              </span>
+        {jobs.map((job) => (
+          <li key={job.id}>
+            <button className="history__item" onClick={() => setSelectedId(job.id)}>
+              <span className="history__title">{job.title || job.url}</span>
+              <span className="history__sub">{[job.salary, job.company].filter(Boolean).join(' · ') || '—'}</span>
               <span className="history__meta">
-                {formatTime(entry.visitedAt)}
-                {entry.visits > 1 && ` · ${entry.visits} 次`}
+                {formatTime(job.lastSeen)}
+                {job.visits > 1 && ` · ${job.visits} 次`}
               </span>
             </button>
           </li>
@@ -91,15 +99,7 @@ export function HistoryView({ entries, onOpen, onDelete, onClear }: Props) {
       </ul>
 
       <div className="actions">
-        <button
-          className="button button--danger"
-          onClick={() => {
-            if (confirm('清空全部浏览历史？此操作不可撤销。')) onClear();
-          }}
-        >
-          清空历史
-        </button>
-        <span className="timestamp">{entries.length} 条</span>
+        <span className="timestamp">{jobs.length} 条 · 存在 app 的本地数据库</span>
       </div>
     </>
   );

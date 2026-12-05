@@ -1,16 +1,16 @@
 import { useState } from 'react';
 
-import type { Resume } from '@/lib/boss/resume.ts';
+import type { Resume } from '@/lib/api.ts';
 
 interface Props {
   resume: Resume | null;
   notice: string;
   syncing: boolean;
+  offline: boolean;
   onSync: () => void;
-  onClear: () => void;
 }
 
-export function ResumeView({ resume, notice, syncing, onSync, onClear }: Props) {
+export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -32,6 +32,8 @@ export function ResumeView({ resume, notice, syncing, onSync, onClear }: Props) 
 
   return (
     <>
+      {offline && <p className="notice">app 没在运行，简历要在 app 里同步和查看。</p>}
+
       {resume ? (
         <>
           <header className="header">
@@ -64,15 +66,13 @@ export function ResumeView({ resume, notice, syncing, onSync, onClear }: Props) 
               })}
             </ul>
           ) : (
-            <p className="description description--empty">这次同步没解析出分区，下面保留整页原文。</p>
+            <div className="description">{resume.text.slice(0, 4000)}</div>
           )}
-
-          {resume.sections.length === 0 && <div className="description">{resume.text.slice(0, 4000)}</div>}
         </>
       ) : (
         <div className="placeholder">
-          <p>还没有保存简历快照。</p>
-          <p>在 BOSS 里打开「在线简历」页面，回到这里点「同步简历」，之后即使不登录也能在这里查看。</p>
+          <p>app 里还没有简历。</p>
+          <p>在 BOSS 里打开「在线简历」页面，回到这里点「同步简历」，数据会存进 app 的本地数据库。</p>
         </div>
       )}
 
@@ -85,16 +85,6 @@ export function ResumeView({ resume, notice, syncing, onSync, onClear }: Props) 
         {resume && (
           <button className="button button--ghost" onClick={() => void copyAll()}>
             {copied ? '已复制' : '复制全文'}
-          </button>
-        )}
-        {resume && (
-          <button
-            className="button button--danger"
-            onClick={() => {
-              if (confirm('删除本机保存的简历快照？')) onClear();
-            }}
-          >
-            删除快照
           </button>
         )}
       </div>

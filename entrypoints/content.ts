@@ -1,6 +1,5 @@
-import { extractJobInfo } from '@/lib/boss/extract.ts';
-import { recordVisit, updateSnapshot } from '@/lib/boss/history.ts';
-import type { ContentMessage } from '@/lib/boss/messages.ts';
+import { diagnose, extractJobInfo } from '@/lib/boss/extract.ts';
+import type { ContentMessage, JobInfo } from '@/lib/boss/messages.ts';
 
 export default defineContentScript({
   matches: ['*://*.zhipin.com/job_detail/*'],
@@ -8,27 +7,38 @@ export default defineContentScript({
   main() {
     // 侧边栏按需来问，同步返回当前 DOM 里的岗位信息
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      if ((message as ContentMessage | undefined)?.type !== 'GET_JOB_INFO') return;
-      sendResponse(extractJobInfo());
+      const type = (message as ContentMessage | undefined)?.type;
+      if (type === 'GET_JOB_INFO') {
+        sendResponse(extractJobInfo());
+        return;
+      }
+      if (type === 'DIAGNOSE') {
+        sendResponse(diagnose());
+      }
     });
 
-    // 打开岗位页就记一条历史；职位描述异步渲染时再补一次完整快照（不计访问次数）
-    let recordedBase = false;
-    let recordedFull = false;
+    // 数据不落浏览器存储：交给 background 统一上报到 app
+    const send = (job: JobInfo, visit: boolean) => {
+      browser.runtime.sendMessage({ type: 'RECORD_JOB', job, visit }).catch(() => {});
+    };
+
+    let postedBase = false;
+    let postedFull = false;
 
     const collect = () => {
       const job = extractJobInfo();
       if (!job.title && !job.description) return false;
 
-      if (!recordedBase) {
-        recordedBase = true;
-        void recordVisit(job);
-      } else if (!recordedFull && job.description) {
-        void updateSnapshot(job);
+      const full = Boolean(job.description);
+      if (!postedBase) {
+        postedBase = true;
+        send(job, true);
+      } else if (full && !postedFull) {
+        send(job, false);
       }
-      if (job.description) recordedFull = true;
+      if (full) postedFull = true;
 
-      return recordedFull;
+      return postedFull;
     };
 
     if (collect()) return;

@@ -6,8 +6,9 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/hashicorp/golang-lru/v2/expirable"
 
 	"bossapp/internal/llm"
 	"bossapp/internal/store"
@@ -39,15 +40,7 @@ const (
 	assessCacheMax = 128
 )
 
-type cacheEntry struct {
-	value Assessment
-	at    time.Time
-}
-
-var (
-	cacheMu sync.Mutex
-	caches  = map[string]cacheEntry{}
-)
+var assessCache = expirable.NewLRU[string, Assessment](assessCacheMax, nil, assessCacheTTL)
 
 func assessKey(provider *store.Provider, job Brief, resumeStamp int64) string {
 	desc := job.Description
@@ -57,42 +50,12 @@ func assessKey(provider *store.Provider, job Brief, resumeStamp int64) string {
 	return provider.Kind + "|" + provider.DefaultModel + "|" + job.Title + "|" + desc + "|" + strconv.FormatInt(resumeStamp, 10)
 }
 
-func pruneCacheLocked(now time.Time) {
-	for k, entry := range caches {
-		if now.Sub(entry.at) >= assessCacheTTL {
-			delete(caches, k)
-		}
-	}
-	for len(caches) >= assessCacheMax {
-		var oldestKey string
-		var oldestAt time.Time
-		for k, entry := range caches {
-			if oldestKey == "" || entry.at.Before(oldestAt) {
-				oldestKey = k
-				oldestAt = entry.at
-			}
-		}
-		if oldestKey == "" {
-			break
-		}
-		delete(caches, oldestKey)
-	}
-}
-
 // Assess 用配置的模型判断岗位与简历的匹配档位。
 func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText string, resumeStamp int64) (Assessment, error) {
 	key := assessKey(provider, job, resumeStamp)
-	now := time.Now()
-
-	cacheMu.Lock()
-	if entry, ok := caches[key]; ok {
-		if now.Sub(entry.at) < assessCacheTTL {
-			cacheMu.Unlock()
-			return entry.value, nil
-		}
-		delete(caches, key)
+	if cached, ok := assessCache.Get(key); ok {
+		return cached, nil
 	}
-	cacheMu.Unlock()
 
 	_, user := Build(job, resumeText)
 	raw, err := llm.Chat(ctx, llm.ChatRequest{
@@ -114,11 +77,7 @@ func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText
 		return Assessment{}, err
 	}
 
-	cacheMu.Lock()
-	now = time.Now()
-	pruneCacheLocked(now)
-	caches[key] = cacheEntry{value: assessment, at: now}
-	cacheMu.Unlock()
+	assessCache.Add(key, assessment)
 	return assessment, nil
 }
 

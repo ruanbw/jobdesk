@@ -205,6 +205,7 @@ func TestEnforceRewritesOnce(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
+		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{"message": map[string]string{
 				"content": "我是 Java/Vue 技术栈，无 C++ 和 Qt 经验，做过 FFmpeg 转码。",

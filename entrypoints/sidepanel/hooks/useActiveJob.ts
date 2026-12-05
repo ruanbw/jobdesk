@@ -1,0 +1,79 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { isJobDetailUrl, type JobInfo } from '@/lib/boss/messages.ts';
+
+export type JobStatus = 'loading' | 'ready' | 'not-job-page' | 'no-data';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 向当前活动标签页的内容脚本要岗位信息 */
+async function readJobFromActiveTab(): Promise<{ job: JobInfo | null; onJobPage: boolean }> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !isJobDetailUrl(tab.url)) return { job: null, onJobPage: false };
+
+  try {
+    const job = (await browser.tabs.sendMessage(tab.id, { type: 'GET_JOB_INFO' })) as JobInfo | undefined;
+    return { job: job ?? null, onJobPage: true };
+  } catch {
+    // 内容脚本尚未注入（页面刚打开/刚跳转），按“在岗位页但暂无数据”处理
+    return { job: null, onJobPage: true };
+  }
+}
+
+export function useActiveJob() {
+  const [job, setJob] = useState<JobInfo | null>(null);
+  const [status, setStatus] = useState<JobStatus>('loading');
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const refresh = useCallback(async (retry = true) => {
+    for (let attempt = 0; attempt < (retry ? 3 : 1); attempt++) {
+      const { job: next, onJobPage } = await readJobFromActiveTab();
+
+      if (!onJobPage) {
+        setJob(null);
+        setStatus('not-job-page');
+        return;
+      }
+      if (next?.description || next?.title) {
+        setJob(next);
+        setStatus('ready');
+        return;
+      }
+      if (attempt === 0) setStatus('loading');
+      await sleep(600);
+    }
+    setJob(null);
+    setStatus('no-data');
+  }, []);
+
+  /** 合并短时间内的连续触发（切换标签 / 页面连续导航） */
+  const scheduleRefresh = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void refresh(), 200);
+  }, [refresh]);
+
+  useEffect(() => {
+    void refresh();
+
+    const onActivated = () => scheduleRefresh();
+    const onUpdated = (_tabId: number, info: { status?: string; url?: string }) => {
+      if (info.status === 'complete' || info.url) scheduleRefresh();
+    };
+    const onMessage = (message: unknown) => {
+      if ((message as { type?: string } | undefined)?.type === 'JOB_INFO_UPDATED') void refresh(false);
+    };
+
+    browser.tabs.onActivated.addListener(onActivated);
+    browser.tabs.onUpdated.addListener(onUpdated);
+    browser.runtime.onMessage.addListener(onMessage);
+
+    return () => {
+      browser.tabs.onActivated.removeListener(onActivated);
+      browser.tabs.onUpdated.removeListener(onUpdated);
+      browser.runtime.onMessage.removeListener(onMessage);
+      clearTimeout(timer.current);
+    };
+  }, [refresh, scheduleRefresh]);
+
+  return { job, status, refresh };
+}

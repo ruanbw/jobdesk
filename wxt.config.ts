@@ -5,7 +5,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   manifest: {
     name: 'boss',
-    permissions: ['sidePanel'],
+    permissions: ['sidePanel', 'storage'],
     host_permissions: ['*://*.zhipin.com/*'],
     action: { default_title: 'boss' },
   },

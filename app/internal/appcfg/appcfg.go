@@ -56,10 +56,16 @@ func Resolve() (Paths, error) {
 		}
 	}
 
-	// 首次启动把默认设置落到 settings.json，方便用户直接编辑
+	// 首次启动把默认设置落到 settings.json，方便用户直接编辑；
+	// 老文件缺少新字段时补齐（例如 theme）
 	store := NewProviderStore(paths)
 	if _, err := os.Stat(paths.Settings); os.IsNotExist(err) {
 		if err := store.SaveSettings(defaultSettings); err != nil {
+			return Paths{}, err
+		}
+	} else if current := store.LoadSettings(); current.Theme == "" {
+		current.Theme = "auto"
+		if err := store.SaveSettings(current); err != nil {
 			return Paths{}, err
 		}
 	}

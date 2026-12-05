@@ -95,7 +95,12 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, snippet)
 	}
 
-	return parse(kind, body)
+	models, err := parse(kind, body)
+	if err != nil {
+		return nil, err
+	}
+	// 生图/视频/语音/向量模型不能对话，直接过滤
+	return FilterChatModels(models), nil
 }
 
 func request(kind, base, apiKey string) (string, map[string]string, error) {

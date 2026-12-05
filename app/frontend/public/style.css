@@ -707,3 +707,23 @@ button.small {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+.agent__prompt textarea {
+  width: 100%;
+  min-height: 160px;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+.agent__prompt .actions {
+  margin-top: 8px;
+  padding-top: 0;
+  border-top: none;
+}

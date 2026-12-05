@@ -21,6 +21,7 @@ type Options struct {
 	Cwd        string // 工作目录（决定项目资源发现）
 	Provider   string
 	Model      string
+	System     string // 自定义系统提示词（空则用 pi 默认）
 	Tools      string // 只读白名单，例如 "read,grep,find,ls"
 	OnEvent    func(Event)
 	OnExit     func(error)
@@ -90,6 +91,9 @@ func Start(opts Options) (*Client, error) {
 		"--session-dir", opts.SessionDir,
 		"--provider", opts.Provider,
 		"--model", opts.Model,
+	}
+	if opts.System != "" {
+		args = append(args, "--system-prompt", opts.System)
 	}
 	if opts.Tools != "" {
 		args = append(args, "--tools", opts.Tools)

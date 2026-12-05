@@ -16,6 +16,16 @@ import (
 	"bossapp/internal/store"
 )
 
+// DefaultChatPrompt 是聊天默认的人设：岗位/简历助手，而不是 pi 自带的编程助手。
+const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位信息与在线简历工具的聊天面板。
+
+要求：
+- 用中文回答，先给结论再给理由，能落到具体动作就给步骤。
+- 用户问岗位时，帮他拆解岗位要求、判断关键门槛、指出简历里的缺口与可迁移点。
+- 用户问简历时，帮他改成可投递的表述：动词开头、带数字结果、不编造经历。
+- 需要读文件或搜索时可以使用只读工具；不要修改文件、不要执行有副作用的命令。
+- 不知道的信息不要猜，直接说明缺什么。`
+
 // Service 管聊天会话与它们背后的 pi 子进程。
 // emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
 type Service struct {
@@ -138,6 +148,8 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		return nil, err
 	}
 
+	prompt := s.store.Setting("chat.systemPrompt", DefaultChatPrompt)
+
 	client, err := piagent.Start(piagent.Options{
 		Bun:        bun,
 		Entry:      entry,
@@ -146,6 +158,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		Cwd:        s.dataDir,
 		Provider:   "boss",
 		Model:      s.defaultModel(),
+		System:     prompt,
 		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
 		OnEvent: func(event piagent.Event) {
 			s.emit("chat:event", map[string]any{"conversationId": id, "type": event.Type, "raw": json.RawMessage(event.Raw)})
@@ -463,4 +476,17 @@ func looksReasoning(id string) bool {
 		}
 	}
 	return false
+}
+
+// ChatPrompt 读当前聊天系统提示词（未自定义时是默认求职助手）。
+func (s *Service) ChatPrompt() string {
+	return s.store.Setting("chat.systemPrompt", DefaultChatPrompt)
+}
+
+// SaveChatPrompt 保存自定义提示词；下次启动 pi 进程生效（Restart 后）。
+func (s *Service) SaveChatPrompt(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return s.store.SetSetting("chat.systemPrompt", "")
+	}
+	return s.store.SetSetting("chat.systemPrompt", text)
 }

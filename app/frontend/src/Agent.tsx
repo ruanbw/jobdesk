@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { AgentInfo, OpenDir, RestartAgent, SaveMCP } from '../bindings/bossapp/chatapi'
+import { AgentInfo, ChatPrompt, OpenDir, RestartAgent, SaveChatPrompt, SaveMCP } from '../bindings/bossapp/chatapi'
 import type { AgentInfo as AgentInfoModel } from '../bindings/bossapp/internal/chat/models'
 
 export default function Agent() {
@@ -8,6 +8,7 @@ export default function Agent() {
   const [mcp, setMcp] = useState('')
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [prompt, setPrompt] = useState('')
 
   const load = useCallback(async () => {
     const data = await AgentInfo()
@@ -17,7 +18,22 @@ export default function Agent() {
 
   useEffect(() => {
     void load()
+    void ChatPrompt().then(setPrompt)
   }, [load])
+
+  const savePrompt = async () => {
+    setBusy(true)
+    setStatus(null)
+    try {
+      await SaveChatPrompt(prompt)
+      await RestartAgent()
+      setStatus({ text: '已保存聊天提示词并重启 agent，下一条消息生效' })
+    } catch (err) {
+      setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const save = async () => {
     setBusy(true)
@@ -81,6 +97,20 @@ export default function Agent() {
             把 skill 目录（含 SKILL.md）放进上面的 Skills 目录，再点「保存并重启」即可加载。
           </p>
         )}
+      </section>
+
+      <section className="agent__prompt">
+        <h3>聊天系统提示词</h3>
+        <p className="hint">
+          只作用于「聊天」页，和「打招呼语」的提示词是两套：打招呼语是固定的求职者口吻（120 字、不虚构），
+          聊天这里是通用求职助手人设。
+        </p>
+        <textarea value={prompt} spellCheck={false} onChange={(event) => setPrompt(event.target.value)} />
+        <div className="actions">
+          <button className="primary" onClick={() => void savePrompt()} disabled={busy}>
+            保存并重启 agent
+          </button>
+        </div>
       </section>
 
       <section className="agent__mcp">

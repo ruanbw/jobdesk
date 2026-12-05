@@ -47,6 +47,11 @@ type DataService struct {
 
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
 
+// ClientLog 收前端异常，写进 app 日志，便于排查界面问题
+func (d *DataService) ClientLog(message string) {
+	log.Printf("CLIENT: %s", message)
+}
+
 func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
 
 func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, error) {
@@ -135,6 +140,10 @@ func (c *ChatAPI) Thinking(id string) (map[string]any, error) {
 }
 
 func (c *ChatAPI) SetThinking(id, level string) error { return c.service.SetThinking(id, level) }
+
+func (c *ChatAPI) ChatPrompt() string { return c.service.ChatPrompt() }
+
+func (c *ChatAPI) SaveChatPrompt(text string) error { return c.service.SaveChatPrompt(text) }
 
 func (c *ChatAPI) AgentInfo() (chat.AgentInfo, error) { return c.service.Info() }
 

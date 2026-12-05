@@ -2,19 +2,20 @@ package chat
 
 import (
 	"bufio"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/renameio/v2"
+	"github.com/google/uuid"
+	"github.com/pkg/browser"
+	"golang.org/x/sync/singleflight"
 
 	"bossapp/internal/appcfg"
 	"bossapp/internal/piagent"
@@ -38,15 +39,9 @@ type Service struct {
 	runtime   string // app/runtime：bun + pi
 	emit      func(event string, payload any)
 
-	mu       sync.Mutex
-	clients  map[string]*piagent.Client
-	starting map[string]*startCall
-}
-
-type startCall struct {
-	done   chan struct{}
-	client *piagent.Client
-	err    error
+	mu         sync.Mutex
+	clients    map[string]*piagent.Client
+	startGroup singleflight.Group
 }
 
 func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
@@ -56,7 +51,6 @@ func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, a
 		runtime:   runtimeDir,
 		emit:      emit,
 		clients:   map[string]*piagent.Client{},
-		starting:  map[string]*startCall{},
 	}
 }
 
@@ -132,7 +126,7 @@ func (s *Service) Sessions() ([]Session, error) {
 
 // NewSession 建一个新会话：目录定下来后交给 pi 自己写会话文件。
 func (s *Service) NewSession() (Session, error) {
-	id := randomID()
+	id := uuid.NewString()
 	if _, err := s.client(id); err != nil {
 		return Session{}, err
 	}
@@ -211,7 +205,7 @@ func (s *Service) stop(id string) {
 	}
 }
 
-// client 懒启动一个会话对应的 pi 子进程；同一会话并发调用合并为一次启动，避免泄露孤儿进程。
+// client 懒启动一个会话对应的 pi 子进程；通过 singleflight 合并同一会话的并发启动，避免泄露孤儿进程。
 func (s *Service) client(id string) (*piagent.Client, error) {
 	if !validSessionID(id) {
 		return nil, errors.New("无效的会话 ID")
@@ -222,32 +216,37 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		s.mu.Unlock()
 		return client, nil
 	}
-	if call, ok := s.starting[id]; ok {
+	s.mu.Unlock()
+
+	val, err, _ := s.startGroup.Do(id, func() (any, error) {
+		s.mu.Lock()
+		if client, ok := s.clients[id]; ok {
+			s.mu.Unlock()
+			return client, nil
+		}
 		s.mu.Unlock()
-		<-call.done
-		return call.client, call.err
-	}
-	call := &startCall{done: make(chan struct{})}
-	s.starting[id] = call
-	s.mu.Unlock()
 
-	var (
-		started *piagent.Client
-		exited  bool
-	)
-	client, err := s.startClient(id, &started, &exited)
+		var (
+			started *piagent.Client
+			exited  bool
+		)
+		client, err := s.startClient(id, &started, &exited)
+		if err != nil {
+			return nil, err
+		}
 
-	s.mu.Lock()
-	delete(s.starting, id)
-	if err == nil && !exited {
-		started = client
-		s.clients[id] = client
+		s.mu.Lock()
+		if !exited {
+			started = client
+			s.clients[id] = client
+		}
+		s.mu.Unlock()
+		return client, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	call.client = client
-	call.err = err
-	close(call.done)
-	s.mu.Unlock()
-	return client, err
+	return val.(*piagent.Client), nil
 }
 
 func (s *Service) startClient(id string, started **piagent.Client, exited *bool) (*piagent.Client, error) {
@@ -399,10 +398,10 @@ func (s *Service) SaveMCP(text string) error {
 	if err := os.MkdirAll(s.agentDir(), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(s.mcpPath(), []byte(text), 0o600)
+	return renameio.WriteFile(s.mcpPath(), []byte(text), 0o600)
 }
 
-// OpenDir 在 Finder 里打开目录（macOS）；仅允许打开 ~/.boss 下已存在的目录。
+// OpenDir 用系统文件管理器打开目录（跨平台）；仅允许打开 ~/.boss 下已存在的目录。
 func (s *Service) OpenDir(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("路径为空")
@@ -423,12 +422,7 @@ func (s *Service) OpenDir(path string) error {
 	if err != nil || !info.IsDir() {
 		return errors.New("目标目录不存在")
 	}
-	cmd := exec.Command("open", targetAbs)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	return browser.OpenFile(targetAbs)
 }
 
 // Restart 杀掉所有会话的 pi 进程，下次发消息按新配置重启。
@@ -553,14 +547,6 @@ func (s *Service) SaveChatPrompt(text string) error {
 	settings := s.providers.LoadSettings()
 	settings.ChatPrompt = strings.TrimSpace(text)
 	return s.providers.SaveSettings(settings)
-}
-
-func randomID() string {
-	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 16)
-	}
-	return hex.EncodeToString(buf)
 }
 
 // sessionIDFromFile：pi 的文件名是 <timestamp>_<session-id>.jsonl

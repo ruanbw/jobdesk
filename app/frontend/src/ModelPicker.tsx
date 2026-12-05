@@ -20,15 +20,18 @@ const LEVEL_LABEL: Record<string, string> = {
   max: '最高',
 }
 
+const selectClass =
+  'cursor-pointer rounded-[5px] bg-transparent px-2 py-1 text-xs text-body hover:bg-surface2 disabled:cursor-default disabled:opacity-55 disabled:hover:bg-transparent'
+
 /** 模型 + 推理强度合成一个控件：左边选模型，右边选推理档位 */
 export default function ModelPicker({ models, modelKey, levels, thinking, disabled, onModel, onThinking }: Props) {
   const options = levels.length ? levels : ['off']
   const thinkingDisabled = disabled || options.length <= 1
 
   return (
-    <div className="picker">
+    <div className="inline-flex items-center gap-0.5 rounded-[7px] border border-line bg-surface p-0.5">
       <select
-        className="picker__model"
+        className={`${selectClass} max-w-[340px]`}
         value={modelKey}
         disabled={disabled}
         onChange={(event) => onModel(event.target.value)}
@@ -45,10 +48,10 @@ export default function ModelPicker({ models, modelKey, levels, thinking, disabl
         })}
       </select>
 
-      <span className="picker__sep" aria-hidden="true" />
+      <span aria-hidden="true" className="h-4 w-px bg-line" />
 
       <select
-        className="picker__level"
+        className={selectClass}
         value={thinking}
         disabled={thinkingDisabled}
         onChange={(event) => onThinking(event.target.value)}

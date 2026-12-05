@@ -1,4 +1,47 @@
-/* Tailwind v4：只引入 theme + utilities，不引入 preflight，
-   避免把现有手写样式（style.css）整体重置掉。 */
+/* app 前端：共享设计令牌 + Tailwind（不引 preflight，避免重置细节） */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "../../../shared/theme.css";
+
+/* 没有 preflight，这几个基础约束自己补 */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* 表单控件的基础样式放进 components 层：工具类仍然可以覆盖 */
+@layer components {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    @apply rounded-md border border-line bg-canvas px-2 py-1.5 text-[13px] text-body;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  button:focus-visible {
+    @apply outline-2 outline-offset-1 outline-accent;
+  }
+
+  button {
+    @apply cursor-pointer;
+  }
+
+  button:disabled {
+    @apply cursor-default;
+  }
+}

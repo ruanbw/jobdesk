@@ -1,0 +1,51 @@
+/* 共享的设计令牌：app（Wails）与扩展（WXT）都引用这一个文件。
+   主题模块以后只需要覆盖这里的 CSS 变量（例如 [data-theme="light"]），
+   两端的 Tailwind 语义类会自动跟随。 */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #ffffff;
+  --surface: #f6f7f9;
+  --surface-2: #eef0f4;
+  --line: #e5e7eb;
+  --body: #111318;
+  --muted: #5c636e;
+  --accent: #00a6a6;
+  --accent-soft: rgba(0, 166, 166, 0.1);
+  --danger: #d64545;
+  --danger-soft: rgba(214, 69, 69, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181d;
+    --surface: #1e2128;
+    --surface-2: #22262f;
+    --line: #2c313b;
+    --body: #e8eaed;
+    --muted: #9aa1ab;
+    --accent: #3ddad7;
+    --accent-soft: rgba(61, 218, 215, 0.12);
+    --danger: #ff6b6b;
+    --danger-soft: rgba(255, 107, 107, 0.12);
+  }
+}
+
+/* 把令牌映射成 Tailwind 语义类：bg-canvas / text-muted / border-line… */
+@theme inline {
+  --color-canvas: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface-2);
+  --color-line: var(--line);
+  --color-body: var(--body);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
+  --radius-card: 10px;
+  --radius-control: 7px;
+}

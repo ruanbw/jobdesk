@@ -97,9 +97,9 @@ export default function UpdateCard() {
   const percent = progress && progress.total > 0 ? Math.round((progress.written / progress.total) * 100) : null
 
   return (
-    <section className="update">
-      <h2>版本与更新</h2>
-      <p className="hint">
+    <section className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-surface p-3.5">
+      <h2 className="text-[15px] font-semibold">版本与更新</h2>
+      <p className="text-[13px] text-muted">
         当前版本 <code>{current || '…'}</code>
         {latest && available && (
           <>
@@ -108,11 +108,11 @@ export default function UpdateCard() {
           </>
         )}
       </p>
-      {notes && available && <p className="hint">{notes}</p>}
+      {notes && available && <p className="text-[13px] text-muted">{notes}</p>}
 
       {settings && (
-        <div className="update__settings">
-          <label className="toggle">
+        <div className="flex flex-col gap-2 pt-1">
+          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
             <input
               type="checkbox"
               checked={settings.autoCheck}
@@ -121,7 +121,7 @@ export default function UpdateCard() {
             <span>自动检测新版本</span>
           </label>
 
-          <label className="toggle">
+          <label className="flex cursor-pointer items-center gap-2 text-[13px]">
             <input
               type="checkbox"
               checked={settings.autoDownload}
@@ -131,7 +131,7 @@ export default function UpdateCard() {
             <span>检测到就自动下载并安装（会重启应用）</span>
           </label>
 
-          <label className="inline">
+          <label className="flex items-center gap-2 text-[13px]">
             <span>检测频率</span>
             <select
               value={settings.intervalHours}
@@ -149,24 +149,24 @@ export default function UpdateCard() {
       )}
 
       {progress && (
-        <p className="hint">
+        <p className="text-[13px] text-muted">
           下载 {percent !== null ? `${percent}%` : ''}（{(progress.written / 1024 / 1024).toFixed(1)} MB
           {progress.total ? ` / ${(progress.total / 1024 / 1024).toFixed(1)} MB` : ''}）
         </p>
       )}
 
-      <div className="actions">
-        <button className="ghost" onClick={() => void check()} disabled={busy}>
+      <div className="flex items-center gap-2.5">
+        <button className="rounded-md border border-line px-3.5 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void check()} disabled={busy}>
           立即检查
         </button>
         {available && (
-          <button className="primary" onClick={() => void install()} disabled={busy}>
+          <button className="rounded-md bg-accent px-3.5 py-1.5 text-[13px] text-white hover:brightness-105" onClick={() => void install()} disabled={busy}>
             下载并安装
           </button>
         )}
       </div>
 
-      {status && <p className="hint">{status}</p>}
+      {status && <p className="text-[13px] text-muted">{status}</p>}
     </section>
   )
 }

@@ -191,26 +191,34 @@ export default function Chat() {
   }
 
   return (
-    <div className="chat">
-      <aside className="chat__list">
-        <div className="chat__listhead">
+    <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr]">
+      <aside className="flex min-h-0 flex-col border-r border-line">
+        <div className="flex items-center justify-between px-3 pb-2 pt-3 text-xs font-semibold uppercase tracking-wide text-muted">
           <span>会话</span>
-          <button className="ghost small" onClick={() => void create()}>
+          <button className="rounded-md border border-line px-2 py-0.5 text-xs text-body hover:bg-surface2" onClick={() => void create()}>
             + 新建
           </button>
         </div>
-        <ul>
-          {conversations.length === 0 && <li className="hint">还没有会话</li>}
+        <ul className="flex flex-col gap-0.5 overflow-y-auto px-2 pb-3">
+          {conversations.length === 0 && <li className="px-2 py-1 text-xs text-muted">还没有会话</li>}
           {conversations.map((conversation) => (
-            <li key={conversation.id}>
+            <li key={conversation.id} className="group relative">
               <button
-                className={conversation.id === activeId ? 'row active' : 'row'}
                 onClick={() => setActiveId(conversation.id)}
+                className={`flex w-full flex-col gap-0.5 rounded-lg border px-2.5 py-2 pr-7 text-left transition-colors ${
+                  conversation.id === activeId
+                    ? 'border-line bg-surface2'
+                    : 'border-transparent hover:bg-surface'
+                }`}
               >
-                <span className="row__title">{conversation.title || '新会话'}</span>
-                <span className="row__meta">{conversation.model || '未选模型'}</span>
+                <span className="truncate text-[13px] font-semibold text-body">{conversation.title || '新会话'}</span>
+                <span className="truncate text-xs text-muted/75">{conversation.model || '未选模型'}</span>
               </button>
-              <button className="row__delete" title="删除会话" onClick={() => void remove(conversation.id)}>
+              <button
+                title="删除会话"
+                className="absolute right-1.5 top-1.5 h-5 w-5 rounded text-sm leading-none text-muted opacity-0 hover:bg-canvas group-hover:opacity-100"
+                onClick={() => void remove(conversation.id)}
+              >
                 ×
               </button>
             </li>
@@ -218,8 +226,8 @@ export default function Chat() {
         </ul>
       </aside>
 
-      <section className="chat__main">
-        <div className="chat__toolbar">
+      <section className="flex min-h-0 flex-col">
+        <div className="flex items-center gap-4 px-4 pt-2.5">
           <ModelPicker
             models={models}
             modelKey={modelKey}
@@ -231,27 +239,41 @@ export default function Chat() {
           />
         </div>
 
-        <div className="chat__messages">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
           {messages.length === 0 && !streaming && (
-            <p className="hint">
+            <p className="text-[13px] text-muted">
               由 pi agent 驱动，随 app 打包，不需要另外安装。工具限定为只读（read / grep / find / ls / web）。
             </p>
           )}
           {messages.map((message, index) => (
-            <div key={index} className={`bubble bubble--${message.role}`}>
-              <span className="bubble__role">{message.role === 'user' ? '我' : 'pi'}</span>
-              <pre className="bubble__text">{message.text}</pre>
+            <div
+              key={index}
+              className={`flex max-w-[78%] flex-col gap-1 ${
+                message.role === 'user' ? 'self-end items-end' : 'self-start'
+              }`}
+            >
+              <span className="text-[11px] text-muted">{message.role === 'user' ? '我' : 'pi'}</span>
+              <pre
+                className={`m-0 whitespace-pre-wrap break-words rounded-[10px] border px-3 py-2.5 font-sans text-[13.5px] leading-relaxed ${
+                  message.role === 'user'
+                    ? 'border-accent/30 bg-accent-soft'
+                    : 'border-line bg-surface'
+                }`}
+              >
+                {message.text}
+              </pre>
             </div>
           ))}
-          {streaming && <p className="hint">pi 正在处理…</p>}
+          {streaming && <p className="text-[13px] text-muted">pi 正在处理…</p>}
           <div ref={bottomRef} />
         </div>
 
-        {error && <p className="notice">{error}</p>}
+        {error && <p className="px-4 text-[12.5px] text-danger">{error}</p>}
 
-        <div className="chat__composer">
+        <div className="flex gap-2 border-t border-line px-4 pb-4 pt-3">
           <textarea
             value={draft}
+            className="min-h-[64px] max-h-[180px] flex-1 resize-y rounded-lg border border-line bg-surface px-2.5 py-2 text-[13px]"
             placeholder="问点什么，Enter 发送，Shift+Enter 换行"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -261,13 +283,17 @@ export default function Chat() {
               }
             }}
           />
-          <div className="chat__actions">
+          <div className="flex items-end">
             {streaming ? (
-              <button className="ghost" onClick={() => void stop()}>
+              <button className="rounded-md border border-line px-3 py-1.5 text-[13px] text-body hover:bg-surface2" onClick={() => void stop()}>
                 停止
               </button>
             ) : (
-              <button className="primary" onClick={() => void send()} disabled={!draft.trim() || !activeId}>
+              <button
+                className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white enabled:hover:brightness-105 disabled:opacity-60"
+                onClick={() => void send()}
+                disabled={!draft.trim() || !activeId}
+              >
                 发送
               </button>
             )}

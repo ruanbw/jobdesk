@@ -7,6 +7,7 @@ import { ResumeView } from './components/ResumeView.tsx';
 import { SyncBanner } from './components/SyncBanner.tsx';
 import { useActiveJob } from './hooks/useActiveJob.ts';
 import { useJobs } from './hooks/useJobs.ts';
+import { useModelStatus } from './hooks/useModelStatus.ts';
 import { useResume } from './hooks/useResume.ts';
 import { useSyncState } from './hooks/useSyncState.ts';
 
@@ -18,12 +19,13 @@ export default function App() {
   const { job, status, refresh } = useActiveJob();
   const { jobs, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs();
   const { resume, notice, syncing, offline: resumeOffline, sync } = useResume();
+  const { ready: modelReady } = useModelStatus();
   const { state: syncState, retrying, retry } = useSyncState();
   const [view, setView] = useState<View>('current');
 
   const currentView =
     status === 'ready' && job ? (
-      <JobView job={job} onRefresh={() => void refresh()} />
+      <JobView job={job} onRefresh={() => void refresh()} modelReady={modelReady} />
     ) : (
       <div className="placeholder">
         {status === 'loading' && <p>正在读取岗位信息…</p>}

@@ -357,3 +357,59 @@
   align-self: flex-start;
   margin-top: 4px;
 }
+
+.section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.actions--inline {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* ---------- 匹配度 ---------- */
+
+.match {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+
+.match__level {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.match--high .match__level {
+  color: var(--accent);
+}
+
+.match--medium .match__level {
+  color: #c99a2e;
+}
+
+.match--low {
+  border-color: var(--danger);
+  background: rgba(214, 69, 69, 0.08);
+}
+
+.match--low .match__level {
+  color: var(--danger);
+}
+
+.match__line {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.match__warn {
+  color: var(--danger);
+}

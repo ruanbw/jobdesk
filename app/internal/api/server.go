@@ -1,21 +1,25 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"bossapp/internal/greet"
 	"bossapp/internal/store"
 )
 
 type Server struct {
 	store *store.Store
+	greet func(context.Context, store.Job) (greet.Result, error)
 }
 
-func New(st *store.Store) http.Handler {
-	s := &Server{store: st}
+// New 组装本机 API；greet 为 nil 时打招呼生成接口返回 503。
+func New(st *store.Store, generate func(context.Context, store.Job) (greet.Result, error)) http.Handler {
+	s := &Server{store: st, greet: generate}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -24,6 +28,8 @@ func New(st *store.Store) http.Handler {
 	mux.HandleFunc("POST /api/visits", s.postVisit)
 	mux.HandleFunc("POST /api/resume", s.postResume)
 	mux.HandleFunc("GET /api/resume", s.getResume)
+	mux.HandleFunc("POST /api/greeting", s.postGreeting)
+	mux.HandleFunc("GET /api/providers", s.listProviders)
 
 	return s.applyCORS(s.guard(mux))
 }
@@ -90,6 +96,62 @@ func (s *Server) postResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// listProviders 只暴露平台摘要（不含密钥），扩展据此决定生成按钮是否可用
+func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.ListProviders()
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	ready := false
+	providers := make([]map[string]any, 0, len(list))
+	for _, provider := range list {
+		// 只要配了平台并选了默认模型就算可用；模型类型不合适由生成时报错提示
+		if provider.DefaultModel != "" {
+			ready = true
+		}
+		providers = append(providers, map[string]any{
+			"id":           provider.ID,
+			"name":         provider.Name,
+			"kind":         provider.Kind,
+			"baseUrl":      provider.BaseURL,
+			"defaultModel": provider.DefaultModel,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ready": ready, "providers": providers})
+}
+
+// postGreeting 依据岗位 + 已存简历生成一条打招呼语
+func (s *Server) postGreeting(w http.ResponseWriter, r *http.Request) {
+	if s.greet == nil {
+		httpError(w, http.StatusServiceUnavailable, "生成功能未启用")
+		return
+	}
+
+	var job store.Job
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&job); err != nil {
+		httpError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if job.Title == "" && job.Description == "" {
+		httpError(w, http.StatusBadRequest, "缺少岗位信息")
+		return
+	}
+
+	result, err := s.greet(r.Context(), job)
+	if err != nil {
+		httpError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"text":        result.Text,
+		"assessment":  result.Assessment,
+		"violations":  result.Violations,
+		"regenerated": result.Regenerated,
+	})
 }
 
 func (s *Server) getResume(w http.ResponseWriter, r *http.Request) {

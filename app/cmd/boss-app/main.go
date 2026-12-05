@@ -15,6 +15,7 @@ import (
 
 	"bossapp/internal/api"
 	"bossapp/internal/config"
+	"bossapp/internal/greet"
 	"bossapp/internal/store"
 )
 
@@ -40,7 +41,7 @@ func main() {
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", cfg.Port))
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(st),
+		Handler:           api.New(st, greetFn(st)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -61,5 +62,17 @@ func main() {
 
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("HTTP 服务异常退出: %v", err)
+	}
+}
+
+func greetFn(st *store.Store) func(context.Context, store.Job) (greet.Result, error) {
+	return func(ctx context.Context, job store.Job) (greet.Result, error) {
+		return greet.Generate(ctx, st, greet.Brief{
+			Title:       job.Title,
+			Company:     job.Company,
+			Meta:        job.Meta,
+			Tags:        job.Tags,
+			Description: job.Description,
+		})
 	}
 }

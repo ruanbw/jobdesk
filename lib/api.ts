@@ -31,6 +31,28 @@ export interface Resume {
   syncedAt: number;
 }
 
+export interface ProviderSummary {
+  id: string;
+  name: string;
+  kind: string;
+  baseUrl: string;
+  defaultModel: string;
+}
+
+export interface Assessment {
+  level: 'high' | 'medium' | 'low';
+  gaps: string[];
+  transferable: string[];
+}
+
+export interface GreetingResult {
+  text: string;
+  assessment: Assessment;
+  /** 重写后仍被判定为「把差距说成经验」的技术词 */
+  violations: string[];
+  regenerated: boolean;
+}
+
 export interface Settings {
   baseUrl: string;
 }
@@ -48,12 +70,12 @@ export async function saveSettings(settings: Settings): Promise<void> {
   await browser.storage.local.set({ [SETTINGS_KEY]: settings });
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000): Promise<T> {
   const { baseUrl } = await getSettings();
   const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
@@ -71,4 +93,7 @@ export const api = {
     request<{ ok: boolean }>('/api/visits', { method: 'POST', body: JSON.stringify({ jobId, visitedAt }) }),
   postResume: (resume: Resume) => request<{ ok: boolean }>('/api/resume', { method: 'POST', body: JSON.stringify(resume) }),
   getResume: () => request<{ resume: Resume | null }>('/api/resume').then((r) => r.resume ?? null),
+  providers: () => request<{ ready: boolean; providers: ProviderSummary[] }>('/api/providers'),
+  generateGreeting: (job: JobInput) =>
+    request<GreetingResult>('/api/greeting', { method: 'POST', body: JSON.stringify(job) }, 120_000),
 };

@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"bossapp/internal/api"
 	"bossapp/internal/config"
+	"bossapp/internal/greet"
 	"bossapp/internal/llm"
 	"bossapp/internal/store"
 )
@@ -35,6 +37,29 @@ func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.List
 
 func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
 
+func greetFunc(st *store.Store) func(context.Context, store.Job) (greet.Result, error) {
+	return func(ctx context.Context, job store.Job) (greet.Result, error) {
+		return greet.Generate(ctx, st, greet.Brief{
+			Title:       job.Title,
+			Company:     job.Company,
+			Meta:        job.Meta,
+			Tags:        job.Tags,
+			Description: job.Description,
+		})
+	}
+}
+
+// GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
+func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
+	return greet.Generate(context.Background(), d.store, greet.Brief{
+		Title:       job.Title,
+		Company:     job.Company,
+		Meta:        job.Meta,
+		Tags:        job.Tags,
+		Description: job.Description,
+	})
+}
+
 // Catalog 返回内置的平台目录（来自 models.dev 快照）
 func (d *DataService) Catalog() map[string]any {
 	return map[string]any{"syncedAt": llm.CatalogSyncedAt(), "providers": llm.Presets()}
@@ -43,6 +68,9 @@ func (d *DataService) Catalog() map[string]any {
 func (d *DataService) Providers() ([]store.Provider, error) { return d.store.ListProviders() }
 
 func (d *DataService) SaveProvider(provider store.Provider) (store.Provider, error) {
+	if provider.DefaultModel != "" && !llm.IsChatModel(provider.DefaultModel) {
+		return provider, fmt.Errorf("%s 是生图/视频/语音类模型，不能作为默认对话模型", provider.DefaultModel)
+	}
 	return d.store.UpsertProvider(provider)
 }
 
@@ -79,7 +107,7 @@ func main() {
 	// 扩展用的本机 API：和窗口共用同一个 store
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
-		Handler:           api.New(st),
+		Handler:           api.New(st, greetFunc(st)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

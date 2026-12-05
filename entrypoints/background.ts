@@ -1,4 +1,4 @@
-import type { Resume } from '@/lib/api.ts';
+import { api, type Resume } from '@/lib/api.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
 import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
 import { jobId } from '@/lib/boss/url.ts';
@@ -7,7 +7,9 @@ type Message =
   | { type: 'RECORD_JOB'; job: JobInfo; visit: boolean }
   | { type: 'SAVE_RESUME'; resume: Resume }
   | { type: 'FLUSH' }
-  | { type: 'PENDING' };
+  | { type: 'PENDING' }
+  | { type: 'GENERATE_GREETING'; job: JobInfo }
+  | { type: 'MODEL_STATUS' };
 
 export default defineBackground(() => {
   // 点击工具栏图标 → 直接在右侧打开侧边栏
@@ -60,6 +62,23 @@ async function handle(message: Message | undefined) {
   if (message.type === 'SAVE_RESUME') {
     await enqueue({ kind: 'resume', payload: message.resume });
     return flushAndReport();
+  }
+
+  if (message.type === 'MODEL_STATUS') return api.providers();
+
+  if (message.type === 'GENERATE_GREETING') {
+    const { job } = message;
+    const result = await api.generateGreeting({
+      id: jobId(job.url),
+      title: job.title,
+      salary: job.salary,
+      company: job.company,
+      meta: job.meta,
+      tags: job.tags,
+      description: job.description,
+      url: job.url,
+    });
+    return result;
   }
 
   if (message.type === 'FLUSH') return flushAndReport();

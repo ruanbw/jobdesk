@@ -161,6 +161,12 @@ zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime
    或下次启动都能生效）。
 5. **手动安装后必须 `Restart()`**：Wails 只在 `Restart()` 时拉起替换助手，
    界面上的安装流程已经是「下载 → 重启」，不再是「下载完等一个不会来的下次启动」。
+6. **换包前先保命**：`prepareUpdate`（安装前调用，自动与手动同一条路）做两件事——
+   用 `VACUUM INTO` 给数据库留一份一致性快照到 `<配置目录>/backups/`（只留最近 3 份），
+   并把当前版本整包复制到 `<配置目录>/previous/`（macOS 上是`.app`，近 200MB）。
+7. **启动健康门禁**：每次启动先 `updatehealth.Guard(version)`——同一版本连续
+   `maxAttempts`（=2）次没能活过 15 秒，就启动一个独立脚本在本次退出后把
+   `previous/` 换回安装位、重新启动旧版。判定健康之后会删掉那份副本腾出磁盘。
 
 ## 7. 已知限制（按优先级）
 
@@ -168,8 +174,9 @@ zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime
    换 Developer ID 之后，updater 仍能平滑接受新签名的包（它不校验团队 ID）。
 2. **Windows 未做代码签名**：SmartScreen 会警告；企业机器上的 Smart App Control
    可能直接拒绝运行（表现为“装完打不开”，会被记成 blocked 不再重试）。
-3. **更新后崩溃无回滚**：updater 只在换包当下验证“新版本能启动”，成功即删备份。
-   新版能启动但随后崩溃（例如数据库迁移 bug）需要人工装回旧版。
+3. **“健康之后”再崩不会自动回滚**：门禁只看启动的 15 秒窗口（那是最容易被
+   新版迁移搞崩的时段）。跑过 15 秒后被标记健康、副本即删除，之后才出的问题
+   （例如跑两天才碰到的代码路径）没有自动兜底，但更新前的数据库快照还在。
 4. **下载源只有 GitHub**：`raw.githubusercontent.com`（清单）与 `releases/download`（产物）
    在部分网络下不可达，这是有意的取舍——不设镜像，也就没有镜像可信性问题。
 5. **运行时替换不做回滚**：新运行时解包/验签失败不会动旧的那份（`swapDir` 两段改名），
@@ -178,11 +185,21 @@ zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime
 6. **helper 模式的启动成本**：`main()` 首行已处理（`WAILS_UPDATER_HELPER`），
    但更新助手仍然是“再跑一遍同一个二进制”，启动越重、替换越慢。
 
-## 8. 回滚手册（人工）
+## 8. 回滚手册
 
-- macOS：`/Applications/JobDesk.app` 换回旧版 zip 里的 `.app` 即可；
-  更新期间的备份是 `JobDesk.app.bak`（换包成功后会被删）。
-- Windows：`%LOCALAPPDATA%\Programs\JobDesk\JobDesk.exe`（或你放 exe 的目录）换回旧 exe；
-  updater 失败留下的 `JobDesk.exe.old.<时间戳>` 就是上一版，可以直接改名回来。
-- 数据：`~/.jobdesk`（macOS/Linux）与 `%USERPROFILE%\.jobdesk`（Windows）里的 SQLite
-  **可能已经被新版本迁移过**。回滚前先复制一份 `jobdesk.db`。
+**自动**：同一版本连续两次没能活过 15 秒，下次启动时 `updatehealth.Guard` 会用一个
+独立脚本在进程退出后把上一版换回安装位并启动它。事件都在日志里（`app.log` / stderr）。
+
+**手动**（自动没生效、或健康之后才出问题）：
+
+- 上一版副本：`<配置目录>/previous/JobDesk.app`（macOS）或 `.../previous/JobDesk.exe`（Windows）。
+  把它换回 `/Applications/JobDesk.app` 或 exe 所在目录即可（换完之后先退出程序）。
+- 数据库快照：`<配置目录>/backups/pre-<版本>-<时间>.db`，保留最近 3 份。
+  确认要回退时，退出应用、把快照改名为 `jobdesk.db` 放回配置目录再说。
+- `<配置目录>` 在各平台上：
+  - macOS：`~/Library/Application Support/jobdesk-app`
+  - Windows：`%APPDATA%\jobdesk-app`
+- updater 自己也会在换包时留 `JobDesk.app.bak` / `JobDesk.exe.old.<时间戳>`，
+  但**换包成功后会删除**，所以长期依靠的是 `previous/` 那一份。
+- 运行时：若新的 bun 本身跑不起来（上游废包），删掉 `<配置目录>/runtime`，
+  下次启动会从包内自带的副本重建。

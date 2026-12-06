@@ -9,6 +9,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"os"
 )
 
 func TestJobUpsertVisitAndList(t *testing.T) {
@@ -456,5 +457,66 @@ func TestListJobsKeepsProtectedBeyondCap(t *testing.T) {
 	}
 	if !found["viewed-204"] {
 		t.Error("newest viewed job should still be listed")
+	}
+}
+
+// 更新前的数据库快照：VACUUM INTO 出来的库必须能独立打开、数据在，且只留最近几份。
+func TestBackupToSnapshot(t *testing.T) {
+	st := openTemp(t)
+	if err := st.UpsertJob(Job{ID: "job-backup", Title: "备份测试岗位", URL: "https://example.test/job/backup"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	path, err := st.BackupTo(dir, "pre-0.3.0")
+	if err != nil {
+		t.Fatalf("备份: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("快照不存在: %v", err)
+	}
+	if info.Size() == 0 {
+		t.Fatal("快照是空文件")
+	}
+
+	// 快照能单独打开，且带着备份时的数据
+	snap, err := Open(path)
+	if err != nil {
+		t.Fatalf("打开快照: %v", err)
+	}
+	defer snap.Close()
+	jobs, err := snap.ListJobs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, j := range jobs {
+		if j.ID == "job-backup" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("快照里没有备份前的数据")
+	}
+
+	// 只保留 keepBackups 份
+	for i := 0; i < keepBackups+2; i++ {
+		if _, err := st.BackupTo(dir, fmt.Sprintf("b%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".db" {
+			n++
+		}
+	}
+	if n > keepBackups {
+		t.Errorf("备份文件 %d 份，最多应有 %d 份", n, keepBackups)
 	}
 }

@@ -12,6 +12,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
+	"os"
+	"path/filepath"
+	"sort"
 )
 
 // 时间统一用毫秒，和扩展侧的 Date.now() 对齐。
@@ -614,4 +617,63 @@ func (s *Store) SaveProviderModels(id string, models []string) error {
 	return s.db.Model(&Provider{}).Where("id = ?", id).
 		Select("models", "updated_at").
 		Updates(Provider{Models: orEmpty(models), UpdatedAt: nowMillis()}).Error
+}
+
+// ── 更新前的数据库快照（原 backup.go）──
+
+// keepBackups 是备份目录里保留的份数：更新前一份，出问题时往回翻几次够用。
+const keepBackups = 3
+
+// BackupTo 把当前库快照到 dir，文件名带 label 与时间戳，返回快照路径。
+// 只保留最新 keepBackups 份（按文件名里的时间戳排序）。
+func (s *Store) BackupTo(dir, label string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s-%s.db", sanitizeLabel(label), time.Now().Format("20060102-150405"))
+	path := filepath.Join(dir, name)
+	// VACUUM INTO 要求目标不存在（同名是同一秒内的重试）
+	_ = os.Remove(path)
+	if err := s.db.Exec("VACUUM INTO ?", path).Error; err != nil {
+		return "", fmt.Errorf("备份数据库: %w", err)
+	}
+	pruneBackups(dir, keepBackups)
+	return path, nil
+}
+
+// sanitizeLabel 让 label 能安全出现在文件名里。
+func sanitizeLabel(label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return "backup"
+	}
+	var b strings.Builder
+	for _, r := range label {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// pruneBackups 只留最新 keep 份（文件名是 <label>-<YYYYmmdd-HHMMSS>.db，按名字倒序即按时间倒序）。
+func pruneBackups(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	for i := keep; i < len(names); i++ {
+		_ = os.Remove(filepath.Join(dir, names[i]))
+	}
 }

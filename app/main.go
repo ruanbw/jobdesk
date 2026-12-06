@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"crypto/ed25519"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,6 +35,7 @@ import (
 	"jobdesk/internal/resume"
 	"jobdesk/internal/store"
 	"jobdesk/internal/update"
+	"jobdesk/internal/updatehealth"
 )
 
 // 跨端事件名：必须与 frontend/src/events.ts 逐字一致（Wails 不做任何前缀处理，
@@ -270,6 +271,8 @@ type UpdateAPI struct {
 	service   *update.Service
 	providers *appcfg.ProviderStore
 	version   string
+	store     *store.Store
+	cfg       *config.Config
 }
 
 func (u *UpdateAPI) Version() string { return u.version }
@@ -293,6 +296,8 @@ func (u *UpdateAPI) Install() error {
 	}
 	// 用户手动点安装：清掉“这个版本装不上”的记录，再给一次机会。
 	u.service.Retry()
+	// 换包之前先把数据库快照与旧版本副本准备好（自动流程走的是同一个函数）。
+	prepareUpdate(u.store, u.cfg, u.version)
 	return u.service.Install(context.Background())
 }
 
@@ -436,6 +441,16 @@ func main() {
 		updater.HandleHelperMode() // 完成替换/回滚/重启后会 os.Exit，不返回
 	}
 
+	// 启动健康门禁必须紧跟着：更新后的新版本如果连启动都活不下来（最典型是
+	// schema 迁移把自己搞崩），就要在打开数据库之前安排回滚——再晚就会崩在
+	// 同一个地方，连提示都出不去。
+	if updatehealth.Guard(version) {
+		log.Printf("版本 %s 在本机连续启动失败，已安排回滚到上一版，本次退出", version)
+		return
+	}
+	// 跑过 healthyAfter 才算这台机器能跑这个版本；没跑到就会在下一次启动计数。
+	updatehealth.MarkHealthySoon(version)
+
 	cfg, err := config.Load(7382)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
@@ -530,7 +545,7 @@ func main() {
 				onProviderChange: func() { _ = chatService.Restart() },
 			}),
 			application.NewService(&ChatAPI{service: chatService}),
-			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version}),
+			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version, store: st, cfg: cfg}),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -573,7 +588,7 @@ func main() {
 		}()
 	}
 
-	go runUpdateLoop(loopCtx, updateService, providers, chatService, app)
+	go runUpdateLoop(loopCtx, updateService, providers, chatService, app, st, cfg)
 	go keepRuntimeCurrent(loopCtx, manifestURL, filepath.Join(cfg.Dir, "runtime"))
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -789,7 +804,7 @@ const (
 	updateIdleTick = 30 * time.Second
 )
 
-func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, chatSvc *chat.Service, app *application.App) {
+func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, chatSvc *chat.Service, app *application.App, st *store.Store, cfg *config.Config) {
 	if service == nil {
 		return
 	}
@@ -825,6 +840,8 @@ func runUpdateLoop(ctx context.Context, service *update.Service, providers *appc
 						log.Printf("新版本 %s 已发现，但 24 小时内已自动下载过，等用户手动安装", info.Latest)
 						break
 					}
+					// 换包之前先把数据库快照与旧版本副本备好（手动安装走的是同一个函数）
+					prepareUpdate(st, cfg, version)
 					if err := service.Install(ctx); err != nil {
 						log.Printf("自动安装失败: %v", err)
 						break
@@ -881,6 +898,32 @@ func updatePublicKeyBytes() ed25519.PublicKey {
 // 应用更新包不带 runtime：Windows 的更新包只能是单个 exe（Wails 只认唯一顶层
 // 条目），macOS 的 thin 包也不含 runtime。所以 bun/pi 升级只能由应用自己拉一次。
 // 失败只记日志：聊天继续用旧运行时，不影响启动。
+// prepareUpdate 在换包之前做两件保命的事：
+//   - 给数据库留一份一致性快照（VACUUM INTO）：迁移出问题时至少数据还在；
+//   - 把当前版本复制到 <配置目录>/previous：新版本起不来时 updatehealth 用它回滚。
+//
+// 两步都是尽力而为：失败只记日志，更新照常进行。
+func prepareUpdate(st *store.Store, cfg *config.Config, version string) {
+	if st != nil && cfg != nil {
+		if path, err := st.BackupTo(filepath.Join(cfg.Dir, "backups"), "pre-"+version); err != nil {
+			log.Printf("更新前备份数据库失败: %v", err)
+		} else {
+			log.Printf("已备份数据库: %s", path)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Printf("保留上一版失败（这次更新将无法自动回滚）: %v", err)
+		return
+	}
+	path, err := updatehealth.KeepPrevious(version, updatehealth.Target(exe))
+	if err != nil {
+		log.Printf("保留上一版失败（这次更新将无法自动回滚）: %v", err)
+		return
+	}
+	log.Printf("已保留上一版: %s", path)
+}
+
 func keepRuntimeCurrent(ctx context.Context, manifestURL, dir string) {
 	key := updatePublicKeyBytes()
 	if len(key) == 0 {

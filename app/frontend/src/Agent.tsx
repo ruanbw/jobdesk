@@ -124,6 +124,7 @@ export default function Agent() {
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea
+            aria-label="聊天系统提示词"
             className="min-h-[160px] bg-canvas font-mono text-[13px] leading-relaxed shadow-[var(--shadow-xs)]"
             value={prompt}
             spellCheck={false}
@@ -143,6 +144,7 @@ export default function Agent() {
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea
+            aria-label="MCP 服务配置"
             className="min-h-[200px] bg-canvas font-mono text-[13px] leading-relaxed shadow-[var(--shadow-xs)]"
             value={mcp}
             spellCheck={false}

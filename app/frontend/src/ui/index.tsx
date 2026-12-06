@@ -334,7 +334,12 @@ export function Notice({
   }[kind]
 
   return (
-    <div className={cn('rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed', styles, className)}>
+    <div
+      // 异步结果（保存/导入/导出失败）原本只靠颜色传达，读屏完全听不到
+      role={kind === 'error' ? 'alert' : 'status'}
+      aria-live={kind === 'error' ? 'assertive' : 'polite'}
+      className={cn('rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed', styles, className)}
+    >
       {children}
     </div>
   )

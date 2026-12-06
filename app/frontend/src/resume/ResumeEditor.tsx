@@ -392,8 +392,11 @@ export default function ResumeEditor({ doc, onChange }: ResumeEditorProps) {
   }
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 gap-5">
-      <div className="flex min-w-0 flex-col gap-3 overflow-y-auto px-1.5 py-1">
+    // 单列栅格会把 360px 的预览 aside 挤到编辑列下方，且行高按内容撑开，
+    // 编辑列自己的 overflow-y-auto 永远不触发（外层还有 overflow-hidden 裁切）。
+    // 宽窗口下必须显式两列 + 单一 minmax 行，否则底部分区不可达。
+    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-5 min-[1100px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto px-1.5 py-1">
         <Card>
           <h3 className="text-[13px] font-semibold text-body2">基本信息</h3>
           <div className="grid grid-cols-2 gap-3">
@@ -460,7 +463,7 @@ export default function ResumeEditor({ doc, onChange }: ResumeEditorProps) {
 
       <aside
         aria-label="简历预览"
-        className="hidden w-[360px] shrink-0 overflow-y-auto px-1.5 py-1 min-[1100px]:block"
+        className="hidden min-h-0 overflow-y-auto px-1.5 py-1 min-[1100px]:block"
       >
         <DocView doc={doc} />
       </aside>

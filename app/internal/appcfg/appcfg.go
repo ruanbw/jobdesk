@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"jobdesk/internal/atomicfile"
 	"github.com/google/uuid"
+	"jobdesk/internal/atomicfile"
 
 	"jobdesk/internal/store"
 )

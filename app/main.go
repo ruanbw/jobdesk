@@ -290,7 +290,19 @@ func (u *UpdateAPI) Install() error {
 	if strings.TrimSpace(updatePublicKey) == "" {
 		return errors.New("未配置更新公钥（UPDATE_PUBKEY），无法校验更新包来源，已停用更新安装")
 	}
+	// 用户手动点安装：清掉“这个版本装不上”的记录，再给一次机会。
+	u.service.Retry()
 	return u.service.Install(context.Background())
+}
+
+// Restart 把已经下载好的更新换进去并重启。
+// 没有这一步，用户的更新包只能永远躺在临时目录里（Wails 只在 Restart 时
+// 拉起替换助手），界面上的“重启应用后生效”就成了一句空话。
+func (u *UpdateAPI) Restart() error {
+	if u.service == nil {
+		return errors.New("更新功能未启用")
+	}
+	return u.service.Restart(context.Background())
 }
 
 func (u *UpdateAPI) Settings() appcfg.Settings { return u.providers.LoadSettings() }
@@ -557,7 +569,7 @@ func main() {
 		}()
 	}
 
-	go runUpdateLoop(loopCtx, updateService, providers, app)
+	go runUpdateLoop(loopCtx, updateService, providers, chatService, app)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "JobDesk · 求职台",
@@ -762,7 +774,17 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
+// 自动重启前等“空闲”的上限与轮询间隔。
+//
+// 用户在聊天里等一条流式回复时重启，等于把这条回复切断（pi 子进程也会被结束）。
+// 所以有会话在跑就先等；等太久就放弃自动重启：更新包已经下载并校验好，
+// 用户点“重启并安装”或下次启动时都可以完成。
+const (
+	updateIdleWait = 30 * time.Minute
+	updateIdleTick = 30 * time.Second
+)
+
+func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, chatSvc *chat.Service, app *application.App) {
 	if service == nil {
 		return
 	}
@@ -782,24 +804,59 @@ func runUpdateLoop(ctx context.Context, service *update.Service, providers *appc
 			switch {
 			case err != nil:
 				log.Printf("检查更新失败: %v", err)
-			case info.Available:
+			case !info.Available:
+			case info.Blocked != "":
+				// 这个版本在这台机器上装不上（签名/目录/系统策略）：
+				// 不重复下载（每次 70MB 级），但仍告诉界面“有新版、为什么装不上”。
+				log.Printf("新版本 %s 本机装不上，已跳过：%s", info.Latest, info.Blocked)
+				app.Event.Emit(eventUpdateAvailable, info)
+			default:
 				log.Printf("发现新版本 %s（自动下载=%v）", info.Latest, settings.AutoDownload)
 				app.Event.Emit(eventUpdateAvailable, info)
 				if settings.AutoDownload {
+					if !service.AutoDownloadOpen() {
+						// 24 小时内已自动下载过一次：不为了追每个小版本反复吃流量，
+						// 交给用户点击（界面已有“新版本可用”）。
+						log.Printf("新版本 %s 已发现，但 24 小时内已自动下载过，等用户手动安装", info.Latest)
+						break
+					}
 					if err := service.Install(ctx); err != nil {
 						log.Printf("自动安装失败: %v", err)
-					} else {
-						log.Printf("自动安装完成，重启应用")
-						if err := service.Restart(ctx); err != nil {
-							log.Printf("重启失败: %v", err)
-						}
-						return
+						break
 					}
+					service.NoteDownloaded()
+					log.Printf("更新已下载并校验，等空闲后重启")
+					restartWhenIdle(ctx, service, chatSvc)
+					return
 				}
 			}
 		}
 		// 每轮重新读设置，改频率下一轮生效
 		if !sleepContext(ctx, time.Duration(settings.IntervalHours)*time.Hour) {
+			return
+		}
+	}
+}
+
+// restartWhenIdle 在用户不忙时把已下载的更新换进去。
+// 忙的定义是“有会话在跑”（chat.Service.Busy）：此时重启会切断正在流式输出的回复。
+func restartWhenIdle(ctx context.Context, service *update.Service, chatSvc *chat.Service) {
+	deadline := time.Now().Add(updateIdleWait)
+	for {
+		if chatSvc == nil || !chatSvc.Busy() {
+			log.Printf("应用空闲，重启以完成更新")
+			if err := service.Restart(ctx); err != nil {
+				log.Printf("重启失败: %v", err)
+				return
+			}
+			log.Printf("重启已交给更新助手（本进程即将退出）；若长时间没回来，见 app.log")
+			return
+		}
+		if time.Now().After(deadline) {
+			log.Printf("会话一直在跑，放弃自动重启：更新已下载，点“重启并安装”或下次启动生效")
+			return
+		}
+		if !sleepContext(ctx, updateIdleTick) {
 			return
 		}
 	}

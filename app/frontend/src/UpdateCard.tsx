@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/jobdesk/updateapi'
+import { Check, Install, Restart, SaveSettings, Settings, State, Version } from '../bindings/jobdesk/updateapi'
 import type { Settings as UpdateSettings } from '../bindings/jobdesk/internal/appcfg/models'
 import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, Switch } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
@@ -94,7 +94,9 @@ export default function UpdateCard() {
       setAvailable(Boolean(info.available))
       setStatus(
         info.available
-          ? { text: `发现新版本 ${info.latest}`, kind: 'ok' }
+          ? info.blocked
+            ? { text: `发现新版本 ${info.latest}，但这台机器装不上：${info.blocked}`, kind: 'error' }
+            : { text: `发现新版本 ${info.latest}`, kind: 'ok' }
           : { text: '当前已是最新版本', kind: 'muted' },
       )
     } catch (err) {
@@ -110,10 +112,13 @@ export default function UpdateCard() {
     try {
       await Install()
       const state = await State()
-      setStatus({ text: `下载完成（${state}），重启应用后生效`, kind: 'ok' })
+      // 下载/校验完成后必须显式 Restart：Wails 只在 Restart 时拉起替换助手，
+      // 不调它就只是把更新包放在临时目录里等一个永远不会到来的“下次启动”。
+      setStatus({ text: `更新已就绪（${state}），正在重启…`, kind: 'muted' })
+      await Restart()
+      setStatus({ text: '重启中，窗口会自己回来', kind: 'ok' })
     } catch (err) {
       setStatus({ text: `安装失败：${err instanceof Error ? err.message : String(err)}`, kind: 'error' })
-    } finally {
       setBusy(false)
     }
   }

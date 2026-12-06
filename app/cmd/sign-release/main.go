@@ -101,7 +101,8 @@ func (s *stringList) Set(v string) error {
 	return nil
 }
 
-func generateKeypair(dir string) error {	if err := os.MkdirAll(dir, 0o755); err != nil {
+func generateKeypair(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

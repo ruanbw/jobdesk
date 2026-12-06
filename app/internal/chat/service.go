@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"jobdesk/internal/atomicfile"
 	"github.com/google/uuid"
 	"github.com/pkg/browser"
 	"golang.org/x/sync/singleflight"
+	"jobdesk/internal/atomicfile"
 
 	"jobdesk/internal/appcfg"
 	"jobdesk/internal/piagent"
@@ -50,6 +50,9 @@ type Service struct {
 	store       *store.Store
 	focusedJobs map[string]string
 	clients     map[string]*piagent.Client
+	// busy 标记哪些会话正在跑（从发消息到 agent_end）。自动重启前用它
+	// 判断“现在切会不会把用户正在看的回复切断”。
+	busy map[string]bool
 	// 每个会话最近一次活动时间（发消息、收事件），用于回收闲置的 pi 子进程。
 	// 每「看一眼」的会话都会拉起一个常驻子进程，不回收的话托盘应用会持续累积。
 	lastActive map[string]time.Time
@@ -73,6 +76,7 @@ func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, a
 		emit:        emit,
 		focusedJobs: map[string]string{},
 		clients:     map[string]*piagent.Client{},
+		busy:        map[string]bool{},
 		lastActive:  map[string]time.Time{},
 		stopSweep:   make(chan struct{}),
 	}
@@ -277,6 +281,8 @@ func (s *Service) Send(id, text string) error {
 	if err := client.Prompt(text); err != nil {
 		return err
 	}
+	// 先标忙再放行：restart 的闸门如果恰好在这个缝隙里看，要能看见这次请求。
+	s.setBusy(id, true)
 	s.touchClient(id)
 
 	s.notify("chat:sessions", nil)
@@ -299,8 +305,42 @@ func (s *Service) stop(id string) {
 	client := s.clients[id]
 	delete(s.clients, id)
 	s.mu.Unlock()
+	s.setBusy(id, false)
 	if client != nil {
 		_ = client.Close()
+	}
+}
+
+// setBusy 记录/清除一个会话的“在跑”状态。
+func (s *Service) setBusy(id string, busy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if busy {
+		s.busy[id] = true
+		return
+	}
+	delete(s.busy, id)
+}
+
+// Busy 报告是否有会话正在跑（发出去还没收到 agent_end）。
+// 自动更新重启前要看一眼：正在流式输出的回复会被重启切断。
+func (s *Service) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.busy) > 0
+}
+
+// noteEvent 根据 pi 的事件类型维护“在跑”标记。
+//
+// 以 agent_start 开始、agent_end 结束，而不是每轮 turn_end：pi 在自动重试、
+// overflow recovery、steering 时中间不会有真正结束，只有最后一次 agent_end
+// 才是这个会话真的答完了（前端 Chat.tsx 用的是同一对事件）。
+func (s *Service) noteEvent(id, eventType string) {
+	switch eventType {
+	case "agent_start", "turn_start":
+		s.setBusy(id, true)
+	case "agent_end":
+		s.setBusy(id, false)
 	}
 }
 
@@ -392,9 +432,11 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
 		OnEvent: func(event piagent.Event) {
 			s.touchClient(id)
+			s.noteEvent(id, event.Type)
 			s.notify("chat:event", map[string]any{"conversationId": id, "type": event.Type, "raw": json.RawMessage(event.Raw)})
 		},
 		OnExit: func(err error) {
+			s.setBusy(id, false)
 			s.notify("chat:event", map[string]any{"conversationId": id, "type": "process_exit", "error": errString(err)})
 			s.mu.Lock()
 			*exited = true

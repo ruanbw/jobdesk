@@ -47,3 +47,8 @@ app/sign-release
 
 # pi agent 的本地任务输出（bg_run 日志等），不进仓库
 .pi/tasks
+
+# 页面设计工具的本地决策、截图与检查缓存
+.taste-skill
+.impeccable/decision-surface.json
+.impeccable/surface-product.md

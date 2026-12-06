@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-buttons="pill">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <title>JobDesk 求职台：BOSS 直聘求职工作台</title>
+  <meta name="description" content="JobDesk 把岗位匹配、打招呼语、聊天回复与投递进度收进浏览器扩展和桌面端，共用一份本地数据。">
+  <meta name="theme-color" content="#f7f9f8">
+  <meta property="og:title" content="JobDesk 求职台：BOSS 直聘求职工作台">
+  <meta property="og:description" content="一个岗位，一条完整记录。浏览器扩展与桌面端共用本地岗位、简历和投递进度。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="share.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2306525c'/%3E%3Cpath d='M37 15v24c0 7-5 11-11 11-5 0-8-3-8-7' fill='none' stroke='%235eead4' stroke-width='7' stroke-linecap='round'/%3E%3Cpath d='M43 10c1 4 2 5 6 6-4 1-5 2-6 6-1-4-2-5-6-6 4-1 5-2 6-6' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Urbanist:wght@400;500;600&display=swap" rel="stylesheet">
+  <!-- Canonical URL will be added when a public product-site domain is confirmed. -->
+  <style>
+    :root {
+      --paper: #f7f9f8;
+      --surface: #ebf0ee;
+      --ink: #06525c;
+      --muted: #2f737d;
+      --accent: #0d9488;
+      --accent-hover: #0f766e;
+      --white: #ffffff;
+      --line: rgba(6, 82, 92, .14);
+      --line-soft: rgba(6, 82, 92, .08);
+      --shadow-sheet: 0 1px 2px rgba(6, 40, 45, .04), 0 16px 48px rgba(6, 60, 66, .09);
+      --font: "Urbanist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: "DM Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      --gut: 80px;
+      --nav: 72px;
+      --radius: 18px;
+      --ease: cubic-bezier(.2, .8, .2, 1);
+      --enter: cubic-bezier(.22, 1, .36, 1);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: auto; scroll-padding-top: var(--nav); }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font); font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+    body.menu-open { overflow: hidden; }
+    ::selection { background: rgba(13, 148, 136, .18); color: var(--ink); }
+    a { color: inherit; text-decoration: none; }
+    button, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    svg { display: block; }
+    .wrap { width: min(calc(100% - var(--gut) * 2), 1280px); margin-inline: auto; }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+    .demo-tag { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+    .demo-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; box-shadow: 0 0 0 2px var(--paper); }
+    .skip-link { position: fixed; top: 10px; left: 80px; z-index: 100; transform: translateY(-160%); padding: 10px 16px; background: var(--ink); color: var(--white); border-radius: 8px; }
+    .skip-link:focus { transform: translateY(0); }
+    .btn { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 25px; border: 1px solid transparent; border-radius: 999px; font-weight: 500; line-height: 1; transition: transform 150ms var(--ease), background 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease); }
+    .btn:hover { transform: translateY(-1px); }
+    .btn:active { transform: translateY(1px) scale(.985); }
+    .btn-primary { background: var(--ink); color: var(--paper); }
+    .btn-primary:hover { background: #084c55; }
+    .btn-secondary { border-color: var(--line); background: transparent; }
+    .btn-secondary:hover { border-color: rgba(6, 82, 92, .38); background: rgba(6, 82, 92, .04); }
+    .btn svg { width: 17px; height: 17px; transition: transform 150ms var(--ease); }
+    .btn:hover svg { transform: translateX(3px); }
+    .text-link { display: inline-flex; align-items: center; min-height: 44px; background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 100%; background-size: 0 1px; transition: background-size 150ms var(--ease), color 150ms var(--ease); }
+    .text-link:hover { color: var(--accent-hover); background-size: 100% 1px; }
+
+    /* Navigation */
+    .nav { position: fixed; inset: 0 0 auto; z-index: 30; height: var(--nav); background: var(--paper); border-bottom: 1px solid var(--line-soft); }
+    .nav .wrap { height: 100%; display: flex; align-items: center; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; min-height: 44px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+    .brand svg { width: 36px; height: 36px; }
+    .brand small { margin-left: 1px; color: var(--muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+    .nav-links { margin-left: auto; display: flex; align-items: center; gap: 29px; }
+    .nav-links > a:not(.btn) { position: relative; display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); font-size: 15px; }
+    .nav-links > a:not(.btn)::after { content: ""; position: absolute; left: 0; right: 100%; bottom: 6px; height: 1px; background: currentColor; transition: right 150ms var(--ease); }
+    .nav-links > a:not(.btn):hover { color: var(--ink); }
+    .nav-links > a:not(.btn):hover::after { right: 0; }
+    .nav .btn { margin-left: 10px; min-height: 44px; padding-inline: 22px; }
+    .menu-toggle { display: none; width: 44px; height: 44px; margin-left: 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; align-items: center; justify-content: center; }
+    .menu-toggle svg { width: 19px; height: 19px; }
+    .mobile-menu { display: none; }
+
+    /* Shared sections */
+    main > section { position: relative; min-height: 100svh; padding: 120px 0 72px; }
+    .section-head { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; align-items: end; margin-bottom: 48px; }
+    .section-head h2 { grid-column: span 6; }
+    .section-head h2 { max-width: 690px; font-size: clamp(34px, 3.3vw, 48px); line-height: 1.12; letter-spacing: -.035em; font-weight: 500; text-wrap: balance; }
+    .section-head p { grid-column: 7 / span 6; max-width: 460px; color: var(--muted); font-size: 17px; line-height: 1.75; }
+    .section-head .demo-tag { margin-bottom: 7px; }
+
+    /* Hero: software / triptych, teal-on-paper, Urbanist, iris-opens later, pill buttons */
+    .hero { height: 100svh; min-height: 780px; padding: calc(var(--nav) + 48px) 0 64px !important; overflow: hidden; }
+    .hero .wrap { position: relative; height: 100%; }
+    .hero-text { position: relative; height: 100%; }
+    .hero-visual { display: contents; }
+    .hero-copy { position: absolute; left: 0; top: 50%; width: 302px; transform: translateY(-51%); }
+    .hero h1 { font-size: 52px; line-height: 1.05; letter-spacing: -.04em; font-weight: 500; }
+    .hero h1 .line { display: block; overflow: hidden; padding-bottom: .06em; margin-bottom: -.06em; }
+    .hero h1 .line > span { display: block; animation: hero-line 700ms var(--enter) both; }
+    .hero h1 .line:nth-child(2) > span { animation-delay: 90ms; }
+    .hero-lead { margin-top: 24px; max-width: 290px; color: var(--muted); font-size: 17px; line-height: 1.8; animation: hero-rest 520ms 400ms var(--enter) both; }
+    .hero-collage { position: absolute; left: 326px; top: 0; width: 628px; height: 716px; animation: collage-in 900ms 120ms var(--enter) both; }
+    .hero-set { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity 700ms var(--ease), visibility 700ms; }
+    .hero-set.is-on { opacity: 1; visibility: visible; }
+    .piece { position: absolute; background: var(--white); border: 1px solid var(--line-soft); border-radius: 16px; box-shadow: var(--shadow-sheet); overflow: hidden; }
+    .piece h2, .piece h3 { font-weight: 500; }
+    .hero-job { left: 0; top: 0; width: 300px; height: 288px; padding: 24px; }
+    .ui-job-title { margin: 18px 0 4px; font-size: 24px; line-height: 1.25; letter-spacing: -.02em; font-weight: 500; }
+    .salary { color: var(--accent-hover); font-size: 18px; font-weight: 500; }
+    .ui-meta { color: var(--muted); font-size: 12px; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
+    .tag { display: inline-flex; align-items: center; min-height: 25px; padding: 3px 9px; border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; }
+    .match-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 19px; padding-top: 16px; border-top: 1px solid var(--line-soft); font-size: 13px; }
+    .match-line strong { font-weight: 500; color: var(--accent-hover); }
+    .hero-stages { right: 0; top: 90px; width: 324px; height: 350px; padding: 23px; }
+    .piece-title { font-size: 16px; font-weight: 500; }
+    .stage-mini { display: flex; align-items: center; gap: 12px; margin-top: 21px; font-size: 13px; }
+    .stage-mini .stage-dot { display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 auto; border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 11px; }
+    .stage-mini.done .stage-dot, .stage-mini.now .stage-dot { background: var(--ink); color: var(--white); }
+    .stage-mini.now { color: var(--accent-hover); font-weight: 500; }
+    .stage-mini.now .stage-dot { background: var(--accent-hover); }
+    .stage-note { margin-top: 22px; padding: 12px; border-radius: 9px; background: var(--paper); color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .hero-board { left: 74px; bottom: 0; width: 474px; height: 268px; padding: 22px; }
+    .mini-columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
+    .mini-column { min-height: 172px; padding: 10px; border-radius: 9px; background: var(--paper); }
+    .mini-column > b { font-size: 11px; font-weight: 500; }
+    .mini-job { margin-top: 10px; padding: 10px 8px; border: 1px solid var(--line-soft); border-radius: 7px; background: var(--white); font-size: 11px; line-height: 1.5; }
+    .mini-job span { display: block; margin-top: 4px; color: var(--accent-hover); }
+    .hero-action { position: absolute; right: 0; top: 50%; width: 206px; transform: translateY(-50%); }
+    .hero-action .btn { width: 100%; min-height: 64px; font-size: 18px; }
+    .hero-action p { margin-top: 18px; color: var(--muted); font-size: 14px; line-height: 1.75; text-align: center; }
+    .hero-fact { position: absolute; left: 0; bottom: 4px; color: var(--muted); font-size: 13px; animation: hero-rest 520ms 520ms var(--enter) both; }
+    .loop-pause { position: absolute; z-index: 4; right: 12px; bottom: 12px; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--ink); box-shadow: 0 4px 12px rgba(6, 82, 92, .08); }
+    .loop-pause svg { width: 14px; height: 14px; }
+    .loop-pause .play-icon { display: none; }
+    .loop-pause[aria-pressed="true"] .pause-icon { display: none; }
+    .loop-pause[aria-pressed="true"] .play-icon { display: block; }
+    .greeting-piece { left: 0; top: 0; width: 300px; height: 336px; padding: 24px; }
+    .tone-row { display: flex; gap: 7px; margin-top: 18px; }
+    .tone { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; }
+    .tone.active { border-color: var(--ink); background: var(--ink); color: var(--white); }
+    .greeting-copy { margin-top: 20px; color: #255c64; font-size: 14px; line-height: 1.85; }
+    .ui-button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); font-size: 12px; }
+    .ui-button.primary { border-color: var(--ink); background: var(--ink); color: var(--white); }
+    .chat-piece { right: 0; top: 74px; width: 324px; height: 378px; padding: 24px; }
+    .bubble { max-width: 90%; margin-top: 15px; padding: 12px 14px; border-radius: 12px; background: var(--surface); color: #255c64; font-size: 13px; line-height: 1.7; }
+    .bubble.me { margin-left: auto; background: var(--ink); color: var(--white); }
+    .chat-hint { margin-top: 20px; padding-top: 15px; border-top: 1px solid var(--line-soft); color: var(--accent-hover); font-size: 12px; }
+    .sync-piece { left: 98px; bottom: 0; width: 424px; height: 240px; padding: 24px; }
+    .sync-flow { display: flex; align-items: center; gap: 10px; margin-top: 30px; }
+    .sync-node { flex: 1; padding: 14px 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; text-align: center; }
+    .sync-arrow { width: 18px; height: 1px; background: var(--line); }
+    .sync-piece p { margin-top: 22px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    @keyframes hero-line { from { transform: translateY(105%); } to { transform: translateY(0); } }
+    @keyframes hero-rest { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes collage-in { from { transform: scale(.98); } to { transform: scale(1); } }
+
+    /* Product app frame */
+    .app-frame { height: 600px; display: grid; grid-template-columns: 218px minmax(0, 1fr) 236px; grid-template-rows: 49px minmax(0, 1fr); border: 1px solid var(--line); border-radius: var(--radius); background: var(--white); box-shadow: 0 22px 70px rgba(6, 82, 92, .08); overflow: hidden; }
+    .app-topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 18px; border-bottom: 1px solid var(--line-soft); background: #fbfcfc; }
+    .window-dots { display: flex; gap: 6px; }
+    .window-dots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(6, 82, 92, .18); }
+    .app-topbar strong { font-size: 13px; font-weight: 500; }
+    .app-topbar .demo-tag { margin-left: auto; }
+    .job-list { padding: 16px 12px; border-right: 1px solid var(--line-soft); background: #f4f7f6; }
+    .pane-label { padding: 0 8px 12px; color: var(--muted); font-size: 12px; font-weight: 500; }
+    .job-list-item { display: block; width: 100%; padding: 13px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; text-align: left; }
+    .job-list-item + .job-list-item { margin-top: 5px; }
+    .job-list-item.active { border-color: var(--line); background: var(--white); box-shadow: 0 2px 8px rgba(6, 82, 92, .04); }
+    .job-list-item strong { display: block; font-size: 13px; font-weight: 500; }
+    .job-list-item span { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+    .job-list-item small { display: block; margin-top: 9px; color: var(--accent-hover); font-size: 11px; }
+    .job-detail { min-width: 0; padding: 25px 28px; overflow: hidden; }
+    .job-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+    .ui-detail-title { font-size: 23px; line-height: 1.25; font-weight: 500; letter-spacing: -.02em; }
+    .job-company { margin-top: 5px; color: var(--muted); font-size: 13px; }
+    .job-detail > .tag-row { margin-top: 13px; }
+    .assessment { display: flex; gap: 18px; margin-top: 22px; padding: 15px 17px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--paper); }
+    .assessment strong { flex: 0 0 auto; color: var(--accent-hover); font-size: 13px; font-weight: 500; }
+    .assessment p { color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .greeting-block { margin-top: 24px; }
+    .greeting-block-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .greeting-title { font-size: 14px; font-weight: 500; }
+    .greeting-text { margin-top: 14px; color: #255c64; font-size: 14px; line-height: 1.9; }
+    .greeting-actions { display: flex; align-items: center; gap: 8px; margin-top: 15px; }
+    .copy-status { margin-left: auto; color: var(--accent-hover); font-size: 12px; }
+    .record-panel { padding: 23px 18px; border-left: 1px solid var(--line-soft); background: #fbfcfc; }
+    .record-title { font-size: 14px; font-weight: 500; }
+    .record-stage { position: relative; margin-top: 23px; }
+    .record-stage::before { content: ""; position: absolute; left: 12px; top: 14px; bottom: 14px; width: 1px; background: var(--line); }
+    .record-step { position: relative; display: flex; align-items: center; gap: 12px; min-height: 45px; color: var(--muted); font-size: 12px; }
+    .record-step i { position: relative; z-index: 1; display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--line); border-radius: 50%; background: #fbfcfc; font-style: normal; font-size: 10px; }
+    .record-step.done, .record-step.current { color: var(--ink); font-weight: 500; }
+    .record-step.done i { border-color: var(--ink); background: var(--ink); color: var(--white); }
+    .record-step.current i { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--white); }
+    .stage-control-label { margin-top: 20px; color: var(--muted); font-size: 11px; }
+    .stage-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+    .stage-control { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--white); color: var(--muted); font-size: 11px; }
+    .stage-control[aria-checked="true"] { border-color: var(--ink); background: var(--ink); color: var(--white); }
+    .record-note { margin-top: 19px; padding-top: 16px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 11px; line-height: 1.75; }
+
+    /* Dealt scroll moment: iris-opens */
+    .journey-section { height: 100svh; min-height: 760px; background: var(--surface); overflow: hidden; }
+    .journey-section .wrap { height: 100%; }
+    .iris-panel { position: relative; height: 100%; min-height: 568px; display: flex; flex-direction: column; justify-content: center; padding: 0; overflow: hidden; }
+    .iris-panel h2 { max-width: 820px; font-size: clamp(34px, 3.3vw, 48px); line-height: 1.12; letter-spacing: -.035em; font-weight: 500; text-wrap: balance; }
+    .iris-panel > p { max-width: 650px; margin-top: 32px; color: var(--muted); font-size: 18px; line-height: 1.8; }
+    .journey-rail { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 88px; }
+    .journey-rail::after { content: ""; position: absolute; left: 24px; right: 24px; top: 18px; height: 1px; background: var(--accent-hover); transform: scaleX(var(--journey-progress, 1)); transform-origin: left center; }
+    .journey-stop { position: relative; padding-right: 34px; }
+    .journey-stop i { position: relative; z-index: 1; display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--muted); font-style: normal; font-size: 12px; }
+    .journey-stop.current i { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--white); }
+    .journey-stop h3 { margin-top: 20px; font-size: 19px; font-weight: 500; }
+    .journey-stop p { max-width: 210px; margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.75; }
+    .iris-cover, .iris-ring { display: none; }
+
+    .journey-record { display: flex; align-items: center; justify-content: space-between; gap: 30px; margin-top: 72px; padding: 36px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .journey-record p { margin-top: 10px; color: var(--muted); font-size: 15px; line-height: 1.75; }
+    .journey-record-stage { flex: 0 0 auto; padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 13px; }
+
+    /* Board */
+    .board-shell { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .board-toolbar { display: flex; align-items: center; gap: 20px; min-height: 62px; }
+    .board-toolbar strong { font-size: 14px; font-weight: 500; }
+    .board-toolbar .demo-tag { margin-left: auto; }
+    .funnel { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; padding: 8px 0 25px; }
+    .funnel-item { padding: 0 20px; border-right: 1px solid var(--line-soft); }
+    .funnel-item:first-child { padding-left: 0; }
+    .funnel-item:last-child { border-right: 0; }
+    .funnel-item span { display: block; color: var(--muted); font-size: 12px; }
+    .funnel-item strong { display: block; margin-top: 3px; font-size: 28px; line-height: 1.25; font-weight: 500; letter-spacing: -.03em; }
+    .funnel-track { height: 5px; margin-top: 12px; border-radius: 99px; background: var(--surface); overflow: hidden; }
+    .funnel-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .kanban { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 0 0 28px; }
+    .kanban-column { min-height: 330px; padding: 14px 11px; border-radius: 12px; background: var(--surface); }
+    .kanban-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 12px; font-size: 13px; font-weight: 500; }
+    .kanban-head span { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 99px; background: rgba(255, 255, 255, .65); color: var(--muted); font-size: 11px; }
+    .kanban-job { padding: 15px 13px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--white); box-shadow: 0 2px 7px rgba(6, 82, 92, .03); }
+    .kanban-job + .kanban-job { margin-top: 9px; }
+    .kanban-job strong { display: block; font-size: 13px; font-weight: 500; }
+    .kanban-job p { margin-top: 4px; color: var(--muted); font-size: 11px; }
+    .kanban-job footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 13px; color: var(--muted); font-size: 10px; }
+    .job-badge { padding: 3px 7px; border-radius: 5px; background: rgba(13, 148, 136, .1); color: var(--accent-hover); }
+
+    /* Local data */
+    .local-section { background: var(--surface); }
+    .local-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; align-items: start; }
+    .local-copy { grid-column: span 5; }
+    .data-diagram { grid-column: 7 / span 6; }
+    .local-copy h2 { font-size: clamp(36px, 3.3vw, 48px); line-height: 1.12; letter-spacing: -.035em; font-weight: 500; }
+    .local-copy > p { margin-top: 24px; color: var(--muted); font-size: 17px; line-height: 1.85; }
+    .local-facts { margin-top: 42px; }
+    .local-fact { padding: 19px 0; border-bottom: 1px solid var(--line); }
+    .local-fact:first-child { border-top: 1px solid var(--line); }
+    .local-fact dt { font-size: 14px; font-weight: 500; }
+    .local-fact dd { margin-top: 6px; color: var(--muted); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+    .data-diagram { position: relative; min-height: 566px; padding: 36px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+    .diagram-title { font-size: 16px; font-weight: 500; }
+    .data-map { position: relative; height: 300px; margin-top: 25px; }
+    .data-node { position: absolute; display: flex; flex-direction: column; justify-content: center; width: 190px; min-height: 106px; padding: 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--white); }
+    .data-node strong { font-size: 14px; font-weight: 500; }
+    .data-node span { margin-top: 5px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .data-node.browser { left: 0; top: 0; }
+    .data-node.desktop { right: 0; top: 0; }
+    .data-node.database { left: 50%; bottom: 0; transform: translateX(-50%); border-color: var(--ink); background: var(--ink); color: var(--white); }
+    .data-node.database span { color: #c1d0d2; }
+    .data-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .data-lines path { fill: none; stroke: rgba(6, 82, 92, .3); stroke-width: 1.2; }
+    .data-lines circle { fill: var(--accent); }
+    .model-note { margin-top: 25px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.8; }
+    .model-note strong { color: var(--ink); font-weight: 500; }
+
+    /* FAQ */
+    .faq-list { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; }
+    .faq-item { grid-column: span 6; }
+    .faq-item { padding: 26px 0 28px; border-bottom: 1px solid var(--line); }
+    .faq-item h3 { display: flex; align-items: center; gap: 12px; font-size: 19px; line-height: 1.45; font-weight: 500; }
+    .faq-icon { width: 24px; height: 24px; flex: 0 0 auto; color: var(--accent-hover); }
+    .faq-item p { max-width: 540px; margin-top: 11px; color: var(--muted); font-size: 15px; line-height: 1.85; }
+
+    /* Closing */
+    .closing { height: 100svh; min-height: 760px; padding: 120px 0 72px; background: var(--ink); color: var(--paper); }
+    .close-main { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .footer-bottom { display: block; }
+    .closing .wrap { min-height: calc(100svh - 192px); display: flex; flex-direction: column; }
+    .close-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 48px; }
+    .close-row h2 { max-width: 900px; font-size: clamp(44px, 4.8vw, 68px); line-height: 1.05; letter-spacing: -.04em; font-weight: 500; }
+    .close-row p { max-width: 620px; margin-top: 22px; color: #c1d0d2; font-size: 18px; }
+    .close-row .btn { flex: 0 0 auto; min-width: 190px; min-height: 60px; background: var(--paper); color: var(--ink); font-size: 17px; }
+    .close-row .btn:hover { background: #e6efec; }
+    .close-word { margin-top: auto; padding-top: 72px; color: var(--paper); font-size: clamp(100px, 14.5vw, 205px); line-height: .86; letter-spacing: -.065em; font-weight: 500; white-space: nowrap; }
+    .footer-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 48px; margin-top: 48px; padding-top: 28px; }
+    .footer-brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 500; }
+    .footer-brand svg { width: 30px; height: 30px; }
+    .footer-brand p { margin-top: 8px; color: #c1d0d2; font-size: 13px; font-weight: 400; }
+    .footer-heading { color: #c1d0d2; font-size: 13px; font-weight: 400; }
+    .footer-col a { display: inline-flex; align-items: center; min-height: 36px; margin-top: 5px; font-size: 14px; }
+    .footer-col a:hover { text-decoration: underline; text-underline-offset: 4px; }
+    .legal { display: flex; align-items: center; justify-content: space-between; gap: 30px; margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(247, 249, 248, .13); color: #c1d0d2; font-size: 12px; }
+
+    @media (max-width: 1279px) {
+      :root { --gut: 48px; }
+      .nav-links { gap: 18px; }
+      .hero { height: 100svh; min-height: 100svh; }
+      .hero-text { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; }
+      .hero-copy { position: relative; top: auto; width: auto; transform: none; align-self: center; }
+      .hero-visual { display: block; position: relative; grid-column: 1 / -1; grid-row: 2; width: 100%; height: 586px; }
+      .hero-collage { position: absolute; left: 50%; top: 0; width: 628px; max-width: none; height: 716px; margin: 0; transform: translateX(-50%) scale(.82); transform-origin: top center; animation: none; }
+      .hero-action { position: relative; right: auto; top: auto; width: auto; transform: none; align-self: center; }
+      .hero-action p { text-align: left; }
+      .hero-fact { display: none; }
+      .app-frame { grid-template-columns: 190px minmax(0, 1fr); }
+      .record-panel { display: none; }
+      .local-grid { gap: 24px; }
+      .data-diagram { padding: 26px; }
+      .data-node { width: 165px; }
+    }
+    @media (min-width: 900px) and (max-width: 1279px) and (max-height: 950px) {
+      .hero { padding: 96px 0 24px !important; }
+      .hero-text { gap: 16px; }
+      .hero h1 { font-size: 44px; }
+      .hero-lead { margin-top: 16px; font-size: 15px; }
+      .hero-visual { height: 430px; }
+      .hero-collage { transform: translateX(-50%) scale(.60); }
+      .hero-action .btn { min-height: 54px; font-size: 16px; }
+      .hero-action p { margin-top: 12px; font-size: 13px; }
+    }
+    @media (max-width: 1023px) {
+      .nav-links > a:not(.btn) { display: none; }
+      .nav-links { margin-left: auto; }
+      .menu-toggle { display: inline-flex; }
+      .mobile-menu { position: fixed; inset: var(--nav) 0 0; z-index: 29; padding: 30px var(--gut); background: var(--paper); }
+      .mobile-menu.is-open { display: flex; flex-direction: column; }
+      .mobile-menu a:not(.btn) { display: flex; align-items: center; min-height: 58px; border-bottom: 1px solid var(--line); font-size: 23px; }
+      .mobile-menu .btn { margin-top: 28px; }
+      .mobile-menu p { margin-top: auto; color: var(--muted); font-size: 14px; }
+      .section-head { display: block; }
+      .section-head h2, .section-head p { grid-column: auto; }
+      .faq-list { grid-template-columns: 1fr; }
+      .section-head p { margin-top: 18px; }
+      .app-frame { height: 650px; grid-template-columns: 190px minmax(0, 1fr); }
+      .journey-rail { margin-top: 54px; }
+      .journey-stop { padding-right: 18px; }
+      .kanban { grid-template-columns: repeat(3, 1fr); }
+      .kanban-column:nth-child(4), .kanban-column:nth-child(5) { min-height: 230px; }
+      .local-grid { grid-template-columns: 1fr; }
+      .local-copy, .data-diagram { grid-column: 1 / -1; }
+      .data-diagram { min-height: 540px; }
+      .close-row { align-items: flex-start; flex-direction: column; }
+      .close-word { margin-top: 80px; }
+    }
+    @media (max-width: 767px) {
+      :root { --gut: 24px; --nav: 64px; }
+      .brand small { display: none; }
+      .nav .btn, .nav-links { display: none; }
+      .menu-toggle { margin-left: auto; }
+      main > section { min-height: 100svh; height: auto; padding: 96px 0 56px; }
+      .section-head { margin-bottom: 32px; }
+      .section-head h2 { font-size: 34px; }
+      .section-head p { font-size: 16px; }
+      .hero { height: auto; min-height: 100svh; padding: 104px 0 28px !important; overflow: hidden; }
+      .hero .wrap { height: auto; }
+      .hero-text { display: flex; flex-direction: column; height: auto; gap: 0; }
+      .hero-copy { width: 100%; }
+      .hero h1 { font-size: 42px; line-height: 1.06; }
+      .hero-lead { max-width: 340px; margin-top: 18px; font-size: 16px; }
+      .hero-action { order: 2; width: 100%; margin-top: 26px; }
+      .hero-action .btn { width: 100%; min-height: 54px; margin-left: 0; font-size: 16px; }
+      .hero-action p { margin-top: 12px; text-align: left; font-size: 13px; }
+      .hero-visual { order: 3; display: block; position: relative; width: 100%; height: calc((100vw - 48px) * 1.14013); margin-top: 20px; }
+      .hero-collage { position: absolute; left: 0; top: 0; width: 628px; max-width: none; height: 716px; margin: 0; transform: scale(calc((100vw - 48px) / 628px)); transform-origin: top left; }
+      .hero-set--b { display: none; }
+      .hero-set--a { opacity: 1 !important; visibility: visible !important; }
+      .loop-pause { display: none; }
+      .app-frame { height: auto; min-height: 660px; display: grid; grid-template-columns: 1fr; grid-template-rows: 49px 1fr; }
+      #workflow { padding-top: 80px; }
+      #workflow .app-frame { min-height: 520px; }
+      .job-list { display: none; }
+      .job-list .pane-label { display: none; }
+      .job-list-item { flex: 1; min-width: 0; padding: 10px; }
+      .job-list-item + .job-list-item { margin-top: 0; }
+      .job-list-item strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .job-list-item span, .job-list-item small { display: none; }
+      .job-detail { padding: 22px 18px; }
+      .job-detail-head { display: block; }
+      .job-detail-head .salary { display: block; margin-top: 8px; }
+      .assessment { display: block; }
+      .assessment p { margin-top: 6px; }
+      .greeting-actions { flex-wrap: wrap; }
+      .copy-status { width: 100%; margin-left: 0; }
+      .journey-section { min-height: 100svh; padding-top: 80px; }
+      .iris-panel { min-height: 0; padding: 0; justify-content: flex-start; }
+      .iris-panel h2 { font-size: 34px; }
+      .iris-panel > p { margin-top: 18px; font-size: 16px; }
+      .journey-rail { display: block; margin-top: 28px; }
+      .journey-rail::before { left: 18px; right: auto; top: 18px; bottom: 24px; width: 1px; height: auto; }
+      .journey-stop { display: grid; grid-template-columns: 38px 1fr; column-gap: 16px; padding: 0 0 24px; }
+      .journey-stop i { grid-row: 1 / 3; }
+      .journey-stop h3 { margin-top: 0; font-size: 19px; }
+      .journey-stop p { max-width: none; margin-top: 3px; font-size: 13px; }
+      .funnel { grid-template-columns: repeat(3, 1fr); row-gap: 22px; }
+      .funnel-item:nth-child(3) { border-right: 0; }
+      .funnel-item:nth-child(4) { padding-left: 0; }
+      .funnel-item strong { font-size: 25px; }
+      .kanban { grid-template-columns: 1fr; gap: 9px; }
+      #board { height: auto; min-height: calc(2 * 100svh); }
+      .kanban-column { min-height: auto; padding: 11px 8px; }
+      .kanban-column:last-child { grid-column: auto; min-height: auto; }
+      .kanban-job { padding: 12px 10px; }
+      .local-copy h2 { font-size: 36px; }
+      .local-grid { gap: 38px; }
+      .local-facts { margin-top: 30px; }
+      .data-diagram { min-height: 610px; padding: 24px 18px; }
+      .data-map { height: 390px; }
+      .data-node { width: 156px; padding: 14px; }
+      .data-node.browser { left: 0; }
+      .data-node.desktop { right: 0; top: 115px; }
+      .data-node.database { bottom: 0; }
+      .data-lines { display: none; }
+      .data-map::before { content: ""; position: absolute; left: 50%; top: 92px; bottom: 98px; width: 1px; background: var(--line); }
+      .faq-list { grid-template-columns: 1fr; }
+      #faq { padding-top: 88px; }
+      .journey-record { margin-top: 32px; }
+      .faq-item { padding: 22px 0; }
+      .closing { height: auto; min-height: 100svh; padding: 96px 0 28px; }
+      .closing .wrap { min-height: calc(100svh - 124px); }
+      .close-row { gap: 30px; }
+      .close-row h2 { font-size: 46px; }
+      .close-row p { font-size: 16px; }
+      .close-row .btn { width: 100%; }
+      .close-word { margin-top: 80px; padding-top: 0; font-size: 25vw; }
+      .footer-grid { grid-template-columns: 1.5fr 1fr; gap: 32px; margin-top: 44px; }
+      .footer-grid > :first-child { grid-column: 1 / -1; }
+      .footer-brand { min-height: 44px; }
+      .footer-col a { min-height: 44px; }
+      .legal { align-items: flex-start; flex-direction: column; gap: 8px; }
+    }
+    @media (min-width: 360px) and (max-width: 767px) {
+      #board { height: calc(2 * 100svh); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+      .hero-set--b { display: none; }
+      .hero-set--a { opacity: 1; visibility: visible; }
+      .loop-pause, .iris-cover, .iris-ring { display: none; }
+    }
+  </style>
+  <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+</head>
+<body>
+  <!-- software · teal-on-paper / Urbanist · triptych hero · nav-mega simplified without empty panels · surface-pairs · close-word · pill · client wordmark · iris-opens moment -->
+  <header class="nav">
+    <div class="wrap">
+      <a class="skip-link" href="#top" aria-label="Skip to content（跳到主要内容）">跳到主要内容</a>
+      <a class="brand" href="#top" aria-label="JobDesk 首页">
+        <svg viewBox="0 0 1024 1024" aria-hidden="true"><defs><linearGradient id="nav-bg" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse"><stop stop-color="#102329"/><stop offset="1" stop-color="#081317"/></linearGradient><linearGradient id="nav-j" x1="500" y1="194" x2="500" y2="830" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset=".55" stop-color="#eafbf7"/><stop offset="1" stop-color="#0d9488"/></linearGradient></defs><rect x="64" y="64" width="896" height="896" rx="208" fill="url(#nav-bg)"/><path d="M656 260V578C656 690 582 764 486 764C400 764 348 712 348 644" fill="none" stroke="url(#nav-j)" stroke-width="132" stroke-linecap="round"/><path d="M666 208C672 256 690 274 740 282C690 290 672 308 666 356C660 308 642 290 592 282C642 274 660 256 666 208Z" fill="#5eead4" transform="translate(828 246) scale(.72) translate(-666 -282)"/></svg>
+        <span>JobDesk</span><small>求职台</small>
+      </a>
+      <nav class="nav-links" aria-label="页面导航">
+        <a href="#workflow">岗位记录</a>
+        <a href="#journey">投递流程</a>
+        <a href="#board">进度看板</a>
+        <a href="#local">本地数据</a>
+        <a href="#faq">常见问题</a>
+        <a class="btn btn-primary" href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">获取 JobDesk</a>
+      </nav>
+      <button class="menu-toggle" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="mobile-menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+  </header>
+  <nav class="mobile-menu" id="mobile-menu" aria-label="移动端导航">
+    <a href="#workflow">岗位记录</a><a href="#journey">投递流程</a><a href="#board">进度看板</a><a href="#local">本地数据</a><a href="#faq">常见问题</a>
+    <a class="btn btn-primary" href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">获取 JobDesk</a>
+    <p>浏览器扩展与桌面端，共用一份本地数据。</p>
+  </nav>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title" data-enter>
+      <div class="wrap">
+        <div class="hero-text">
+        <div class="hero-copy">
+          <h1 id="hero-title"><span class="line"><span>BOSS 直聘</span></span><span class="line"><span>求职工作台</span></span></h1>
+          <p class="hero-lead">从岗位匹配、打招呼语，到投递进度，把求职流程收进一个本地工作台。</p>
+        </div>
+
+        <div class="hero-visual">
+        <div class="hero-collage" aria-label="JobDesk 产品界面演示" data-ui data-visual>
+          <div class="hero-set hero-set--a is-on" aria-hidden="false">
+            <article class="piece hero-job">
+              <span class="demo-tag">岗位匹配评估 · 演示内容</span>
+              <p class="ui-job-title">高级前端工程师</p><span class="salary">25–35K</span>
+              <div class="tag-row"><span class="tag">React</span><span class="tag">TypeScript</span><span class="tag">数据可视化</span></div>
+              <div class="match-line"><strong>方向相关</strong><span>3 项经验可迁移</span></div>
+            </article>
+            <article class="piece hero-stages">
+              <p class="piece-title">这次投递进行到哪了</p>
+              <div class="stage-mini done"><span class="stage-dot">✓</span>收藏岗位</div>
+              <div class="stage-mini done"><span class="stage-dot">✓</span>发出打招呼语</div>
+              <div class="stage-mini now"><span class="stage-dot">3</span>等待 HR 回复</div>
+              <div class="stage-mini"><span class="stage-dot">4</span>安排面试</div>
+              <p class="stage-note">备注、沟通内容与阶段变化，跟着岗位一起保存。</p>
+            </article>
+            <article class="piece hero-board">
+              <p class="piece-title">投递进度看板 · 演示内容</p>
+              <div class="mini-columns">
+                <div class="mini-column"><b>待投递</b><div class="mini-job">前端工程师<span>高匹配</span></div></div>
+                <div class="mini-column"><b>已打招呼</b><div class="mini-job">产品设计师<span>昨天</span></div></div>
+                <div class="mini-column"><b>面试中</b><div class="mini-job">体验设计师<span>周三</span></div></div>
+              </div>
+            </article>
+          </div>
+          <div class="hero-set hero-set--b" aria-hidden="true">
+            <article class="piece greeting-piece">
+              <span class="demo-tag">打招呼语 · 演示内容</span>
+              <div class="tone-row"><span class="tone active">专业</span><span class="tone">积极</span><span class="tone">精炼</span><span class="tone">成果</span></div>
+              <p class="greeting-copy">您好，我在过往项目中负责过复杂数据看板的前端架构，与这个岗位的方向很契合。希望有机会进一步沟通。</p>
+              <span class="ui-button primary">填入沟通窗口</span>
+            </article>
+            <article class="piece chat-piece">
+              <span class="demo-tag">聊天智能回复 · 演示内容</span>
+              <div class="bubble">方便介绍一下你做过的数据可视化项目吗？</div>
+              <div class="bubble me">可以。我主要负责渲染性能优化与图表交互设计。</div>
+              <p class="chat-hint">结合简历与聊天上下文生成回复</p>
+            </article>
+            <article class="piece sync-piece">
+              <p class="piece-title">同一份本地数据</p>
+              <div class="sync-flow"><span class="sync-node">浏览器扩展</span><i class="sync-arrow"></i><span class="sync-node">SQLite</span><i class="sync-arrow"></i><span class="sync-node">桌面端</span></div>
+              <p>岗位、简历和进度保存在本机，模型平台与默认模型由你配置。</p>
+            </article>
+          </div>
+          <button class="loop-pause" type="button" aria-label="暂停产品界面轮换" aria-pressed="false">
+            <svg class="pause-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2" width="3" height="12" rx="1"/><rect x="10" y="2" width="3" height="12" rx="1"/></svg>
+            <svg class="play-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8a1 1 0 0 1 1.52-.85l8 5.2a1 1 0 0 1 0 1.7l-8 5.2A1 1 0 0 1 4 13.2Z"/></svg>
+          </button>
+        </div>
+        </div>
+
+        <div class="hero-action">
+          <a class="btn btn-primary" href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">获取 JobDesk<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10h11M11 6l4 4-4 4"/></svg></a>
+          <p>2 个交付形态，1 份本地数据。<br>浏览器扩展与桌面端协作。</p>
+        </div>
+        <p class="hero-fact">岗位 · 招呼 · 投递 · 面试 · Offer</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow" aria-labelledby="workflow-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="workflow-title">一个岗位，一条完整记录</h2>
+          <p>查看匹配依据、撰写打招呼语、更新求职阶段，都围绕同一个岗位完成，不必重新整理上下文。</p>
+        </div>
+        <div class="app-frame" role="group" aria-label="JobDesk 岗位记录界面，包含岗位列表、匹配评估、打招呼语与求职阶段" data-ui data-visual>
+          <div class="app-topbar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><strong>JobDesk · 岗位记录</strong><span class="demo-tag">演示内容</span></div>
+          <aside class="job-list" aria-label="演示岗位列表">
+            <p class="pane-label">最近浏览</p>
+            <div class="job-list-item active"><strong>高级前端工程师</strong><span>云川科技 · 杭州</span><small>方向相关</small></div>
+            <div class="job-list-item"><strong>前端开发工程师</strong><span>青梧网络 · 上海</span><small>待评估</small></div>
+            <div class="job-list-item"><strong>Web 应用工程师</strong><span>叙白信息 · 远程</span><small>已收藏</small></div>
+          </aside>
+          <div class="job-detail">
+            <div class="job-detail-head"><div><p class="ui-detail-title">高级前端工程师</p><p class="job-company">云川科技 · 杭州 · 3–5 年</p></div><span class="salary">25–35K</span></div>
+            <div class="tag-row"><span class="tag">React</span><span class="tag">TypeScript</span><span class="tag">数据可视化</span><span class="tag">工程化</span></div>
+            <div class="assessment"><strong>方向相关</strong><p>数据看板与组件化经验可迁移；建议补充大型实时图表的性能优化细节。</p></div>
+            <div class="greeting-block">
+              <div class="greeting-block-head"><p class="greeting-title">打招呼语</p><div class="tone-row" aria-hidden="true"><span class="tone active">专业</span><span class="tone">精炼</span><span class="tone">成果</span></div></div>
+              <p class="greeting-text" id="greeting-text">您好，我负责过复杂数据看板的前端架构与渲染性能优化，和岗位中的数据可视化方向很契合。希望有机会结合具体项目进一步沟通。</p>
+              <div class="greeting-actions"><button class="ui-button" type="button" id="copy-greeting">复制打招呼语</button><span class="ui-button primary">填入沟通窗口</span><span class="copy-status" id="copy-status" role="status"></span></div>
+            </div>
+          </div>
+          <aside class="record-panel">
+            <p class="record-title">求职进度</p>
+            <div class="record-stage" id="record-stage">
+              <div class="record-step" data-stage="saved"><i>1</i><span>待投递</span></div>
+              <div class="record-step current" data-stage="greeted"><i>2</i><span>已打招呼</span></div>
+              <div class="record-step" data-stage="applied"><i>3</i><span>已投简历</span></div>
+              <div class="record-step" data-stage="interviewing"><i>4</i><span>面试中</span></div>
+              <div class="record-step" data-stage="offer"><i>5</i><span>Offer</span></div>
+            </div>
+            <p class="stage-control-label">切换演示记录的阶段</p>
+            <div class="stage-controls" role="radiogroup" aria-label="求职阶段">
+              <button class="stage-control" type="button" role="radio" aria-checked="false" data-value="saved">待投递</button>
+              <button class="stage-control" type="button" role="radio" aria-checked="true" data-value="greeted">已打招呼</button>
+              <button class="stage-control" type="button" role="radio" aria-checked="false" data-value="applied">已投简历</button>
+              <button class="stage-control" type="button" role="radio" aria-checked="false" data-value="interviewing">面试中</button>
+              <button class="stage-control" type="button" role="radio" aria-checked="false" data-value="offer">Offer</button>
+            </div>
+            <p class="record-note">岗位备注与阶段一起保存。下次打开，仍然知道上次进行到哪里。</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="journey-section" id="journey" aria-labelledby="journey-title">
+      <div class="wrap">
+        <div class="iris-panel" data-ui data-visual>
+          <div class="iris-content">
+            <h2 id="journey-title">每一步，都有记录</h2>
+            <p>岗位从浏览到 Offer，不再散落在收藏夹、聊天记录和备忘录里。阶段变化与备注始终跟着同一个岗位。</p>
+            <div class="journey-rail">
+              <div class="journey-stop"><i>1</i><h3>收藏岗位</h3><p>浏览 BOSS 直聘时同步岗位，把感兴趣的机会放进工作台。</p></div>
+              <div class="journey-stop"><i>2</i><h3>开始沟通</h3><p>结合岗位与简历生成打招呼语，核对后再填入沟通窗口。</p></div>
+              <div class="journey-stop"><i>3</i><h3>跟进投递</h3><p>记录已打招呼、已投简历与面试状态，补充 HR 反馈。</p></div>
+              <div class="journey-stop current"><i>4</i><h3>收住结果</h3><p>Offer 与未通过都有明确阶段，下一次复盘不用翻旧聊天。</p></div>
+            </div>
+            <div class="journey-record">
+              <div><span class="demo-tag">岗位备注 · 演示内容</span><p>HR 反馈：周四前完成一面，重点介绍实时图表的渲染优化。</p></div>
+              <span class="journey-record-stage">已投简历</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="board" aria-labelledby="board-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="board-title">投递进度看板</h2>
+          <p>待投递、沟通、面试和 Offer 各就各位。看板展示阶段分布，岗位详情保留每次跟进。</p>
+        </div>
+        <div class="board-shell" data-ui data-visual>
+          <div class="board-toolbar"><strong>岗位进度</strong><span class="ui-meta">累计阶段，含后续阶段</span><span class="demo-tag">演示内容</span></div>
+          <div class="funnel" aria-label="演示岗位漏斗">
+            <div class="funnel-item"><span>仅浏览</span><strong>18</strong><div class="funnel-track"><i style="width:100%"></i></div></div>
+            <div class="funnel-item"><span>打招呼</span><strong>11</strong><div class="funnel-track"><i style="width:61%"></i></div></div>
+            <div class="funnel-item"><span>投递</span><strong>7</strong><div class="funnel-track"><i style="width:39%"></i></div></div>
+            <div class="funnel-item"><span>面试</span><strong>3</strong><div class="funnel-track"><i style="width:17%"></i></div></div>
+            <div class="funnel-item"><span>Offer</span><strong>1</strong><div class="funnel-track"><i style="width:6%"></i></div></div>
+          </div>
+          <div class="kanban">
+            <div class="kanban-column"><div class="kanban-head">待投递<span>2</span></div><article class="kanban-job"><strong>高级前端工程师</strong><p>云川科技 · 杭州</p><footer><span class="job-badge">方向相关</span><span>今天</span></footer></article><article class="kanban-job"><strong>Web 应用工程师</strong><p>叙白信息 · 远程</p><footer><span>待评估</span><span>昨天</span></footer></article></div>
+            <div class="kanban-column"><div class="kanban-head">已打招呼<span>2</span></div><article class="kanban-job"><strong>前端开发工程师</strong><p>青梧网络 · 上海</p><footer><span class="job-badge">已写招呼</span><span>1 天</span></footer></article><article class="kanban-job"><strong>产品设计师</strong><p>见山互动 · 深圳</p><footer><span>待回复</span><span>2 天</span></footer></article></div>
+            <div class="kanban-column"><div class="kanban-head">已投简历<span>1</span></div><article class="kanban-job"><strong>体验设计师</strong><p>泊舟数字 · 广州</p><footer><span class="job-badge">简历已送达</span><span>3 天</span></footer></article></div>
+            <div class="kanban-column"><div class="kanban-head">面试中<span>1</span></div><article class="kanban-job"><strong>前端工程师</strong><p>合页数据 · 北京</p><footer><span class="job-badge">一面完成</span><span>周三</span></footer></article></div>
+            <div class="kanban-column"><div class="kanban-head">Offer<span>1</span></div><article class="kanban-job"><strong>UI 开发工程师</strong><p>尺素科技 · 杭州</p><footer><span class="job-badge">待确认</span><span>今天</span></footer></article></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="local-section" id="local" aria-labelledby="local-title">
+      <div class="wrap">
+        <div class="local-grid">
+          <div class="local-copy">
+            <h2 id="local-title">本地数据，由你掌握</h2>
+            <p>浏览器扩展与桌面端读取同一份本地记录。岗位、简历和进度保存在本机，模型平台与默认模型由你在桌面端配置。</p>
+            <dl class="local-facts">
+              <div class="local-fact"><dt>模型与设置</dt><dd>~/.jobdesk/</dd></div>
+              <div class="local-fact"><dt>岗位、简历与进度</dt><dd>~/Library/Application Support/jobdesk-app/jobdesk.db</dd></div>
+            </dl>
+          </div>
+          <div class="data-diagram" role="img" aria-label="浏览器扩展与桌面端连接同一个本地 SQLite 数据库">
+            <p class="diagram-title">两个工作面，一份数据</p>
+            <div class="data-map">
+              <svg class="data-lines" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true"><path d="M95 105V156H510V105M300 156V225"/><circle cx="95" cy="105" r="3"/><circle cx="510" cy="105" r="3"/><circle cx="300" cy="225" r="3"/></svg>
+              <div class="data-node browser"><strong>浏览器扩展</strong><span>岗位解析、匹配评估<br>打招呼语与聊天回复</span></div>
+              <div class="data-node desktop"><strong>桌面端</strong><span>简历库、岗位库<br>模型配置与进度看板</span></div>
+              <div class="data-node database"><strong>SQLite 本地数据库</strong><span>岗位、简历、备注与投递阶段</span></div>
+            </div>
+            <p class="model-note"><strong>生成内容时：</strong>相关岗位、简历与聊天内容会发送给你配置的模型平台。生成结果由你核对，发送与投递仍由你决定。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" aria-labelledby="faq-title">
+      <div class="wrap">
+        <div class="section-head"><h2 id="faq-title">常见问题</h2><p>安装、模型与数据边界，先在这里看清楚。</p></div>
+        <div class="faq-list">
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M3 8h18"/></svg>可以在哪些平台使用？</h3><p>当前仓库包含 Chrome MV3 浏览器扩展与 macOS 桌面端，具体版本和安装方式以 GitHub 项目说明为准。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h3M11 17h9M14 4v6M7 14v6"/></svg>需要先配置模型吗？</h3><p>需要。请在桌面端的模型设置中添加平台并选择默认模型；岗位记录和进度管理不依赖模型生成。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/><path d="M8 9h8M8 13h5"/></svg>会自动替我发送消息吗？</h3><p>不会。打招呼语和聊天回复由你复制或填入沟通窗口，核对后自行发送，投递决定也始终由你做出。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"/></svg>JobDesk 是 BOSS 直聘官方产品吗？</h3><p>不是。JobDesk 是围绕 BOSS 直聘页面工作的本地求职工作台，页面适配与可用功能以当前仓库版本为准。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 13h8M14 10l3 3-3 3"/></svg>旧版本的数据还能保留吗？</h3><p>首次启动时，旧版 boss 的配置与桌面端数据目录会自动迁移到 JobDesk 对应目录，沿用原有记录。</p></article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="closing" id="get-jobdesk">
+    <div class="wrap">
+      <div class="close-main">
+      <div class="close-row">
+        <div><h2>让下一次投递，继续有下文</h2><p>浏览器扩展与桌面端，共用一份本地数据。打开 GitHub，查看源码与安装方式。</p></div>
+        <a class="btn" href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">获取 JobDesk<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10h11M11 6l4 4-4 4"/></svg></a>
+      </div>
+      <div class="close-word" aria-hidden="true">JobDesk</div>
+      </div>
+      <div class="footer-bottom">
+      <div class="footer-grid">
+        <div><a class="footer-brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f7f9f8"/><path d="M37 15v24c0 7-5 11-11 11-5 0-8-3-8-7" fill="none" stroke="#0d9488" stroke-width="7" stroke-linecap="round"/><path d="M43 10c1 4 2 5 6 6-4 1-5 2-6 6-1-4-2-5-6-6 4-1 5-2 6-6" fill="#06525c"/></svg><span>JobDesk 求职台</span></a><p>把 BOSS 直聘上的求职流程收进本地工作台。</p></div>
+        <div class="footer-col"><p class="footer-heading">产品</p><a href="#workflow">岗位记录</a><br><a href="#board">进度看板</a><br><a href="#local">本地数据</a></div>
+        <div class="footer-col"><p class="footer-heading">项目</p><a href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">GitHub 仓库</a><br><a href="https://github.com/ruanbw/jobdesk/issues" target="_blank" rel="noopener noreferrer">问题反馈</a><br><a href="#faq">常见问题</a></div>
+      </div>
+      <div class="legal"><span>JobDesk · 2026</span><span>页面岗位与对话为演示内容；BOSS 直聘及相关商标归其权利人所有。</span></div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const mobile = window.matchMedia('(max-width: 767px)');
+
+      // Mobile navigation stays a plain full-screen sheet and closes on navigation.
+      const menuButton = document.querySelector('.menu-toggle');
+      const mobileMenu = document.querySelector('.mobile-menu');
+      const setMenu = (open) => {
+        mobileMenu.classList.toggle('is-open', open);
+        document.body.classList.toggle('menu-open', open);
+        menuButton.setAttribute('aria-expanded', String(open));
+        menuButton.setAttribute('aria-label', open ? '关闭导航菜单' : '打开导航菜单');
+      };
+      menuButton.addEventListener('click', () => setMenu(menuButton.getAttribute('aria-expanded') !== 'true'));
+      mobileMenu.querySelectorAll('a').forEach(link => link.addEventListener('click', () => setMenu(false)));
+      document.addEventListener('keydown', event => { if (event.key === 'Escape') setMenu(false); });
+
+      // The dealt triptych rotates once every 2.8s; the pause control freezes it.
+      const sets = [...document.querySelectorAll('.hero-set')];
+      const pauseButton = document.querySelector('.loop-pause');
+      let setIndex = 0;
+      let paused = reduceMotion.matches;
+      const showSet = (index) => {
+        sets.forEach((set, i) => {
+          const active = i === index;
+          set.classList.toggle('is-on', active);
+          set.setAttribute('aria-hidden', String(!active));
+        });
+      };
+      const cycle = () => {
+        if (paused || document.hidden || mobile.matches) return;
+        setIndex = (setIndex + 1) % sets.length;
+        showSet(setIndex);
+      };
+      let timer = window.setInterval(cycle, 2800);
+      pauseButton.addEventListener('click', () => {
+        paused = !paused;
+        pauseButton.setAttribute('aria-pressed', String(paused));
+        pauseButton.setAttribute('aria-label', paused ? '播放产品界面轮换' : '暂停产品界面轮换');
+      });
+      reduceMotion.addEventListener('change', event => {
+        paused = event.matches;
+        pauseButton.setAttribute('aria-pressed', String(paused));
+        if (paused) { setIndex = 0; showSet(0); }
+      });
+      document.addEventListener('visibilitychange', () => {
+        window.clearInterval(timer);
+        if (!document.hidden) timer = window.setInterval(cycle, 2800);
+      });
+
+      // The product record demonstrates how a stage update follows one job.
+      const stageOrder = ['saved', 'greeted', 'applied', 'interviewing', 'offer'];
+      const stageControls = [...document.querySelectorAll('.stage-control')];
+      const recordSteps = [...document.querySelectorAll('.record-step')];
+      const updateStage = (value) => {
+        const selected = stageOrder.indexOf(value);
+        stageControls.forEach(button => button.setAttribute('aria-checked', String(button.dataset.value === value)));
+        recordSteps.forEach(step => {
+          const index = stageOrder.indexOf(step.dataset.stage);
+          step.classList.toggle('done', index < selected);
+          step.classList.toggle('current', index === selected);
+          const marker = step.querySelector('i');
+          marker.textContent = index < selected ? '✓' : String(index + 1);
+        });
+      };
+      stageControls.forEach(button => button.addEventListener('click', () => updateStage(button.dataset.value)));
+
+      // Copy is a real action; failure leaves a specific recovery message.
+      const copyStatus = document.querySelector('#copy-status');
+      document.querySelector('#copy-greeting').addEventListener('click', async () => {
+        const text = document.querySelector('#greeting-text').textContent.trim();
+        try {
+          await navigator.clipboard.writeText(text);
+          copyStatus.textContent = '已复制';
+        } catch {
+          copyStatus.textContent = '复制失败，请选中文本手动复制';
+        }
+        window.setTimeout(() => { copyStatus.textContent = ''; }, 2200);
+      });
+
+      // Only the journey rail follows scroll; content stays readable in every state.
+      const journey = document.querySelector('.journey-section');
+      let ticking = false;
+      const renderJourney = () => {
+        ticking = false;
+        if (reduceMotion.matches || mobile.matches) {
+          journey.style.setProperty('--journey-progress', '1');
+          return;
+        }
+        const rect = journey.getBoundingClientRect();
+        const viewport = window.innerHeight;
+        const progress = Math.max(0, Math.min(1, (viewport * .88 - rect.top) / (viewport * .68)));
+        const eased = 1 - Math.pow(1 - progress, 3);
+        journey.style.setProperty('--journey-progress', eased.toFixed(3));
+      };
+      const requestJourney = () => { if (!ticking) { ticking = true; requestAnimationFrame(renderJourney); } };
+      window.addEventListener('scroll', requestJourney, { passive: true });
+      window.addEventListener('resize', requestJourney);
+      reduceMotion.addEventListener('change', requestJourney);
+      mobile.addEventListener('change', requestJourney);
+      renderJourney();
+    })();
+  </script>
+</body>
+</html>

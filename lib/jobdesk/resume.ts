@@ -68,8 +68,12 @@ function findSection(headings: { el: HTMLElement; title: string }[], pattern: Re
   for (const { el: heading, title } of headings) {
     if (!pattern.test(title)) continue;
 
+    // 从父节点开始找容器：标题自身的 class 也可能含 "section"（如 section-title），
+    // 直接对 heading 调 closest 会命中自己，正文就只剩标题一行。
     const container =
-      heading.closest<HTMLElement>('[class*="section"], [class*="card"], [class*="item"], [class*="group"]') ??
+      heading.parentElement?.closest<HTMLElement>(
+        '[class*="section"], [class*="card"], [class*="item"], [class*="group"]',
+      ) ??
       heading.parentElement;
     if (!container) continue;
 

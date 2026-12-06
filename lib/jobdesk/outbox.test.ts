@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+
+import { browser } from 'wxt/browser';
+
+import { bodyOf, installFetch, jsonResponse, offlineFetch } from '../../scripts/test-support/fetch.ts';
+import {
+  SYNC_KEY,
+  enqueue,
+  enqueueAndFlush,
+  flush,
+  flushAndReport,
+  pendingCount,
+  type SyncState,
+} from './outbox.ts';
+
+const visit = (jobId: string, visitedAt = 1): Parameters<typeof enqueue>[0] => ({
+  kind: 'visit',
+  payload: { jobId, visitedAt },
+});
+
+const job = (id: string) => ({
+  kind: 'job' as const,
+  payload: {
+    id,
+    title: `岗位 ${id}`,
+    salary: '20-30K',
+    company: '某某科技',
+    meta: [],
+    tags: [],
+    description: 'jd',
+    url: `https://www.zhipin.com/job_detail/${id}.html`,
+  },
+});
+
+beforeEach(async () => {
+  await browser.storage.local.clear();
+});
+
+test('enqueue：同一岗位的同类操作只留最新一条，不同类型各自排队', async () => {
+  await enqueue(visit('j1', 1));
+  await enqueue(visit('j2', 1));
+  await enqueue(visit('j1', 2)); // 覆盖上一条
+  await enqueue(job('j1')); // job 与 visit 是不同的键
+  await enqueue({ kind: 'resume', payload: { name: '张三', phone: '', email: '', sections: [], text: '', url: '', syncedAt: 1 } });
+  await enqueue({ kind: 'resume', payload: { name: '李四', phone: '', email: '', sections: [], text: '', url: '', syncedAt: 2 } });
+
+  assert.equal(await pendingCount(), 4);
+
+  const stored = await browser.storage.local.get('jobdesk:outbox');
+  const ops = stored['jobdesk:outbox'] as { kind: string; payload: { jobId?: string; visitedAt?: number; name?: string } }[];
+  const j1Visit = ops.find((op) => op.kind === 'visit' && op.payload.jobId === 'j1');
+  assert.equal(j1Visit?.payload.visitedAt, 2, '重复入队应保留最新一次访问时间');
+  const resume = ops.find((op) => op.kind === 'resume');
+  assert.equal(resume?.payload.name, '李四');
+});
+
+test('enqueue：队列上限 300 条，超出时丢最旧的而不是最新的', async () => {
+  for (let i = 0; i < 305; i += 1) {
+    await enqueue(visit(`job-${i}`));
+  }
+  assert.equal(await pendingCount(), 300);
+
+  const stored = await browser.storage.local.get('jobdesk:outbox');
+  const ops = stored['jobdesk:outbox'] as { payload: { jobId: string } }[];
+  assert.equal(ops[0]?.payload.jobId, 'job-5');
+  assert.equal(ops[ops.length - 1]?.payload.jobId, 'job-304');
+});
+
+test('flush：全部成功后清空队列，并按顺序调用接口', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    await enqueue(visit('j1', 111));
+    await enqueue(job('j2'));
+
+    const result = await flush();
+    assert.equal(result.sent, 2);
+    assert.equal(result.pending, 0);
+    assert.equal(result.error, undefined);
+    assert.equal(await pendingCount(), 0);
+
+    assert.equal(fetchStub.calls.length, 2);
+    assert.match(fetchStub.calls[0]!.url, /\/api\/visits$/);
+    assert.deepEqual(bodyOf(fetchStub.calls[0]!), { jobId: 'j1', visitedAt: 111 });
+    assert.match(fetchStub.calls[1]!.url, /\/api\/jobs$/);
+    assert.equal((bodyOf(fetchStub.calls[1]!) as { id: string }).id, 'j2');
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('flush：第一条失败就停，未送达的记录留在队列里等待下次', async () => {
+  const failing = installFetch(() => new Response('app 没起', { status: 502 }));
+  try {
+    await enqueue(visit('j1', 1));
+    await enqueue(visit('j2', 1));
+
+    const result = await flush();
+    assert.equal(result.sent, 0);
+    assert.equal(result.pending, 2);
+    assert.match(result.error ?? '', /HTTP 502/);
+    assert.equal(failing.calls.length, 1, '第一条失败后不应继续发后面的记录');
+  } finally {
+    failing.restore();
+  }
+
+  const ok = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const retry = await flush();
+    assert.equal(retry.sent, 2);
+    assert.equal(retry.pending, 0);
+    assert.equal(retry.error, undefined);
+  } finally {
+    ok.restore();
+  }
+});
+
+test('flush：并发调用共用同一次执行', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    await enqueue(visit('j1'));
+    const first = flush();
+    const second = flush();
+    assert.equal(first, second, '第二次调用应复用进行中的 promise');
+    assert.equal((await first).sent, 1);
+    assert.equal(fetchStub.calls.length, 1);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('flush：空队列直接返回 0，不产生请求', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const empty = await flush();
+    assert.equal(empty.sent, 0);
+    assert.equal(empty.pending, 0);
+    assert.equal(empty.error, undefined);
+    assert.equal(fetchStub.calls.length, 0);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('enqueueAndFlush：入队后立刻上报', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const result = await enqueueAndFlush(visit('j9', 5));
+    assert.equal(result.sent, 1);
+    assert.equal(result.pending, 0);
+    assert.equal(result.error, undefined);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('flushAndReport：把最近一次同步结果写进 storage 供面板展示', async () => {
+  const ok = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    await enqueue(visit('j1'));
+    await flushAndReport();
+    const stored = await browser.storage.local.get(SYNC_KEY);
+    const state = stored[SYNC_KEY] as SyncState;
+    assert.equal(state.ok, true);
+    assert.equal(state.sent, 1);
+    assert.equal(state.pending, 0);
+    assert.ok(state.at > 0);
+  } finally {
+    ok.restore();
+  }
+
+  const offline = offlineFetch();
+  try {
+    await enqueue(visit('j2'));
+    const result = await flushAndReport();
+    assert.equal(result.sent, 0);
+    const stored = await browser.storage.local.get(SYNC_KEY);
+    const state = stored[SYNC_KEY] as SyncState;
+    assert.equal(state.ok, false);
+    assert.equal(state.pending, 1);
+    assert.match(state.error ?? '', /fetch failed/);
+  } finally {
+    offline.restore();
+  }
+});

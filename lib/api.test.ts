@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+
+import { browser } from 'wxt/browser';
+
+import { bodyOf, installFetch, jsonResponse, offlineFetch, textResponse } from '../scripts/test-support/fetch.ts';
+import {
+  DEFAULT_BASE_URL,
+  api,
+  getSettings,
+  hasPendingFilterRules,
+  loadCachedFilterRules,
+  saveCachedFilterRules,
+  saveFilterRules,
+  saveSettings,
+  syncFilterRulesFromApp,
+  watchFilterRulesChanges,
+  type Settings,
+} from './api.ts';
+
+beforeEach(async () => {
+  await browser.storage.local.clear();
+});
+
+test('getSettings：没配置时回默认本地地址，保存后能读回', async () => {
+  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL });
+
+  const custom: Settings = { baseUrl: 'http://127.0.0.1:9000' };
+  await saveSettings(custom);
+  assert.deepEqual(await getSettings(), custom);
+
+  // 空 baseUrl 视为未配置，不能让请求打到相对路径
+  await saveSettings({ baseUrl: '' });
+  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL });
+});
+
+test('request：去掉 baseUrl 末尾斜杠、带上 JSON 头，并把非 2xx 变成错误', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    assert.deepEqual(await api.health('http://127.0.0.1:7382/'), { ok: true });
+    assert.equal(fetchStub.calls.length, 1);
+    assert.equal(fetchStub.calls[0]?.url, 'http://127.0.0.1:7382/healthz');
+    const headers = fetchStub.calls[0]?.init.headers as Record<string, string>;
+    assert.equal(headers['Content-Type'], 'application/json');
+  } finally {
+    fetchStub.restore();
+  }
+
+  const failing = installFetch(() => textResponse('boom', 500));
+  try {
+    await assert.rejects(() => api.listJobs(10), /HTTP 500 boom/);
+  } finally {
+    failing.restore();
+  }
+});
+
+test('api.postJob / postVisit / postResume：上报体形状正确', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    await api.postJob({
+      id: 'j1',
+      title: '前端工程师',
+      salary: '20-30K',
+      company: '某某科技',
+      meta: [],
+      tags: [],
+      description: 'jd',
+      url: 'https://www.zhipin.com/job_detail/j1.html',
+    });
+    assert.equal(fetchStub.calls[0]?.url, `${DEFAULT_BASE_URL}/api/jobs`);
+    assert.equal(fetchStub.calls[0]?.init.method, 'POST');
+    assert.equal((bodyOf(fetchStub.calls[0]!) as { id: string }).id, 'j1');
+
+    await api.postVisit('j1', 1700000000000);
+    assert.equal(fetchStub.calls[1]?.url, `${DEFAULT_BASE_URL}/api/visits`);
+    assert.deepEqual(bodyOf(fetchStub.calls[1]!), { jobId: 'j1', visitedAt: 1700000000000 });
+
+    await api.postResume({
+      name: '张三',
+      phone: '',
+      email: '',
+      sections: [],
+      text: '简历',
+      url: 'https://www.zhipin.com/web/geek/resume',
+      syncedAt: 1,
+    });
+    assert.equal(fetchStub.calls[2]?.url, `${DEFAULT_BASE_URL}/api/resume`);
+    assert.equal((bodyOf(fetchStub.calls[2]!) as { name: string }).name, '张三');
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('缓存的筛选规则：读的时候归一化，写的时候返回归一化结果', async () => {
+  assert.deepEqual(await loadCachedFilterRules(), await saveCachedFilterRules({}));
+
+  const saved = await saveCachedFilterRules({ minSalaryK: 9999, excludeCompanies: ['  外包 ', '外包', ''] });
+  assert.notEqual(saved.minSalaryK, 9999, '越界的薪资下限应被夹住');
+  assert.deepEqual(saved.excludeCompanies, ['外包']);
+  assert.deepEqual(await loadCachedFilterRules(), saved);
+});
+
+test('saveFilterRules：桌面端离线时记 dirty，恢复后由 sync 补推', async () => {
+  const offline = offlineFetch();
+  try {
+    const result = await saveFilterRules({ ...(await loadCachedFilterRules()), enabled: true });
+    assert.equal(result.synced, false);
+    assert.equal(result.rules.enabled, true);
+    assert.equal(await hasPendingFilterRules(), true);
+  } finally {
+    offline.restore();
+  }
+
+  const fetchStub = installFetch(() => jsonResponse({ ok: true, theme: 'auto', filterRules: { enabled: true } }));
+  try {
+    const synced = await syncFilterRulesFromApp();
+    assert.equal(synced.online, true);
+    assert.equal(synced.rules.enabled, true);
+    assert.equal(await hasPendingFilterRules(), false);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('syncFilterRulesFromApp：在线时以桌面端规则为准并写回本地', async () => {
+  const fetchStub = installFetch(() => jsonResponse({ theme: 'auto', filterRules: { enabled: true, minSalaryK: 20 } }));
+  try {
+    const result = await syncFilterRulesFromApp();
+    assert.equal(result.online, true);
+    assert.equal(result.rules.minSalaryK, 20);
+    assert.equal(result.rules.enabled, true);
+    assert.equal((await loadCachedFilterRules()).minSalaryK, 20);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('syncFilterRulesFromApp：离线时回本地缓存', async () => {
+  await saveCachedFilterRules({ enabled: true, minSalaryK: 12 });
+
+  const offline = offlineFetch();
+  try {
+    const result = await syncFilterRulesFromApp();
+    assert.equal(result.online, false);
+    assert.equal(result.rules.minSalaryK, 12);
+  } finally {
+    offline.restore();
+  }
+});
+
+test('watchFilterRulesChanges：变更时回调归一化后的规则，取消订阅后不再触发', async () => {
+  const seen: unknown[] = [];
+  const stop = watchFilterRulesChanges((rules) => seen.push(rules));
+
+  await browser.storage.local.set({ 'jobdesk:filterRules': { enabled: true, minSalaryK: 18 } });
+  assert.equal(seen.length, 1);
+  assert.equal((seen[0] as { minSalaryK: number }).minSalaryK, 18);
+
+  // 别的键不该触发
+  await browser.storage.local.set({ 'jobdesk:theme': 'dark' });
+  assert.equal(seen.length, 1);
+
+  stop();
+  await browser.storage.local.set({ 'jobdesk:filterRules': { enabled: false } });
+  assert.equal(seen.length, 1);
+});

@@ -335,3 +335,16 @@ func buildMinimalPDF(t *testing.T, contentStream, cmapStream []byte, compress bo
 	fmt.Fprintf(&pdf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), xrefPos)
 	return pdf.Bytes()
 }
+
+func TestExtractPDFTextRejectsNonTextPDF(t *testing.T) {
+	// 只有两个字母的页面：任何候选都达不到「有效正文」的门槛。
+	// 修复前这里会返回 "hi" 并当作简历存库（扫描件场景即如此）。
+	pdfBytes := buildMinimalPDF(t, []byte("BT\n/F1 12 Tf 50 750 Td (hi) Tj\nET\n"), nil, false)
+
+	if text, err := extractPDFText(pdfBytes); err == nil {
+		t.Fatalf("内容不足的 PDF 应报错，实际返回 %q", text)
+	}
+	if _, err := Parse("scan.pdf", pdfBytes, ""); err == nil {
+		t.Fatal("Parse 应把无有效正文的 PDF 判为无法提取")
+	}
+}

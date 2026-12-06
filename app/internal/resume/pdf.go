@@ -128,6 +128,13 @@ func extractPDFText(data []byte) (string, error) {
 		}
 	}
 
+	// 候选只按分数比大小，而空正文分数为 0：几十个字母的 PDF 元数据（Producer、
+	// 时间戳）就能胜出，于是扫描件被当成「有正文」存进库，反而永远走不到
+	// 「可能是纯图片扫描件」的提示。这里统一卡一道闸。
+	if !isAcceptableExtractedText(best) {
+		return "", errors.New("未能从 PDF 中提取到有效文字：可能是纯图片扫描件，或文件已加密，请另存为文本后重试")
+	}
+
 	return best, nil
 }
 
@@ -1795,7 +1802,9 @@ function run(argv) {
 
 	if len(candidates) == 0 {
 		if out := tryCmd("strings", "-n", "4", tmpPath); out != "" {
-			candidates = append(candidates, filterPDFStringsNoise(out))
+			if cleaned := filterPDFStringsNoise(out); isAcceptableExtractedText(cleaned) {
+				candidates = append(candidates, cleaned)
+			}
 		}
 	}
 

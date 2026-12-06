@@ -62,11 +62,11 @@ func Resolve() (Paths, error) {
 	// 老文件缺少新字段时补齐（例如 theme）
 	store := NewProviderStore(paths)
 	if _, err := os.Stat(paths.Settings); os.IsNotExist(err) {
-		if err := store.SaveSettings(defaultSettings); err != nil {
+		if err := store.SaveSettings(defaultSettings()); err != nil {
 			return Paths{}, err
 		}
 	} else {
-		// 统一写回一次：补齐新字段（theme 等），文件始终是完整的
+		// 统一写回一次：补齐新字段（theme、filterRules 等），文件始终是完整的
 		if err := store.SaveSettings(store.LoadSettings()); err != nil {
 			return Paths{}, err
 		}
@@ -331,22 +331,79 @@ func NormalizeGreetPrefs(prefs GreetPrefs) GreetPrefs {
 	return prefs
 }
 
-// Settings 是 ~/.boss/settings.json 的内容。
-type Settings struct {
-	AutoCheck     bool       `json:"autoCheck"`
-	AutoDownload  bool       `json:"autoDownload"`
-	IntervalHours int        `json:"intervalHours"`
-	ChatPrompt    string     `json:"chatPrompt"`
-	Theme         string     `json:"theme"` // auto | light | dark
-	GreetPrefs    GreetPrefs `json:"greetPrefs"`
+// FilterRules 是 BOSS 搜索/推荐列表页的筛选与排雷规则配置。
+type FilterRules struct {
+	Enabled          bool     `json:"enabled"`
+	ExcludeCompanies []string `json:"excludeCompanies"`
+	ExcludeKeywords  []string `json:"excludeKeywords"`
+	MinSalaryK       int      `json:"minSalaryK"`
+	HideInactiveHR   bool     `json:"hideInactiveHR"`
+	DimViewed        bool     `json:"dimViewed"`
+	AutoHideFlagged  bool     `json:"autoHideFlagged"`
 }
 
-var defaultSettings = Settings{
-	AutoCheck:     true,
-	AutoDownload:  false,
-	IntervalHours: 6,
-	Theme:         "auto",
-	GreetPrefs:    DefaultGreetPrefs(),
+// Settings 是 ~/.boss/settings.json 的内容。
+type Settings struct {
+	AutoCheck     bool        `json:"autoCheck"`
+	AutoDownload  bool        `json:"autoDownload"`
+	IntervalHours int         `json:"intervalHours"`
+	ChatPrompt    string      `json:"chatPrompt"`
+	Theme         string      `json:"theme"` // auto | light | dark
+	GreetPrefs    GreetPrefs  `json:"greetPrefs"`
+	FilterRules   FilterRules `json:"filterRules"`
+}
+
+// DefaultFilterRules 返回首次初始化时的默认排雷规则（每次返回独立切片）。
+func DefaultFilterRules() FilterRules {
+	return FilterRules{
+		Enabled:          true,
+		ExcludeCompanies: []string{},
+		ExcludeKeywords:  []string{"外包", "驻场", "劳务派遣"},
+		MinSalaryK:       0,
+		HideInactiveHR:   true,
+		DimViewed:        true,
+		AutoHideFlagged:  false,
+	}
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		AutoCheck:     true,
+		AutoDownload:  false,
+		IntervalHours: 6,
+		Theme:         "auto",
+		GreetPrefs:    DefaultGreetPrefs(),
+		FilterRules:   DefaultFilterRules(),
+	}
+}
+
+func normalizeStringList(items []string) []string {
+	if len(items) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, raw := range items {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if _, exists := seen[item]; exists {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+func normalizeFilterRules(rules FilterRules) FilterRules {
+	rules.ExcludeCompanies = normalizeStringList(rules.ExcludeCompanies)
+	rules.ExcludeKeywords = normalizeStringList(rules.ExcludeKeywords)
+	if rules.MinSalaryK < 0 {
+		rules.MinSalaryK = 0
+	}
+	return rules
 }
 
 func normalizeSettings(settings Settings) Settings {
@@ -362,6 +419,7 @@ func normalizeSettings(settings Settings) Settings {
 		settings.Theme = "auto"
 	}
 	settings.GreetPrefs = NormalizeGreetPrefs(settings.GreetPrefs)
+	settings.FilterRules = normalizeFilterRules(settings.FilterRules)
 	return settings
 }
 
@@ -371,11 +429,11 @@ func (p *ProviderStore) LoadSettings() Settings {
 
 	raw, err := os.ReadFile(p.paths.Settings)
 	if err != nil {
-		return defaultSettings
+		return defaultSettings()
 	}
-	settings := defaultSettings
+	settings := defaultSettings()
 	if err := json.Unmarshal(raw, &settings); err != nil {
-		return defaultSettings
+		return defaultSettings()
 	}
 	return normalizeSettings(settings)
 }

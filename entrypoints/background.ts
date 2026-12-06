@@ -1,4 +1,15 @@
-import { api, type ChatTurn, type GreetOptions, type ReplyScenario, type Resume } from '@/lib/api.ts';
+import {
+  api,
+  loadCachedFilterRules,
+  saveCachedFilterRules,
+  type ChatTurn,
+  type FilterRules,
+  type GreetOptions,
+  type ListContext,
+  type ReplyScenario,
+  type Resume,
+  type ViewedJobSummary,
+} from '@/lib/api.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
 import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
 import { jobId } from '@/lib/boss/url.ts';
@@ -10,7 +21,9 @@ type Message =
   | { type: 'PENDING' }
   | { type: 'GENERATE_GREETING'; job: JobInfo; options?: GreetOptions }
   | { type: 'GENERATE_REPLY'; job: JobInfo; messages: ChatTurn[]; scenario: ReplyScenario; hint?: string }
-  | { type: 'MODEL_STATUS' };
+  | { type: 'MODEL_STATUS' }
+  | { type: 'GET_LIST_CONTEXT' }
+  | { type: 'OPEN_OPTIONS' };
 
 const HANDLED_TYPES = new Set<Message['type']>([
   'RECORD_JOB',
@@ -20,6 +33,8 @@ const HANDLED_TYPES = new Set<Message['type']>([
   'GENERATE_GREETING',
   'GENERATE_REPLY',
   'MODEL_STATUS',
+  'GET_LIST_CONTEXT',
+  'OPEN_OPTIONS',
 ]);
 
 export default defineBackground(() => {
@@ -115,6 +130,41 @@ async function handle(message: Message | undefined) {
       scenario,
       hint,
     });
+  }
+
+  if (message.type === 'GET_LIST_CONTEXT') {
+    const [jobsResult, settingsResult] = await Promise.allSettled([api.listJobs(200), api.getSettings()]);
+
+    const viewedJobs: Record<string, ViewedJobSummary> = {};
+    let online = false;
+
+    if (jobsResult.status === 'fulfilled') {
+      online = true;
+      for (const job of jobsResult.value) {
+        if (!job.id) continue;
+        viewedJobs[job.id] = {
+          id: job.id,
+          visits: Math.max(1, job.visits || 1),
+          title: job.title || '',
+        };
+      }
+    }
+
+    let filterRules: FilterRules;
+    if (settingsResult.status === 'fulfilled' && settingsResult.value.filterRules) {
+      online = true;
+      filterRules = await saveCachedFilterRules(settingsResult.value.filterRules);
+    } else {
+      filterRules = await loadCachedFilterRules();
+    }
+
+    const result: ListContext = { online, viewedJobs, filterRules };
+    return result;
+  }
+
+  if (message.type === 'OPEN_OPTIONS') {
+    await browser.runtime.openOptionsPage();
+    return { ok: true };
   }
 
   if (message.type === 'FLUSH') return flushAndReport();

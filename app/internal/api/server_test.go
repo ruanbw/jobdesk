@@ -388,3 +388,80 @@ func TestPostGreetingWithOptionsAndBackwardsCompatibility(t *testing.T) {
 		t.Errorf("unexpected opts resp: %+v", optsResp)
 	}
 }
+
+func TestSettingsFilterRulesEndpoints(t *testing.T) {
+	themeCalls := 0
+	handler := newTestServer(t, func(string) { themeCalls++ })
+
+	// 1. GET /api/settings 返回默认 theme 与 filterRules
+	getReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get settings status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	var got struct {
+		Theme       string             `json:"theme"`
+		FilterRules appcfg.FilterRules `json:"filterRules"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal get settings: %v", err)
+	}
+	if got.Theme != "auto" || !got.FilterRules.Enabled || len(got.FilterRules.ExcludeKeywords) != 3 {
+		t.Fatalf("unexpected default settings response: %+v", got)
+	}
+
+	// 2. POST /api/settings 空对象返回 400
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
+	emptyReq.Header.Set("Content-Type", "application/json")
+	emptyRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("empty post settings status=%d, want 400", emptyRec.Code)
+	}
+
+	// 3. 仅更新 filterRules：不应触发 theme 回调，且保留原 theme
+	filterBody := `{"filterRules":{"enabled":true,"excludeCompanies":["某外包公司"],"excludeKeywords":[],"minSalaryK":20,"hideInactiveHR":true,"dimViewed":false,"autoHideFlagged":true}}`
+	postReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(filterBody))
+	postReq.Header.Set("Content-Type", "application/json")
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("post filterRules status=%d body=%s", postRec.Code, postRec.Body.String())
+	}
+	if themeCalls != 0 {
+		t.Errorf("theme callback should not fire when only updating filterRules, got %d", themeCalls)
+	}
+
+	// 4. 再仅更新 theme：应保留刚才保存的 filterRules
+	themeReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
+	themeReq.Header.Set("Content-Type", "application/json")
+	themeRec := httptest.NewRecorder()
+	handler.ServeHTTP(themeRec, themeReq)
+	if themeRec.Code != http.StatusOK {
+		t.Fatalf("post theme status=%d body=%s", themeRec.Code, themeRec.Body.String())
+	}
+	if themeCalls != 1 {
+		t.Errorf("theme callback count=%d, want 1", themeCalls)
+	}
+
+	// 5. 再次 GET 验证合并结果完整
+	verifyReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	verifyRec := httptest.NewRecorder()
+	handler.ServeHTTP(verifyRec, verifyReq)
+	if err := json.Unmarshal(verifyRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal verify settings: %v", err)
+	}
+	if got.Theme != "light" {
+		t.Errorf("theme=%q, want light", got.Theme)
+	}
+	if got.FilterRules.MinSalaryK != 20 || !got.FilterRules.AutoHideFlagged || got.FilterRules.DimViewed {
+		t.Errorf("filterRules not preserved: %+v", got.FilterRules)
+	}
+	if len(got.FilterRules.ExcludeKeywords) != 0 {
+		t.Errorf("cleared excludeKeywords should remain empty, got %v", got.FilterRules.ExcludeKeywords)
+	}
+	if len(got.FilterRules.ExcludeCompanies) != 1 || got.FilterRules.ExcludeCompanies[0] != "某外包公司" {
+		t.Errorf("excludeCompanies=%v, want [某外包公司]", got.FilterRules.ExcludeCompanies)
+	}
+}

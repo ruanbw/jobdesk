@@ -1,6 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 
-import { DEFAULT_BASE_URL, api, getSettings, saveSettings } from '@/lib/api.ts'
+import {
+  DEFAULT_BASE_URL,
+  DEFAULT_FILTER_RULES,
+  api,
+  getSettings,
+  normalizeFilterRules,
+  saveFilterRules,
+  saveSettings,
+  syncFilterRulesFromApp,
+  watchFilterRulesChanges,
+  type FilterRules,
+} from '@/lib/api.ts'
 import { saveTheme, syncThemeFromApp, watchThemeChanges, type Theme } from '@/lib/theme.ts'
 import { Button, Notice, cn } from '@/entrypoints/sidepanel/ui'
 import { BrandMark, IconCheck, IconMonitor, IconMoon, IconSun } from '@/entrypoints/sidepanel/ui/icons.tsx'
@@ -51,6 +62,138 @@ function ThemePreview({ mode }: { mode: Theme }) {
   )
 }
 
+function ToggleSwitch({
+  checked,
+  disabled,
+  onChange,
+  label,
+}: {
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+  label: string
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200',
+        checked ? 'bg-accent' : 'bg-line-strong hover:bg-muted/50',
+        disabled && 'pointer-events-none opacity-45',
+      )}
+    >
+      <span
+        className={cn(
+          'pointer-events-none inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.22)] transition-transform duration-200',
+          checked ? 'translate-x-[19px]' : 'translate-x-[3px]',
+        )}
+      />
+    </button>
+  )
+}
+
+function splitTokens(raw: string): string[] {
+  return raw
+    .split(/[,，、;；\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function mergeTokens(existing: string[], raw: string): string[] {
+  const next = [...existing]
+  const seen = new Set(existing)
+  for (const token of splitTokens(raw)) {
+    if (seen.has(token)) continue
+    seen.add(token)
+    next.push(token)
+  }
+  return next
+}
+
+function TagInput({
+  label,
+  hint,
+  placeholder,
+  values,
+  draft,
+  onDraftChange,
+  onChange,
+  disabled,
+}: {
+  label: string
+  hint: string
+  placeholder: string
+  values: string[]
+  draft: string
+  onDraftChange: (draft: string) => void
+  onChange: (next: string[]) => void
+  disabled?: boolean
+}) {
+  const commit = () => {
+    if (!draft.trim()) return
+    onChange(mergeTokens(values, draft))
+    onDraftChange('')
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+      event.preventDefault()
+      commit()
+    } else if (event.key === 'Backspace' && !draft && values.length > 0) {
+      onChange(values.slice(0, -1))
+    }
+  }
+
+  return (
+    <div className={cn('flex flex-col gap-1.5', disabled && 'opacity-60')}>
+      <span className="text-[13px] font-medium text-body2">{label}</span>
+      <div className="flex items-center gap-2">
+        <input
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={commit}
+          placeholder={placeholder}
+          className="flex-1"
+        />
+        <Button size="md" disabled={disabled || !draft.trim()} onClick={commit}>
+          添加
+        </Button>
+      </div>
+      {values.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {values.map((item) => (
+            <span
+              key={item}
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-surface2 px-2.5 py-0.5 text-[12.5px] text-body"
+            >
+              <span>{item}</span>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={`移除 ${item}`}
+                onClick={() => onChange(values.filter((v) => v !== item))}
+                className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span className="text-[12px] text-muted">当前为空</span>
+      )}
+      <span className="text-[12px] text-muted">{hint}</span>
+    </div>
+  )
+}
+
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL)
   const [status, setStatus] = useState<{ text: string; kind: 'ok' | 'error' | 'muted' } | null>(null)
@@ -58,10 +201,22 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [theme, setTheme] = useState<Theme>('auto')
 
+  const [filterRules, setFilterRules] = useState<FilterRules>(() => normalizeFilterRules(DEFAULT_FILTER_RULES))
+  const [keywordDraft, setKeywordDraft] = useState('')
+  const [companyDraft, setCompanyDraft] = useState('')
+  const [filterBusy, setFilterBusy] = useState(false)
+  const [filterStatus, setFilterStatus] = useState<{ text: string; kind: 'ok' | 'error' | 'muted' } | null>(null)
+
   useEffect(() => {
     void getSettings().then((settings) => setBaseUrl(settings.baseUrl))
     void syncThemeFromApp().then(setTheme)
-    return watchThemeChanges(setTheme)
+    void syncFilterRulesFromApp().then(({ rules }) => setFilterRules(rules))
+    const unwatchTheme = watchThemeChanges(setTheme)
+    const unwatchFilter = watchFilterRulesChanges(setFilterRules)
+    return () => {
+      unwatchTheme()
+      unwatchFilter()
+    }
   }, [])
 
   const normalizeBaseUrl = (raw: string): string | null => {
@@ -114,6 +269,53 @@ export default function App() {
     setTheme(next)
     const synced = await saveTheme(next)
     setThemeNotice(synced ? '主题已更新并同步至 boss 桌面端' : '主题已保存在本扩展（桌面端未运行，下次启动可同步）')
+  }
+
+  const onSaveFilterRules = async () => {
+    const next = normalizeFilterRules({
+      ...filterRules,
+      excludeKeywords: mergeTokens(filterRules.excludeKeywords, keywordDraft),
+      excludeCompanies: mergeTokens(filterRules.excludeCompanies, companyDraft),
+    })
+    setKeywordDraft('')
+    setCompanyDraft('')
+    setFilterRules(next)
+    setFilterBusy(true)
+    try {
+      const { rules, synced } = await saveFilterRules(next)
+      setFilterRules(rules)
+      setFilterStatus({
+        text: synced
+          ? '排雷规则已保存并同步至 boss 桌面端'
+          : '排雷规则已保存在本扩展（桌面端未运行，下次启动可同步）',
+        kind: synced ? 'ok' : 'muted',
+      })
+    } catch (err) {
+      setFilterStatus({
+        text: `保存失败：${err instanceof Error ? err.message : String(err)}`,
+        kind: 'error',
+      })
+    } finally {
+      setFilterBusy(false)
+    }
+  }
+
+  const onResetFilterRules = async () => {
+    const defaults = normalizeFilterRules(DEFAULT_FILTER_RULES)
+    setKeywordDraft('')
+    setCompanyDraft('')
+    setFilterRules(defaults)
+    setFilterBusy(true)
+    try {
+      const { rules, synced } = await saveFilterRules(defaults)
+      setFilterRules(rules)
+      setFilterStatus({
+        text: synced ? '已恢复默认排雷规则并同步至桌面端' : '已恢复默认排雷规则（保存在本地缓存）',
+        kind: synced ? 'ok' : 'muted',
+      })
+    } finally {
+      setFilterBusy(false)
+    }
   }
 
   return (
@@ -176,6 +378,125 @@ export default function App() {
         </div>
 
         {themeNotice && <Notice kind="ok">{themeNotice}</Notice>}
+      </section>
+
+      {/* 列表页筛选与排雷 */}
+      <section className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-0.5 px-0.5">
+          <h2 className="text-[13px] font-semibold text-body2">列表页筛选与排雷</h2>
+          <p className="text-[13px] text-muted">
+            在 BOSS 搜索与推荐列表页自动标注已浏览岗位，并按规则灰显或隐藏外包、低薪及低活跃 HR 岗位。
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[14px] font-medium text-body">启用列表页排雷</span>
+              <span className="text-[12.5px] text-muted">关闭后不再标红或折叠排雷岗位，仅保留已看次数统计。</span>
+            </div>
+            <ToggleSwitch
+              label="启用列表页排雷"
+              checked={filterRules.enabled}
+              onChange={(enabled) => setFilterRules((prev) => ({ ...prev, enabled }))}
+            />
+          </div>
+
+          <div className="h-px bg-line" />
+
+          <label className={cn('flex flex-col gap-1.5', !filterRules.enabled && 'opacity-60')}>
+            <span className="text-[13px] font-medium text-body2">最低期望薪资上限（K）</span>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                max={999}
+                step={1}
+                disabled={!filterRules.enabled}
+                value={filterRules.minSalaryK}
+                onChange={(event) => {
+                  const val = Math.max(0, Math.floor(Number(event.target.value) || 0))
+                  setFilterRules((prev) => ({ ...prev, minSalaryK: val }))
+                }}
+                className="w-28"
+              />
+              <span className="text-[13px] text-muted">K（0 表示不限；日薪 / 面议岗位不误杀）</span>
+            </div>
+          </label>
+
+          <TagInput
+            label="排雷关键词"
+            hint="岗位标题、公司名或标签包含任一关键词即标红；支持回车或逗号分隔批量添加。"
+            placeholder="例如：外包, 驻场, 劳务派遣, 大小周"
+            values={filterRules.excludeKeywords}
+            draft={keywordDraft}
+            disabled={!filterRules.enabled}
+            onDraftChange={setKeywordDraft}
+            onChange={(excludeKeywords) => setFilterRules((prev) => ({ ...prev, excludeKeywords }))}
+          />
+
+          <TagInput
+            label="黑名单公司"
+            hint="公司名包含关键词时直接排雷；支持回车或逗号分隔添加。"
+            placeholder="输入要避开的公司名关键词"
+            values={filterRules.excludeCompanies}
+            draft={companyDraft}
+            disabled={!filterRules.enabled}
+            onDraftChange={setCompanyDraft}
+            onChange={(excludeCompanies) => setFilterRules((prev) => ({ ...prev, excludeCompanies }))}
+          />
+
+          <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-canvas/50 px-3">
+            <div className={cn('flex items-center justify-between gap-4 py-2.5', !filterRules.enabled && 'opacity-60')}>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13.5px] font-medium text-body">标记低活跃 HR</span>
+                <span className="text-[12px] text-muted">识别「半年前活跃」「近半年活跃」「3月内活跃」等低活跃信号。</span>
+              </div>
+              <ToggleSwitch
+                label="标记低活跃 HR"
+                checked={filterRules.hideInactiveHR}
+                disabled={!filterRules.enabled}
+                onChange={(hideInactiveHR) => setFilterRules((prev) => ({ ...prev, hideInactiveHR }))}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 py-2.5">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13.5px] font-medium text-body">弱化已浏览岗位</span>
+                <span className="text-[12px] text-muted">对已看过的岗位卡片轻微降透明度，减少重复点击。</span>
+              </div>
+              <ToggleSwitch
+                label="弱化已浏览岗位"
+                checked={filterRules.dimViewed}
+                onChange={(dimViewed) => setFilterRules((prev) => ({ ...prev, dimViewed }))}
+              />
+            </div>
+
+            <div className={cn('flex items-center justify-between gap-4 py-2.5', !filterRules.enabled && 'opacity-60')}>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13.5px] font-medium text-body">默认隐藏排雷岗位</span>
+                <span className="text-[12px] text-muted">关闭时仅灰显并打红标，开启后列表页默认折叠隐藏。</span>
+              </div>
+              <ToggleSwitch
+                label="默认隐藏排雷岗位"
+                checked={filterRules.autoHideFlagged}
+                disabled={!filterRules.enabled}
+                onChange={(autoHideFlagged) => setFilterRules((prev) => ({ ...prev, autoHideFlagged }))}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <Button variant="primary" disabled={filterBusy} onClick={() => void onSaveFilterRules()}>
+              {filterBusy ? '保存中…' : '保存排雷规则'}
+            </Button>
+            <Button disabled={filterBusy} onClick={() => void onResetFilterRules()}>
+              恢复默认
+            </Button>
+          </div>
+
+          {filterStatus && <Notice kind={filterStatus.kind}>{filterStatus.text}</Notice>}
+        </div>
       </section>
 
       {/* 连接设置 */}

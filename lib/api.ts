@@ -1,3 +1,23 @@
+import {
+  DEFAULT_FILTER_RULES,
+  normalizeFilterRules,
+  type FilterRules,
+} from '@/lib/boss/filter.ts';
+
+export { DEFAULT_FILTER_RULES, normalizeFilterRules, type FilterRules };
+
+export interface ViewedJobSummary {
+  id: string;
+  visits: number;
+  title: string;
+}
+
+export interface ListContext {
+  online: boolean;
+  viewedJobs: Record<string, ViewedJobSummary>;
+  filterRules: FilterRules;
+}
+
 export interface Job {
   id: string;
   title: string;
@@ -97,6 +117,7 @@ export interface Settings {
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:7382';
 const SETTINGS_KEY = 'boss:settings';
+const FILTER_RULES_KEY = 'boss:filterRules';
 
 export async function getSettings(): Promise<Settings> {
   const stored = await browser.storage.local.get(SETTINGS_KEY);
@@ -106,6 +127,57 @@ export async function getSettings(): Promise<Settings> {
 
 export async function saveSettings(settings: Settings): Promise<void> {
   await browser.storage.local.set({ [SETTINGS_KEY]: settings });
+}
+
+export async function loadCachedFilterRules(): Promise<FilterRules> {
+  const stored = await browser.storage.local.get(FILTER_RULES_KEY);
+  const value = stored[FILTER_RULES_KEY] as Partial<FilterRules> | undefined;
+  return normalizeFilterRules(value);
+}
+
+export async function saveCachedFilterRules(rules: Partial<FilterRules>): Promise<FilterRules> {
+  const normalized = normalizeFilterRules(rules);
+  await browser.storage.local.set({ [FILTER_RULES_KEY]: normalized });
+  return normalized;
+}
+
+/** 优先从 boss 桌面端拉取最新排雷规则并写入本地缓存；桌面端离线时优雅降级到本地缓存 */
+export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; online: boolean }> {
+  try {
+    const remote = await api.getSettings();
+    if (remote.filterRules) {
+      const normalized = await saveCachedFilterRules(remote.filterRules);
+      return { rules: normalized, online: true };
+    }
+    const local = await loadCachedFilterRules();
+    return { rules: local, online: true };
+  } catch {
+    const local = await loadCachedFilterRules();
+    return { rules: local, online: false };
+  }
+}
+
+/** 保存排雷规则：先写本地缓存兜底，再尝试同步至 boss 桌面端 */
+export async function saveFilterRules(rules: FilterRules): Promise<{ rules: FilterRules; synced: boolean }> {
+  const normalized = await saveCachedFilterRules(rules);
+  try {
+    const res = await api.saveFilterRules(normalized);
+    const saved = res.filterRules ? await saveCachedFilterRules(res.filterRules) : normalized;
+    return { rules: saved, synced: true };
+  } catch {
+    return { rules: normalized, synced: false };
+  }
+}
+
+/** 监听扩展其他页面对排雷规则的修改，保持列表页与选项页实时同步 */
+export function watchFilterRulesChanges(onChange: (rules: FilterRules) => void): () => void {
+  const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    if (area !== 'local' || !changes[FILTER_RULES_KEY]) return;
+    const next = normalizeFilterRules(changes[FILTER_RULES_KEY].newValue as Partial<FilterRules> | undefined);
+    onChange(next);
+  };
+  browser.storage.onChanged.addListener(listener);
+  return () => browser.storage.onChanged.removeListener(listener);
 }
 
 async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000, baseUrlOverride?: string): Promise<T> {
@@ -132,11 +204,18 @@ export const api = {
   postResume: (resume: Resume) => request<{ ok: boolean }>('/api/resume', { method: 'POST', body: JSON.stringify(resume) }),
   getResume: () => request<{ resume: Resume | null }>('/api/resume').then((r) => r.resume ?? null),
   providers: () => request<{ ready: boolean; providers: ProviderSummary[] }>('/api/providers'),
-  getSettings: () => request<{ theme: string; greetPrefs?: GreetPrefs }>('/api/settings', {}, 2500),
+  getSettings: () =>
+    request<{ theme: string; greetPrefs?: GreetPrefs; filterRules?: FilterRules }>('/api/settings', {}, 2500),
   saveTheme: (theme: string) =>
-    request<{ ok: boolean; theme: string; greetPrefs?: GreetPrefs }>(
+    request<{ ok: boolean; theme: string; greetPrefs?: GreetPrefs; filterRules?: FilterRules }>(
       '/api/settings',
       { method: 'POST', body: JSON.stringify({ theme }) },
+      2500,
+    ),
+  saveFilterRules: (filterRules: FilterRules) =>
+    request<{ ok: boolean; theme: string; greetPrefs?: GreetPrefs; filterRules: FilterRules }>(
+      '/api/settings',
+      { method: 'POST', body: JSON.stringify({ filterRules }) },
       2500,
     ),
   generateGreeting: (job: JobInput, options?: GreetOptions) => {

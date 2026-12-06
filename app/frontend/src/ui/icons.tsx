@@ -380,3 +380,11 @@ export function IconSwap(props: IconProps) {
     </IconBase>
   )
 }
+
+export function IconFilter(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 5h18l-7 8.2v5.3l-4 2v-7.3L3 5Z" />
+    </IconBase>
+  )
+}

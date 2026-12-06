@@ -21,12 +21,13 @@ func init() {
 }
 
 type Server struct {
-	store         *store.Store
-	providers     *appcfg.ProviderStore
-	greet         func(context.Context, store.Job) (greet.Result, error)
-	greetWithOpts func(context.Context, store.Job, greet.Options) (greet.Result, error)
-	reply         func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
-	onThemeChange func(string)
+	store               *store.Store
+	providers           *appcfg.ProviderStore
+	greet               func(context.Context, store.Job) (greet.Result, error)
+	greetWithOpts       func(context.Context, store.Job, greet.Options) (greet.Result, error)
+	reply               func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
+	onThemeChange       func(string)
+	onFilterRulesChange func(appcfg.FilterRules)
 }
 
 // Option 是本机 API 的可选回调。
@@ -40,6 +41,11 @@ func WithOnThemeChange(fn func(string)) Option {
 // WithGreetWithOptions 注入带偏好选项的打招呼语生成函数；若设置则优先于 generate 使用。
 func WithGreetWithOptions(fn func(context.Context, store.Job, greet.Options) (greet.Result, error)) Option {
 	return func(s *Server) { s.greetWithOpts = fn }
+}
+
+// WithOnFilterRulesChange 在扩展修改列表页排雷规则时通知宿主（如推送到 Wails 窗口）。
+func WithOnFilterRulesChange(fn func(appcfg.FilterRules)) Option {
+	return func(s *Server) { s.onFilterRulesChange = fn }
 }
 
 // WithReply 注入多轮聊天回复生成函数；未设置时 /api/reply 返回 503。
@@ -80,7 +86,7 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		apiGroup.POST("/reply", limitBody(1<<20), s.postReply)
 		apiGroup.GET("/providers", s.listProviders)
 		apiGroup.GET("/settings", s.getSettings)
-		apiGroup.POST("/settings", limitBody(1<<14), s.postSettings)
+		apiGroup.POST("/settings", limitBody(1<<16), s.postSettings)
 	}
 
 	return r
@@ -284,21 +290,23 @@ func (s *Server) getSettings(c *gin.Context) {
 		theme = "auto"
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"theme":      theme,
-		"greetPrefs": settings.GreetPrefs,
+		"theme":       theme,
+		"greetPrefs":  settings.GreetPrefs,
+		"filterRules": settings.FilterRules,
 	})
 }
 
 func (s *Server) postSettings(c *gin.Context) {
 	var body struct {
-		Theme      *string            `json:"theme"`
-		GreetPrefs *appcfg.GreetPrefs `json:"greetPrefs"`
+		Theme       *string             `json:"theme"`
+		GreetPrefs  *appcfg.GreetPrefs  `json:"greetPrefs"`
+		FilterRules *appcfg.FilterRules `json:"filterRules"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
-	if body.Theme == nil && body.GreetPrefs == nil {
+	if body.Theme == nil && body.GreetPrefs == nil && body.FilterRules == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing settings fields"})
 		return
 	}
@@ -318,18 +326,25 @@ func (s *Server) postSettings(c *gin.Context) {
 	if body.GreetPrefs != nil {
 		settings.GreetPrefs = appcfg.NormalizeGreetPrefs(*body.GreetPrefs)
 	}
+	if body.FilterRules != nil {
+		settings.FilterRules = *body.FilterRules
+	}
 	if err := s.providers.SaveSettings(settings); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	settings = s.providers.LoadSettings()
+	saved := s.providers.LoadSettings()
 	if body.Theme != nil && s.onThemeChange != nil {
-		s.onThemeChange(settings.Theme)
+		s.onThemeChange(saved.Theme)
+	}
+	if body.FilterRules != nil && s.onFilterRulesChange != nil {
+		s.onFilterRulesChange(saved.FilterRules)
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"ok":         true,
-		"theme":      settings.Theme,
-		"greetPrefs": settings.GreetPrefs,
+		"ok":          true,
+		"theme":       saved.Theme,
+		"greetPrefs":  saved.GreetPrefs,
+		"filterRules": saved.FilterRules,
 	})
 }
 

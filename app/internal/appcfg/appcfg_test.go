@@ -206,3 +206,62 @@ func TestGreetPrefsNormalizationAndBackwardsCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
+	ps := NewProviderStore(testPaths(t))
+
+	// 1. 首次读取（settings.json 不存在）返回默认排雷规则
+	initial := ps.LoadSettings()
+	if !initial.FilterRules.Enabled || !initial.FilterRules.HideInactiveHR || !initial.FilterRules.DimViewed || initial.FilterRules.AutoHideFlagged {
+		t.Fatalf("unexpected default filter booleans: %+v", initial.FilterRules)
+	}
+	if initial.FilterRules.ExcludeCompanies == nil || len(initial.FilterRules.ExcludeCompanies) != 0 {
+		t.Fatalf("default excludeCompanies should be empty non-nil slice, got %#v", initial.FilterRules.ExcludeCompanies)
+	}
+	if len(initial.FilterRules.ExcludeKeywords) != 3 {
+		t.Fatalf("default excludeKeywords len=%d, want 3 (%v)", len(initial.FilterRules.ExcludeKeywords), initial.FilterRules.ExcludeKeywords)
+	}
+
+	// 2. 老版本 settings.json（不含 filterRules 字段）应补齐默认排雷规则
+	if err := os.WriteFile(ps.Paths().Settings, []byte(`{"theme":"dark","intervalHours":12}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrated := ps.LoadSettings()
+	if migrated.Theme != "dark" || migrated.IntervalHours != 12 {
+		t.Fatalf("legacy fields lost: %+v", migrated)
+	}
+	if !migrated.FilterRules.Enabled || len(migrated.FilterRules.ExcludeKeywords) != 3 {
+		t.Fatalf("legacy settings should receive default filterRules: %+v", migrated.FilterRules)
+	}
+
+	// 3. 用户显式清空排雷关键词、传入负薪资或空白/重复项时，应规范化并尊重清空结果
+	if err := ps.SaveSettings(Settings{
+		Theme:         "light",
+		IntervalHours: 6,
+		FilterRules: FilterRules{
+			Enabled:          false,
+			ExcludeCompanies: []string{" 外包A ", "", "外包A", "黑名单B"},
+			ExcludeKeywords:  []string{},
+			MinSalaryK:       -20,
+			HideInactiveHR:   false,
+			DimViewed:        false,
+			AutoHideFlagged:  true,
+		},
+	}); err != nil {
+		t.Fatalf("save custom filter rules: %v", err)
+	}
+
+	got := ps.LoadSettings()
+	if got.FilterRules.Enabled || got.FilterRules.HideInactiveHR || got.FilterRules.DimViewed || !got.FilterRules.AutoHideFlagged {
+		t.Errorf("booleans not preserved: %+v", got.FilterRules)
+	}
+	if got.FilterRules.MinSalaryK != 0 {
+		t.Errorf("negative minSalaryK should normalize to 0, got %d", got.FilterRules.MinSalaryK)
+	}
+	if got.FilterRules.ExcludeKeywords == nil || len(got.FilterRules.ExcludeKeywords) != 0 {
+		t.Errorf("explicitly cleared excludeKeywords should stay empty, got %#v", got.FilterRules.ExcludeKeywords)
+	}
+	if len(got.FilterRules.ExcludeCompanies) != 2 || got.FilterRules.ExcludeCompanies[0] != "外包A" || got.FilterRules.ExcludeCompanies[1] != "黑名单B" {
+		t.Errorf("excludeCompanies not trimmed/deduped: %#v", got.FilterRules.ExcludeCompanies)
+	}
+}

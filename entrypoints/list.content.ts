@@ -1,0 +1,954 @@
+import {
+  DEFAULT_FILTER_RULES,
+  loadCachedFilterRules,
+  normalizeFilterRules,
+  watchFilterRulesChanges,
+  type FilterRules,
+  type ListContext,
+  type ViewedJobSummary,
+} from '@/lib/api.ts';
+import { evaluateJobCard } from '@/lib/boss/filter.ts';
+import { jobId } from '@/lib/boss/url.ts';
+
+const STYLE_ID = 'boss-list-filter-style';
+const HOST_ID = 'boss-list-filter-host';
+const BAR_CLASS = 'boss-lf-bar';
+const CLASS_VIEWED_DIM = 'boss-lf-viewed-dim';
+const CLASS_FLAGGED_DIM = 'boss-lf-flagged-dim';
+const CLASS_HIDDEN = 'boss-lf-hidden';
+
+const PRIMARY_CARD_SELECTORS = [
+  'li.job-card-wrapper',
+  '.job-card-wrapper',
+  'li.job-card-box',
+  '.job-card-box',
+  'li[ka*="search_list"]',
+  'li[ka*="job_list"]',
+];
+
+const FALLBACK_CARD_SELECTOR = '[class*="job-card"]';
+const NOISE_CARD_CLASS_RE = /(?:^|[-_])(list|container|header|footer|body|left|right|info|tag|title|salary|company|desc|icon|btn|bar)(?:$|[-_])/i;
+
+const TITLE_SELECTORS = [
+  '.job-name',
+  '.job-title .job-name',
+  '[class*="job-name"]',
+  '[class*="job-title"]',
+  'a[href*="/job_detail/"]',
+];
+
+const SALARY_SELECTORS = ['.salary', '.job-salary', '[class*="salary"]'];
+
+const COMPANY_SELECTORS = [
+  '.company-name a',
+  '.company-name',
+  'a[href*="/gongsi/"]',
+  '[class*="company-name"]',
+  '.company-info a',
+];
+
+const HR_ACTIVE_SELECTORS = [
+  '.boss-online-tag',
+  '.boss-active-time',
+  '.active-time',
+  '[class*="active-time"]',
+  '[class*="online-tag"]',
+  '.info-public',
+  '.boss-info',
+  '.job-card-footer',
+];
+
+const TAG_SELECTORS = [
+  '.tag-list li',
+  '.tag-list span',
+  '.job-tag-list li',
+  '[class*="tag-list"] li',
+  '[class*="tag-list"] span',
+  '.info-desc',
+];
+
+const ACTIVE_PHRASE_RE =
+  /(?:刚刚活跃|今日活跃|今天活跃|昨日活跃|昨天活跃|本周活跃|本月活跃|半年前活跃|近半年活跃|半年内活跃|一年前活跃|1年前活跃|\d+\s*年前活跃|年前活跃|近?\s*(?:[2-9]|1[0-2]|[二两三四五六七八九十])\s*个?月(?:内|前)?\s*活跃|很久未活跃|长期未活跃|长时间未活跃|半年前|半年内)/;
+
+interface ScanStats {
+  total: number;
+  viewed: number;
+  flagged: number;
+  hidden: number;
+}
+
+interface FilterState {
+  rules: FilterRules;
+  viewedJobs: Record<string, ViewedJobSummary>;
+  online: boolean;
+  hideFlagged: boolean;
+  hideViewed: boolean;
+  collapsed: boolean;
+  refreshing: boolean;
+  refreshTip: string;
+  stats: ScanStats;
+  userToggledHideFlagged: boolean;
+}
+
+export default defineContentScript({
+  matches: [
+    '*://*.zhipin.com/web/geek/job*',
+    '*://*.zhipin.com/web/geek/jobs*',
+    '*://*.zhipin.com/web/geek/recommend*',
+    '*://*.zhipin.com/c*/*',
+  ],
+  runAt: 'document_idle',
+  main() {
+    if (!document.body) return;
+
+    ensurePageStyles();
+
+    const state: FilterState = {
+      rules: {
+        ...DEFAULT_FILTER_RULES,
+        excludeCompanies: [...DEFAULT_FILTER_RULES.excludeCompanies],
+        excludeKeywords: [...DEFAULT_FILTER_RULES.excludeKeywords],
+      },
+      viewedJobs: {},
+      online: true,
+      hideFlagged: DEFAULT_FILTER_RULES.autoHideFlagged,
+      hideViewed: false,
+      collapsed: false,
+      refreshing: false,
+      refreshTip: '',
+      stats: { total: 0, viewed: 0, flagged: 0, hidden: 0 },
+      userToggledHideFlagged: false,
+    };
+
+    let scanTimer: ReturnType<typeof setTimeout> | undefined;
+    let tipTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastContextFetchAt = 0;
+    let disposed = false;
+
+    const toolbar = mountFloatingBar({
+      onToggleHideFlagged: () => {
+        state.hideFlagged = !state.hideFlagged;
+        state.userToggledHideFlagged = true;
+        scanAllCards();
+      },
+      onToggleHideViewed: () => {
+        state.hideViewed = !state.hideViewed;
+        scanAllCards();
+      },
+      onRefresh: () => {
+        void refreshContext(true);
+      },
+      onOpenSettings: () => {
+        browser.runtime.sendMessage({ type: 'OPEN_OPTIONS' }).catch(() => {});
+      },
+      onToggleCollapse: () => {
+        state.collapsed = !state.collapsed;
+        toolbar.render(state);
+      },
+    });
+
+    function showTip(text: string) {
+      state.refreshTip = text;
+      toolbar.render(state);
+      clearTimeout(tipTimer);
+      tipTimer = setTimeout(() => {
+        if (disposed) return;
+        state.refreshTip = '';
+        toolbar.render(state);
+      }, 2200);
+    }
+
+    function scanAllCards() {
+      if (disposed) return;
+      const cards = findJobCards();
+      let viewed = 0;
+      let flagged = 0;
+      let hidden = 0;
+
+      for (const card of cards) {
+        const extracted = extractCard(card);
+        const viewedInfo = lookupViewed(state.viewedJobs, extracted.id);
+        const evaluation = evaluateJobCard(extracted, state.rules);
+
+        if (viewedInfo) viewed += 1;
+        if (evaluation.flagged) flagged += 1;
+
+        const shouldHide =
+          (state.hideFlagged && evaluation.flagged) || (state.hideViewed && Boolean(viewedInfo));
+        if (shouldHide) hidden += 1;
+
+        applyCardDecoration(card, {
+          viewed: viewedInfo,
+          reasons: evaluation.reasons,
+          flagged: evaluation.flagged,
+          dimViewed: state.rules.dimViewed,
+          hidden: shouldHide,
+        });
+      }
+
+      state.stats = {
+        total: cards.length,
+        viewed,
+        flagged,
+        hidden,
+      };
+      toolbar.render(state);
+    }
+
+    function scheduleScan(delay = 220) {
+      clearTimeout(scanTimer);
+      scanTimer = setTimeout(scanAllCards, delay);
+    }
+
+    async function refreshContext(manual = false) {
+      if (disposed) return;
+      const now = Date.now();
+      if (!manual && now - lastContextFetchAt < 2500) return;
+      lastContextFetchAt = now;
+
+      if (manual) {
+        state.refreshing = true;
+        toolbar.render(state);
+      }
+
+      try {
+        const response = (await browser.runtime.sendMessage({ type: 'GET_LIST_CONTEXT' })) as
+          | (ListContext & { error?: string })
+          | undefined;
+        if (disposed) return;
+        if (response && !response.error && response.filterRules) {
+          state.online = Boolean(response.online);
+          state.viewedJobs = response.viewedJobs ?? {};
+          state.rules = normalizeFilterRules(response.filterRules);
+          if (!state.userToggledHideFlagged || manual) {
+            state.hideFlagged = state.rules.autoHideFlagged;
+            if (manual) state.userToggledHideFlagged = false;
+          }
+          scanAllCards();
+          if (manual) {
+            showTip(state.online ? '规则与浏览记录已刷新' : '桌面端离线，已使用本地缓存规则');
+          }
+          return;
+        }
+      } catch {
+        // 降级到扩展本地缓存
+      } finally {
+        if (!disposed && manual) {
+          state.refreshing = false;
+          toolbar.render(state);
+        }
+      }
+
+      const cached = await loadCachedFilterRules().catch(() => DEFAULT_FILTER_RULES);
+      if (disposed) return;
+      state.online = false;
+      state.rules = normalizeFilterRules(cached);
+      if (!state.userToggledHideFlagged) {
+        state.hideFlagged = state.rules.autoHideFlagged;
+      }
+      scanAllCards();
+      if (manual) {
+        showTip('已使用本地缓存规则');
+      }
+    }
+
+    // 点击岗位卡片链接时，乐观标记为已看，切回列表立刻有反馈
+    const onDocumentClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest(`#${HOST_ID}`)) return;
+      const link = target.closest<HTMLAnchorElement>('a[href*="/job_detail/"]');
+      if (!link) return;
+      const href = link.getAttribute('href') || link.href || '';
+      if (!href) return;
+      const id = jobId(href);
+      if (!id) return;
+      const prev = state.viewedJobs[id];
+      state.viewedJobs[id] = {
+        id,
+        visits: (prev?.visits ?? 0) + 1,
+        title: prev?.title || cleanText(link.textContent || ''),
+      };
+      scheduleScan(80);
+    };
+
+    // 切回列表页时自动同步最新浏览历史和桌面端规则
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshContext(false);
+      }
+    };
+
+    // 监听扩展选项页的规则变更，无需刷新页面即可生效
+    const unwatchRules = watchFilterRulesChanges((nextRules) => {
+      if (disposed) return;
+      state.rules = nextRules;
+      if (!state.userToggledHideFlagged) {
+        state.hideFlagged = nextRules.autoHideFlagged;
+      }
+      scanAllCards();
+    });
+
+    const observer = new MutationObserver((mutations) => {
+      if (!hasExternalMutations(mutations)) return;
+      scheduleScan(240);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    document.addEventListener('click', onDocumentClick, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // 首次先用本地缓存规则立即渲染，同时拉取桌面端最新数据
+    void loadCachedFilterRules()
+      .then((cached) => {
+        if (disposed) return;
+        state.rules = normalizeFilterRules(cached);
+        state.hideFlagged = state.rules.autoHideFlagged;
+        scanAllCards();
+      })
+      .finally(() => {
+        void refreshContext(false);
+      });
+
+    window.addEventListener(
+      'pagehide',
+      () => {
+        disposed = true;
+        clearTimeout(scanTimer);
+        clearTimeout(tipTimer);
+        observer.disconnect();
+        unwatchRules();
+        document.removeEventListener('click', onDocumentClick, true);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        toolbar.destroy();
+      },
+      { once: true },
+    );
+  },
+});
+
+function cleanText(raw: string): string {
+  return raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function isOwnNode(node: Node): boolean {
+  if (!(node instanceof Element)) {
+    return Boolean(node.parentElement?.closest(`.${BAR_CLASS}, #${HOST_ID}, #${STYLE_ID}`));
+  }
+  return (
+    node.id === HOST_ID ||
+    node.id === STYLE_ID ||
+    node.classList.contains(BAR_CLASS) ||
+    Boolean(node.closest(`.${BAR_CLASS}, #${HOST_ID}`))
+  );
+}
+
+function hasExternalMutations(mutations: MutationRecord[]): boolean {
+  for (const m of mutations) {
+    if (isOwnNode(m.target)) continue;
+    for (const node of m.addedNodes) {
+      if (!isOwnNode(node)) return true;
+    }
+    for (const node of m.removedNodes) {
+      if (!isOwnNode(node)) return true;
+    }
+  }
+  return false;
+}
+
+function distinctJobLinkCount(el: Element): number {
+  const links = el.querySelectorAll<HTMLAnchorElement>('a[href*="/job_detail/"]');
+  const ids = new Set<string>();
+  for (const link of links) {
+    const href = link.getAttribute('href') || link.href || '';
+    if (!href) continue;
+    ids.add(jobId(href));
+    if (ids.size > 1) return ids.size;
+  }
+  return ids.size;
+}
+
+function looksLikeSingleJobCard(el: HTMLElement): boolean {
+  if (el.id === HOST_ID || el.closest(`#${HOST_ID}`)) return false;
+  if (distinctJobLinkCount(el) > 1) return false;
+
+  const hasJobLink = Boolean(el.querySelector('a[href*="/job_detail/"]'));
+  const hasJobTitle = Boolean(el.querySelector('.job-name, [class*="job-name"], [class*="job-title"]'));
+  const hasSalary = Boolean(el.querySelector('.salary, [class*="salary"]'));
+  return hasJobLink || (hasJobTitle && hasSalary);
+}
+
+/** 扫描当前页面中的 BOSS 岗位卡片并去重嵌套容器 */
+function findJobCards(): HTMLElement[] {
+  const candidates: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+
+  for (const selector of PRIMARY_CARD_SELECTORS) {
+    for (const el of document.querySelectorAll<HTMLElement>(selector)) {
+      if (seen.has(el) || !looksLikeSingleJobCard(el)) continue;
+      seen.add(el);
+      candidates.push(el);
+    }
+  }
+
+  if (candidates.length === 0) {
+    for (const el of document.querySelectorAll<HTMLElement>(FALLBACK_CARD_SELECTOR)) {
+      if (seen.has(el)) continue;
+      const cls = typeof el.className === 'string' ? el.className : '';
+      if (NOISE_CARD_CLASS_RE.test(cls)) continue;
+      if (!looksLikeSingleJobCard(el)) continue;
+      seen.add(el);
+      candidates.push(el);
+    }
+  }
+
+  // 若外层 <li> 仅包裹单一卡片，则优先操作外层 <li>，避免隐藏后留下空白占位
+  const normalized = candidates.map((el) => {
+    const parentLi = el.closest<HTMLElement>('li');
+    if (parentLi && parentLi !== el && looksLikeSingleJobCard(parentLi)) {
+      return parentLi;
+    }
+    return el;
+  });
+
+  const unique = Array.from(new Set(normalized));
+  // 去掉被另一个已选单岗卡片包含的子节点
+  return unique.filter((el) => !unique.some((other) => other !== el && other.contains(el)));
+}
+
+function pickCardText(card: HTMLElement, selectors: string[]): string {
+  for (const selector of selectors) {
+    const nodes = card.querySelectorAll<HTMLElement>(selector);
+    for (const node of nodes) {
+      if (node.closest(`.${BAR_CLASS}`)) continue;
+      const text = cleanText(node.textContent || '');
+      if (text) return text;
+    }
+  }
+  return '';
+}
+
+function pickCardTags(card: HTMLElement): string[] {
+  const tags: string[] = [];
+  const seen = new Set<string>();
+  for (const selector of TAG_SELECTORS) {
+    const nodes = card.querySelectorAll<HTMLElement>(selector);
+    for (const node of nodes) {
+      if (node.closest(`.${BAR_CLASS}`)) continue;
+      const text = cleanText(node.textContent || '');
+      if (!text || text.length > 40 || seen.has(text)) continue;
+      seen.add(text);
+      tags.push(text);
+    }
+  }
+  return tags;
+}
+
+function extractHrActive(card: HTMLElement): string {
+  // 1. 优先从专属活跃度元素读取
+  for (const selector of HR_ACTIVE_SELECTORS.slice(0, 5)) {
+    const el = card.querySelector<HTMLElement>(selector);
+    if (!el || el.closest(`.${BAR_CLASS}`)) continue;
+    const text = cleanText(el.textContent || '');
+    if (text) return text;
+  }
+
+  // 2. 从 HR 信息 / 卡片底部提取活跃度短语
+  for (const selector of HR_ACTIVE_SELECTORS.slice(5)) {
+    const el = card.querySelector<HTMLElement>(selector);
+    if (!el || el.closest(`.${BAR_CLASS}`)) continue;
+    const text = cleanText(el.textContent || '');
+    const match = ACTIVE_PHRASE_RE.exec(text);
+    if (match?.[0]) return match[0];
+  }
+
+  // 3. 兜底：从整卡文本中匹配明确活跃度短语（排除我们自己的徽标）
+  const cloneText = Array.from(card.childNodes)
+    .filter((n) => !isOwnNode(n))
+    .map((n) => n.textContent || '')
+    .join(' ');
+  const fallbackMatch = ACTIVE_PHRASE_RE.exec(cleanText(cloneText));
+  return fallbackMatch?.[0] ?? '';
+}
+
+function extractJobId(card: HTMLElement): string {
+  const link = card.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
+  if (link) {
+    const href = link.getAttribute('href') || link.href || '';
+    if (href) return jobId(href);
+  }
+  const dataId =
+    card.getAttribute('data-jid') ||
+    card.getAttribute('data-encrypt-id') ||
+    card.querySelector<HTMLElement>('[data-jid]')?.getAttribute('data-jid') ||
+    '';
+  return dataId.trim();
+}
+
+function extractCard(card: HTMLElement) {
+  return {
+    id: extractJobId(card),
+    title: pickCardText(card, TITLE_SELECTORS),
+    company: pickCardText(card, COMPANY_SELECTORS),
+    salary: pickCardText(card, SALARY_SELECTORS),
+    hrActive: extractHrActive(card),
+    tags: pickCardTags(card),
+  };
+}
+
+function lookupViewed(
+  viewedJobs: Record<string, ViewedJobSummary>,
+  id: string,
+): ViewedJobSummary | null {
+  if (!id) return null;
+  const direct = viewedJobs[id];
+  if (direct) return direct;
+  if (!id.endsWith('.html')) {
+    const withHtml = viewedJobs[`${id}.html`];
+    if (withHtml) return withHtml;
+  } else {
+    const bare = viewedJobs[id.slice(0, -5)];
+    if (bare) return bare;
+  }
+  return null;
+}
+
+function applyCardDecoration(
+  card: HTMLElement,
+  opts: {
+    viewed: ViewedJobSummary | null;
+    reasons: string[];
+    flagged: boolean;
+    dimViewed: boolean;
+    hidden: boolean;
+  },
+) {
+  const sig = JSON.stringify([
+    opts.viewed?.visits ?? 0,
+    opts.reasons,
+    opts.flagged,
+    opts.dimViewed,
+    opts.hidden,
+  ]);
+  if (card.dataset.bossLfSig === sig) return;
+  card.dataset.bossLfSig = sig;
+
+  card.classList.toggle(CLASS_HIDDEN, opts.hidden);
+  card.classList.toggle(CLASS_FLAGGED_DIM, !opts.hidden && opts.flagged);
+  card.classList.toggle(CLASS_VIEWED_DIM, !opts.hidden && !opts.flagged && Boolean(opts.viewed) && opts.dimViewed);
+
+  let bar = card.querySelector<HTMLElement>(`:scope > .${BAR_CLASS}`);
+  const needsBar = Boolean(opts.viewed) || opts.reasons.length > 0;
+
+  if (!needsBar) {
+    bar?.remove();
+    return;
+  }
+
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = BAR_CLASS;
+    card.prepend(bar);
+  }
+
+  bar.replaceChildren();
+
+  if (opts.viewed) {
+    const badge = document.createElement('span');
+    badge.className = 'boss-lf-badge boss-lf-badge-viewed';
+    badge.textContent = `已看 ${opts.viewed.visits} 次`;
+    bar.appendChild(badge);
+  }
+
+  for (const reason of opts.reasons) {
+    const badge = document.createElement('span');
+    badge.className = 'boss-lf-badge boss-lf-badge-flag';
+    badge.textContent = reason;
+    bar.appendChild(badge);
+  }
+}
+
+function ensurePageStyles() {
+  if (document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = `
+    .${CLASS_HIDDEN} {
+      display: none !important;
+    }
+    .${CLASS_VIEWED_DIM} {
+      opacity: 0.68 !important;
+      transition: opacity 0.16s ease !important;
+    }
+    .${CLASS_VIEWED_DIM}:hover {
+      opacity: 1 !important;
+    }
+    .${CLASS_FLAGGED_DIM} {
+      opacity: 0.5 !important;
+      filter: grayscale(0.35);
+      transition: opacity 0.16s ease, filter 0.16s ease !important;
+    }
+    .${CLASS_FLAGGED_DIM}:hover {
+      opacity: 0.92 !important;
+      filter: grayscale(0.05);
+    }
+    .${BAR_CLASS} {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      padding: 8px 14px 4px;
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 12px;
+      line-height: 1.35;
+      pointer-events: auto;
+    }
+    .${BAR_CLASS} .boss-lf-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .${BAR_CLASS} .boss-lf-badge-viewed {
+      background: rgba(13, 148, 136, 0.11);
+      color: #0f766e;
+      border: 1px solid rgba(13, 148, 136, 0.28);
+    }
+    .${BAR_CLASS} .boss-lf-badge-flag {
+      background: rgba(220, 38, 38, 0.1);
+      color: #dc2626;
+      border: 1px solid rgba(220, 38, 38, 0.28);
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+}
+
+interface FloatingBarHandlers {
+  onToggleHideFlagged: () => void;
+  onToggleHideViewed: () => void;
+  onRefresh: () => void;
+  onOpenSettings: () => void;
+  onToggleCollapse: () => void;
+}
+
+function mountFloatingBar(handlers: FloatingBarHandlers) {
+  document.getElementById(HOST_ID)?.remove();
+
+  const host = document.createElement('div');
+  host.id = HOST_ID;
+  host.style.cssText = 'position: fixed; right: 20px; bottom: 20px; z-index: 2147483000;';
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  const style = document.createElement('style');
+  style.textContent = `
+    :host {
+      all: initial;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 13px;
+      color: #14171f;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 288px;
+      max-width: 360px;
+      padding: 11px 13px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid rgba(15, 23, 42, 0.1);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 13px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+      cursor: pointer;
+      color: #14171f;
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .pill:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #0d9488;
+      flex-shrink: 0;
+    }
+    .dot.paused {
+      background: #9ca3af;
+    }
+    .stats {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #14171f;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .tag-muted {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      color: #6b7280;
+      white-space: nowrap;
+    }
+    .collapse-btn {
+      width: 24px;
+      height: 24px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: #6b7280;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .collapse-btn:hover {
+      background: #f3f4f6;
+      color: #14171f;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid #e5e7eb;
+      background: #f9fafb;
+      color: #374151;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .btn:hover {
+      background: #f3f4f6;
+      border-color: #d1d5db;
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .btn.active-danger {
+      background: #fef2f2;
+      border-color: rgba(220, 38, 38, 0.35);
+      color: #dc2626;
+    }
+    .btn.active-teal {
+      background: #f0fdfa;
+      border-color: rgba(13, 148, 136, 0.38);
+      color: #0f766e;
+    }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+      border-top: 1px solid rgba(15, 23, 42, 0.06);
+      font-size: 11.5px;
+      color: #6b7280;
+    }
+    .tip {
+      color: #0f766e;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .link-btn {
+      border: none;
+      background: transparent;
+      color: #0d9488;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 0;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+  `;
+
+  const root = document.createElement('div');
+  shadow.appendChild(style);
+  shadow.appendChild(root);
+  document.body.appendChild(host);
+
+  function render(state: FilterState) {
+    const { total, viewed, flagged, hidden } = state.stats;
+    root.replaceChildren();
+
+    if (state.collapsed) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'pill';
+      pill.title = '展开 boss 排雷控制条';
+      pill.addEventListener('click', handlers.onToggleCollapse);
+
+      const dot = document.createElement('span');
+      dot.className = state.rules.enabled ? 'dot' : 'dot paused';
+      pill.appendChild(dot);
+
+      const label = document.createElement('span');
+      label.textContent = `共 ${total} · 已看 ${viewed} · 排雷 ${flagged}`;
+      pill.appendChild(label);
+
+      root.appendChild(pill);
+      return;
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'title-wrap';
+
+    const dot = document.createElement('span');
+    dot.className = state.rules.enabled ? 'dot' : 'dot paused';
+    titleWrap.appendChild(dot);
+
+    const stats = document.createElement('span');
+    stats.className = 'stats';
+    stats.textContent = `共 ${total} 岗 · 已看 ${viewed} · 排雷 ${flagged}`;
+    titleWrap.appendChild(stats);
+
+    if (!state.rules.enabled) {
+      const paused = document.createElement('span');
+      paused.className = 'tag-muted';
+      paused.textContent = '已停用';
+      titleWrap.appendChild(paused);
+    } else if (!state.online) {
+      const offline = document.createElement('span');
+      offline.className = 'tag-muted';
+      offline.textContent = '离线缓存';
+      titleWrap.appendChild(offline);
+    }
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'collapse-btn';
+    collapseBtn.title = '折叠控制条';
+    collapseBtn.setAttribute('aria-label', '折叠控制条');
+    collapseBtn.textContent = '−';
+    collapseBtn.addEventListener('click', handlers.onToggleCollapse);
+
+    header.appendChild(titleWrap);
+    header.appendChild(collapseBtn);
+    panel.appendChild(header);
+
+    // Actions
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const hideFlaggedBtn = document.createElement('button');
+    hideFlaggedBtn.type = 'button';
+    hideFlaggedBtn.className = `btn ${state.hideFlagged ? 'active-danger' : ''}`;
+    hideFlaggedBtn.textContent = state.hideFlagged ? `已隐藏排雷 (${flagged})` : '隐藏排雷';
+    hideFlaggedBtn.addEventListener('click', handlers.onToggleHideFlagged);
+
+    const hideViewedBtn = document.createElement('button');
+    hideViewedBtn.type = 'button';
+    hideViewedBtn.className = `btn ${state.hideViewed ? 'active-teal' : ''}`;
+    hideViewedBtn.textContent = state.hideViewed ? `已隐藏已看 (${viewed})` : '隐藏已看';
+    hideViewedBtn.addEventListener('click', handlers.onToggleHideViewed);
+
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'btn';
+    refreshBtn.disabled = state.refreshing;
+    refreshBtn.textContent = state.refreshing ? '刷新中…' : '刷新规则';
+    refreshBtn.addEventListener('click', handlers.onRefresh);
+
+    actions.appendChild(hideFlaggedBtn);
+    actions.appendChild(hideViewedBtn);
+    actions.appendChild(refreshBtn);
+    panel.appendChild(actions);
+
+    // Footer
+    const footer = document.createElement('div');
+    footer.className = 'footer';
+
+    const hint = document.createElement('span');
+    if (state.refreshTip) {
+      hint.className = 'tip';
+      hint.textContent = state.refreshTip;
+    } else if (hidden > 0) {
+      hint.textContent = `当前已隐藏 ${hidden} 个岗位`;
+    } else {
+      hint.textContent = '可在扩展设置或桌面端调整规则';
+    }
+
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'link-btn';
+    settingsBtn.textContent = '规则设置 →';
+    settingsBtn.title = '打开 boss 扩展设置页';
+    settingsBtn.addEventListener('click', handlers.onOpenSettings);
+
+    footer.appendChild(hint);
+    footer.appendChild(settingsBtn);
+    panel.appendChild(footer);
+
+    root.appendChild(panel);
+  }
+
+  return {
+    render,
+    destroy: () => host.remove(),
+  };
+}

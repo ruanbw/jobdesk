@@ -336,6 +336,11 @@ func main() {
 					a.Event.Emit("boss:settings:theme", theme)
 				}
 			}),
+			api.WithOnFilterRulesChange(func(rules appcfg.FilterRules) {
+				if a := appRef.Load(); a != nil {
+					a.Event.Emit("boss:settings:filterRules", rules)
+				}
+			}),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

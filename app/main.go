@@ -501,7 +501,10 @@ func main() {
 	chatService := chat.New(providers, runtime, nil)
 	chatService.SetStore(st)
 
-	updateService, err := update.New(version, envOr("JOBDESK_UPDATE_URL", updateManifest), updatePublicKey,
+	// 更新清单地址（JOBDESK_UPDATE_URL 可覆盖，用来指向测试服务器）：
+	// 应用更新与运行时更新必须用同一个地址，否则两边会拿到不同版本的清单。
+	manifestURL := envOr("JOBDESK_UPDATE_URL", updateManifest)
+	updateService, err := update.New(version, manifestURL, updatePublicKey,
 		func(name string, payload any) {
 			if a := appRef.Load(); a != nil {
 				a.Event.Emit(name, payload)
@@ -571,7 +574,7 @@ func main() {
 	}
 
 	go runUpdateLoop(loopCtx, updateService, providers, chatService, app)
-	go keepRuntimeCurrent(loopCtx, filepath.Join(cfg.Dir, "runtime"))
+	go keepRuntimeCurrent(loopCtx, manifestURL, filepath.Join(cfg.Dir, "runtime"))
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "JobDesk · 求职台",
@@ -878,7 +881,7 @@ func updatePublicKeyBytes() ed25519.PublicKey {
 // 应用更新包不带 runtime：Windows 的更新包只能是单个 exe（Wails 只认唯一顶层
 // 条目），macOS 的 thin 包也不含 runtime。所以 bun/pi 升级只能由应用自己拉一次。
 // 失败只记日志：聊天继续用旧运行时，不影响启动。
-func keepRuntimeCurrent(ctx context.Context, dir string) {
+func keepRuntimeCurrent(ctx context.Context, manifestURL, dir string) {
 	key := updatePublicKeyBytes()
 	if len(key) == 0 {
 		return // 没有公钥的构建不装任何东西（与 UpdateAPI.Install 同一口径）
@@ -888,7 +891,7 @@ func keepRuntimeCurrent(ctx context.Context, dir string) {
 		return
 	}
 	old := update.RuntimeVersionIn(dir)
-	version, err := update.EnsureRuntime(ctx, updateManifest, key, dir)
+	version, err := update.EnsureRuntime(ctx, manifestURL, key, dir)
 	if err != nil {
 		log.Printf("更新运行时失败（继续用 %q）: %v", old, err)
 		return

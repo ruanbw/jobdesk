@@ -1,14 +1,30 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { Job } from '@/lib/api.ts'
-import { Button, Description, Hint, SectionTitle } from '../ui'
-import { IconArrowLeft, IconExternalLink, IconSearch } from '../ui/icons.tsx'
+import type { Job, MatchLevel } from '@/lib/api.ts'
+import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
+import { IconArrowLeft, IconCheck, IconCopy, IconExternalLink, IconSearch, IconSparkles } from '../ui/icons.tsx'
 
 interface Props {
   jobs: Job[]
   offline: boolean
   pending: number
   onOpen: (url: string) => void
+}
+
+type MatchFilter = 'all' | 'high' | 'medium' | 'low'
+
+const MATCH_FILTERS: { value: MatchFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'high', label: '高匹配' },
+  { value: 'medium', label: '方向相关' },
+  { value: 'low', label: '跨栈' },
+]
+
+function matchBadgeMeta(level?: MatchLevel): { label: string; detailLabel: string; tone: 'success' | 'accent' | 'danger' } | null {
+  if (level === 'high') return { label: '高匹配', detailLabel: '匹配度高', tone: 'success' }
+  if (level === 'medium') return { label: '方向相关', detailLabel: '方向相关', tone: 'accent' }
+  if (level === 'low') return { label: '跨栈', detailLabel: '技术栈差距较大', tone: 'danger' }
+  return null
 }
 
 function formatTime(timestamp: number): string {
@@ -32,15 +48,36 @@ function formatFull(timestamp: number): string {
 export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [matchFilter, setMatchFilter] = useState<MatchFilter>('all')
+  const [copiedGreeting, setCopiedGreeting] = useState(false)
+  const [copyError, setCopyError] = useState('')
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), [])
+
   const selected = jobs.find((job) => job.id === selectedId) ?? null
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return jobs
-    return jobs.filter((job) =>
-      [job.title, job.company, job.salary].some((item) => item?.toLowerCase().includes(q)),
-    )
-  }, [jobs, query])
+    return jobs.filter((job) => {
+      if (matchFilter !== 'all' && (job.matchLevel || '') !== matchFilter) return false
+      if (!q) return true
+      return [job.title, job.company, job.salary].some((item) => item?.toLowerCase().includes(q))
+    })
+  }, [jobs, query, matchFilter])
+
+  const copyGreeting = async (text: string) => {
+    if (!text) return
+    setCopyError('')
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedGreeting(true)
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopiedGreeting(false), 1500)
+    } catch {
+      setCopyError('复制失败，请检查浏览器剪贴板权限')
+    }
+  }
 
   if (offline) {
     return (
@@ -64,9 +101,23 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   }
 
   if (selected) {
+    const badge = matchBadgeMeta(selected.matchLevel)
+    const gaps = selected.matchGaps ?? []
+    const transferable = selected.matchTransferable ?? []
+    const lastGreeting = selected.lastGreeting?.trim() ?? ''
+
     return (
       <>
-        <Button size="sm" variant="subtle" className="-ml-1 self-start" onClick={() => setSelectedId(null)}>
+        <Button
+          size="sm"
+          variant="subtle"
+          className="-ml-1 self-start"
+          onClick={() => {
+            setSelectedId(null)
+            setCopiedGreeting(false)
+            setCopyError('')
+          }}
+        >
           <IconArrowLeft size={14} />
           返回列表
         </Button>
@@ -95,6 +146,46 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
             {formatTime(selected.lastSeen)} · 共 {selected.visits} 次 · 最近 {formatFull(selected.lastSeen)}
           </Hint>
         </header>
+
+        {(badge || lastGreeting) && (
+          <section className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <SectionTitle className="inline-flex items-center gap-1.5">
+                <IconSparkles size={14} className="text-accent" />
+                匹配评估与打招呼语
+              </SectionTitle>
+              {lastGreeting && (
+                <Button size="sm" onClick={() => void copyGreeting(lastGreeting)}>
+                  {copiedGreeting ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
+                  {copiedGreeting ? '已复制' : '复制'}
+                </Button>
+              )}
+            </div>
+
+            {badge && (
+              <div
+                className={cn(
+                  'flex flex-col gap-1 rounded-xl border px-3 py-2.5',
+                  selected.matchLevel === 'low' ? 'border-danger/30 bg-danger-soft' : 'border-line bg-surface',
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge tone={badge.tone}>{badge.detailLabel}</Badge>
+                  {selected.greetingUpdatedAt ? (
+                    <span className="text-[11.5px] text-muted tabular-nums">
+                      {formatTime(selected.greetingUpdatedAt)}
+                    </span>
+                  ) : null}
+                </div>
+                {gaps.length > 0 && <Hint>简历缺口：{gaps.join('、')}</Hint>}
+                {transferable.length > 0 && <Hint>可迁移能力：{transferable.join('、')}</Hint>}
+              </div>
+            )}
+
+            {lastGreeting && <Description>{lastGreeting}</Description>}
+            {copyError && <Notice kind="error">{copyError}</Notice>}
+          </section>
+        )}
 
         <section className="flex flex-col gap-2">
           <SectionTitle>职位描述</SectionTitle>
@@ -125,31 +216,74 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按匹配度筛选">
+        {MATCH_FILTERS.map((item) => {
+          const active = matchFilter === item.value
+          return (
+            <button
+              key={item.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setMatchFilter(item.value)}
+              className={cn(
+                'h-6 rounded-full px-2.5 text-[11.5px] transition-colors duration-150',
+                active
+                  ? 'bg-accent font-medium text-accent-fg'
+                  : 'border border-line bg-surface text-muted hover:text-body',
+              )}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
       <ul className="flex flex-col gap-1.5">
         {filtered.length === 0 && (
           <li className="py-6 text-center text-[13px] text-muted">没有匹配的历史岗位</li>
         )}
-        {filtered.map((job) => (
-          <li key={job.id}>
-            <button
-              type="button"
-              className="flex w-full flex-col gap-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface2/60"
-              onClick={() => setSelectedId(job.id)}
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="line-clamp-1 text-[14px] font-medium text-body">{job.title || job.url}</span>
-                {job.salary && (
-                  <span className="shrink-0 text-[13px] font-semibold text-accent tabular-nums">{job.salary}</span>
-                )}
-              </div>
-              <span className="truncate text-[13px] text-muted">{job.company || '—'}</span>
-              <span className="text-[12px] text-muted/80 tabular-nums">
-                {formatTime(job.lastSeen)}
-                {job.visits > 1 && ` · ${job.visits} 次`}
-              </span>
-            </button>
-          </li>
-        ))}
+        {filtered.map((job) => {
+          const badge = matchBadgeMeta(job.matchLevel)
+          return (
+            <li key={job.id}>
+              <button
+                type="button"
+                className="flex w-full flex-col gap-1 rounded-xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-surface2/60"
+                onClick={() => {
+                  setSelectedId(job.id)
+                  setCopiedGreeting(false)
+                  setCopyError('')
+                }}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="line-clamp-1 text-[14px] font-medium text-body">{job.title || job.url}</span>
+                  {job.salary && (
+                    <span className="shrink-0 text-[13px] font-semibold text-accent tabular-nums">{job.salary}</span>
+                  )}
+                </div>
+                <span className="truncate text-[13px] text-muted">{job.company || '—'}</span>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {badge && (
+                    <Badge tone={badge.tone} className="px-1.5 py-0 text-[11px]">
+                      {badge.label}
+                    </Badge>
+                  )}
+                  {job.lastGreeting?.trim() && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-surface2 px-1.5 py-0 text-[11px] leading-4 text-muted">
+                      <IconSparkles size={10} className="text-accent" />
+                      已写招呼
+                    </span>
+                  )}
+                  <span className="ml-auto text-[12px] text-muted/80 tabular-nums">
+                    {formatTime(job.lastSeen)}
+                    {job.visits > 1 && ` · ${job.visits} 次`}
+                  </span>
+                </div>
+              </button>
+            </li>
+          )
+        })}
       </ul>
 
       <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">

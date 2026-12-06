@@ -21,17 +21,22 @@ const (
 )
 
 type Job struct {
-	ID          string   `json:"id" gorm:"primaryKey;column:id"`
-	Title       string   `json:"title" gorm:"column:title;not null;default:''"`
-	Salary      string   `json:"salary" gorm:"column:salary;not null;default:''"`
-	Company     string   `json:"company" gorm:"column:company;not null;default:''"`
-	Meta        []string `json:"meta" gorm:"column:meta;serializer:json;not null;default:'[]'"`
-	Tags        []string `json:"tags" gorm:"column:tags;serializer:json;not null;default:'[]'"`
-	Description string   `json:"description" gorm:"column:description;not null;default:''"`
-	URL         string   `json:"url" gorm:"column:url;not null;default:''"`
-	Visits      int      `json:"visits" gorm:"column:visits;not null;default:0"`
-	FirstSeen   int64    `json:"firstSeen" gorm:"column:first_seen;not null"`
-	LastSeen    int64    `json:"lastSeen" gorm:"column:last_seen;not null;index:idx_jobs_last_seen,sort:desc"`
+	ID                string   `json:"id" gorm:"primaryKey;column:id"`
+	Title             string   `json:"title" gorm:"column:title;not null;default:''"`
+	Salary            string   `json:"salary" gorm:"column:salary;not null;default:''"`
+	Company           string   `json:"company" gorm:"column:company;not null;default:''"`
+	Meta              []string `json:"meta" gorm:"column:meta;serializer:json;not null;default:'[]'"`
+	Tags              []string `json:"tags" gorm:"column:tags;serializer:json;not null;default:'[]'"`
+	Description       string   `json:"description" gorm:"column:description;not null;default:''"`
+	URL               string   `json:"url" gorm:"column:url;not null;default:''"`
+	Visits            int      `json:"visits" gorm:"column:visits;not null;default:0"`
+	FirstSeen         int64    `json:"firstSeen" gorm:"column:first_seen;not null"`
+	LastSeen          int64    `json:"lastSeen" gorm:"column:last_seen;not null;index:idx_jobs_last_seen,sort:desc"`
+	MatchLevel        string   `json:"matchLevel" gorm:"column:match_level;not null;default:''"`
+	MatchGaps         []string `json:"matchGaps" gorm:"column:match_gaps;serializer:json;not null;default:'[]'"`
+	MatchTransferable []string `json:"matchTransferable" gorm:"column:match_transferable;serializer:json;not null;default:'[]'"`
+	LastGreeting      string   `json:"lastGreeting" gorm:"column:last_greeting;not null;default:''"`
+	GreetingUpdatedAt int64    `json:"greetingUpdatedAt" gorm:"column:greeting_updated_at;not null;default:0"`
 }
 
 type Section struct {
@@ -102,7 +107,7 @@ func (resumeRecord) TableName() string { return "resumes" }
 // 老库（早期手写 DDL）一旦触发重建就把 NOT NULL 列写成 NULL（first_seen 报错）。
 // 建表交给这里的 DDL，结构变更时在这里加列，并配合 ensureColumns 平滑升级老库。
 const schema = `
-CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
 CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
@@ -114,6 +119,14 @@ CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name T
 type columnSpec struct {
 	name string
 	ddl  string
+}
+
+var jobMigrations = []columnSpec{
+	{name: "match_level", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "match_gaps", ddl: "TEXT NOT NULL DEFAULT '[]'"},
+	{name: "match_transferable", ddl: "TEXT NOT NULL DEFAULT '[]'"},
+	{name: "last_greeting", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "greeting_updated_at", ddl: "INTEGER NOT NULL DEFAULT 0"},
 }
 
 var resumeMigrations = []columnSpec{
@@ -147,6 +160,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	st := &Store{db: db}
+	if err := st.ensureColumns("jobs", jobMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
 	if err := st.ensureColumns("resumes", resumeMigrations); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
@@ -199,9 +216,11 @@ func (s *Store) UpsertJob(job Job) error {
 	}
 	job.Meta = orEmpty(job.Meta)
 	job.Tags = orEmpty(job.Tags)
+	job.MatchGaps = orEmpty(job.MatchGaps)
+	job.MatchTransferable = orEmpty(job.MatchTransferable)
 	job.Visits = 0
 
-	// 抓空的字段不覆盖库里的旧值
+	// 抓空的字段不覆盖库里的旧值，也不覆盖已落库的匹配度评估与打招呼语
 	return s.db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.Assignments(map[string]any{
@@ -215,6 +234,33 @@ func (s *Store) UpsertJob(job Job) error {
 			"last_seen":   gorm.Expr("MAX(jobs.last_seen, excluded.last_seen)"),
 		}),
 	}).Create(&job).Error
+}
+
+// SaveJobGreeting 持久化岗位的匹配度评估结果与最新生成的打招呼语。
+// 若该岗位尚未入库，UPDATE 影响行数为 0 且不返回错误。
+func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string, greeting string, at int64) error {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return errors.New("jobID 不能为空")
+	}
+	level = strings.TrimSpace(level)
+	switch level {
+	case "", "high", "medium", "low":
+	default:
+		level = "medium"
+	}
+	if at == 0 {
+		at = nowMillis()
+	}
+	return s.db.Model(&Job{}).Where("id = ?", jobID).
+		Select("match_level", "match_gaps", "match_transferable", "last_greeting", "greeting_updated_at").
+		Updates(Job{
+			MatchLevel:        level,
+			MatchGaps:         orEmpty(gaps),
+			MatchTransferable: orEmpty(transferable),
+			LastGreeting:      greeting,
+			GreetingUpdatedAt: at,
+		}).Error
 }
 
 func (s *Store) AddVisit(jobID string, at int64) error {
@@ -243,6 +289,8 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 	for i := range jobs {
 		jobs[i].Meta = orEmpty(jobs[i].Meta)
 		jobs[i].Tags = orEmpty(jobs[i].Tags)
+		jobs[i].MatchGaps = orEmpty(jobs[i].MatchGaps)
+		jobs[i].MatchTransferable = orEmpty(jobs[i].MatchTransferable)
 	}
 	return jobs, nil
 }
@@ -262,6 +310,8 @@ func (s *Store) GetJob(id string) (*Job, error) {
 	}
 	job.Meta = orEmpty(job.Meta)
 	job.Tags = orEmpty(job.Tags)
+	job.MatchGaps = orEmpty(job.MatchGaps)
+	job.MatchTransferable = orEmpty(job.MatchTransferable)
 	return &job, nil
 }
 

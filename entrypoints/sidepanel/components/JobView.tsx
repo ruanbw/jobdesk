@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { api, type Assessment, type GreetOptions, type GreetTone, type GreetingResult } from '@/lib/api.ts'
+import { api, type Assessment, type GreetOptions, type GreetTone, type GreetingResult, type Job } from '@/lib/api.ts'
 import type { JobInfo } from '@/lib/boss/messages.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
@@ -13,29 +13,45 @@ const TONE_PILLS: { value: '' | GreetTone; label: string }[] = [
   { value: 'story', label: '成果' },
 ]
 
+function assessmentFromSaved(saved?: Job | null): Assessment | null {
+  if (!saved?.matchLevel) return null
+  return {
+    level: saved.matchLevel,
+    gaps: saved.matchGaps ?? [],
+    transferable: saved.matchTransferable ?? [],
+  }
+}
+
 interface Props {
   job: JobInfo
+  savedJob?: Job | null
   onRefresh: () => void
+  onGenerated?: () => void
   /** app 里是否已有可用的模型（没有就禁用生成） */
   modelReady: boolean
 }
 
-export function JobView({ job, onRefresh, modelReady }: Props) {
+export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: Props) {
   const [copiedAll, setCopiedAll] = useState(false)
   const [copiedGreeting, setCopiedGreeting] = useState(false)
-  const [greeting, setGreeting] = useState('')
-  const [variants, setVariants] = useState<string[]>([])
+  const [greeting, setGreeting] = useState(() => savedJob?.lastGreeting?.trim() ?? '')
+  const [variants, setVariants] = useState<string[]>(() => {
+    const initial = savedJob?.lastGreeting?.trim() ?? ''
+    return initial ? [initial] : []
+  })
   const [activeVariant, setActiveVariant] = useState(0)
   const [tone, setTone] = useState<'' | GreetTone>('')
   const [multiVariant, setMultiVariant] = useState(false)
   const [variantTouched, setVariantTouched] = useState(false)
-  const [assessment, setAssessment] = useState<Assessment | null>(null)
+  const [assessment, setAssessment] = useState<Assessment | null>(() => assessmentFromSaved(savedJob))
   const [violations, setViolations] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [filled, setFilled] = useState(false)
   const mountedRef = useRef(true)
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const generatedLocallyRef = useRef(false)
+  const lastJobUrlRef = useRef(job.url)
 
   useEffect(() => {
     mountedRef.current = true
@@ -52,6 +68,30 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
       timersRef.current = []
     }
   }, [])
+
+  // 切换岗位时重置状态；历史记录异步加载完成时自动回显上次已落库的匹配度与打招呼语
+  useEffect(() => {
+    const urlChanged = lastJobUrlRef.current !== job.url
+    if (urlChanged) {
+      lastJobUrlRef.current = job.url
+      generatedLocallyRef.current = false
+      setViolations([])
+      setError('')
+      setFilled(false)
+      setCopiedGreeting(false)
+      setActiveVariant(0)
+    }
+    if (generatedLocallyRef.current || busy) return
+
+    const savedText = savedJob?.lastGreeting?.trim() ?? ''
+    const savedAssessment = assessmentFromSaved(savedJob)
+    if (urlChanged || savedText || savedAssessment) {
+      setGreeting(savedText)
+      setVariants(savedText ? [savedText] : [])
+      setActiveVariant(0)
+      setAssessment(savedAssessment)
+    }
+  }, [job.url, savedJob, busy])
 
   const activeGreeting = variants[activeVariant] ?? greeting
 
@@ -115,11 +155,13 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
         setError('没有拿到内容，请检查桌面端设置里的模型配置')
         return
       }
+      generatedLocallyRef.current = true
       setGreeting(primary)
       setVariants(nextVariants.length > 0 ? nextVariants : [primary])
       setActiveVariant(0)
       setAssessment(result?.assessment ?? null)
       setViolations(result?.violations ?? [])
+      onGenerated?.()
     } catch (err) {
       if (!mountedRef.current) return
       setError(err instanceof Error ? err.message : String(err))
@@ -238,35 +280,36 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
           </button>
         </div>
 
+        {assessment && (
+          <div
+            className={cn(
+              'flex flex-col gap-1 rounded-xl border px-3 py-2.5',
+              assessment.level === 'low' ? 'border-danger/30 bg-danger-soft' : 'border-line bg-surface',
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <Badge
+                tone={
+                  assessment.level === 'high' ? 'success' : assessment.level === 'medium' ? 'accent' : 'danger'
+                }
+              >
+                {assessment.level === 'high' ? '匹配度高' : assessment.level === 'medium' ? '方向相关' : '技术栈差距较大'}
+              </Badge>
+            </div>
+            {assessment.gaps.length > 0 && <Hint>简历缺口：{assessment.gaps.join('、')}</Hint>}
+            {assessment.transferable.length > 0 && <Hint>可迁移能力：{assessment.transferable.join('、')}</Hint>}
+            {assessment.level === 'low' && <Hint>已按「诚实自荐」方式生成，不虚构未具备的经历。</Hint>}
+            {violations.length > 0 && (
+              <p className="inline-flex items-start gap-1.5 text-[12px] text-danger">
+                <IconAlert size={14} className="mt-0.5 shrink-0" />
+                <span>重写后仍提及 {violations.join('、')}，发送前建议手动核对。</span>
+              </p>
+            )}
+          </div>
+        )}
+
         {activeGreeting ? (
           <>
-            {assessment && (
-              <div
-                className={cn(
-                  'flex flex-col gap-1 rounded-xl border px-3 py-2.5',
-                  assessment.level === 'low' ? 'border-danger/30 bg-danger-soft' : 'border-line bg-surface',
-                )}
-              >
-                <div className="flex items-center gap-2">
-                  <Badge
-                    tone={
-                      assessment.level === 'high' ? 'success' : assessment.level === 'medium' ? 'accent' : 'danger'
-                    }
-                  >
-                    {assessment.level === 'high' ? '匹配度高' : assessment.level === 'medium' ? '方向相关' : '技术栈差距较大'}
-                  </Badge>
-                </div>
-                {assessment.gaps.length > 0 && <Hint>简历缺口：{assessment.gaps.join('、')}</Hint>}
-                {assessment.transferable.length > 0 && <Hint>可迁移能力：{assessment.transferable.join('、')}</Hint>}
-                {assessment.level === 'low' && <Hint>已按「诚实自荐」方式生成，不虚构未具备的经历。</Hint>}
-                {violations.length > 0 && (
-                  <p className="inline-flex items-start gap-1.5 text-[12px] text-danger">
-                    <IconAlert size={14} className="mt-0.5 shrink-0" />
-                    <span>重写后仍提及 {violations.join('、')}，发送前建议手动核对。</span>
-                  </p>
-                )}
-              </div>
-            )}
             {variants.length > 1 && (
               <div
                 role="tablist"

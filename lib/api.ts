@@ -18,6 +18,8 @@ export interface ListContext {
   filterRules: FilterRules;
 }
 
+export type MatchLevel = '' | 'high' | 'medium' | 'low';
+
 export interface Job {
   id: string;
   title: string;
@@ -30,10 +32,25 @@ export interface Job {
   visits: number;
   firstSeen: number;
   lastSeen: number;
+  matchLevel?: MatchLevel;
+  matchGaps?: string[];
+  matchTransferable?: string[];
+  lastGreeting?: string;
+  greetingUpdatedAt?: number;
 }
 
-/** 扩展上报岗位时不需要 visits/firstSeen 这些服务端字段 */
-export type JobInput = Omit<Job, 'visits' | 'firstSeen' | 'lastSeen'>;
+/** 扩展上报岗位时不需要 visits/firstSeen 及服务端匹配评估、打招呼语字段 */
+export type JobInput = Omit<
+  Job,
+  | 'visits'
+  | 'firstSeen'
+  | 'lastSeen'
+  | 'matchLevel'
+  | 'matchGaps'
+  | 'matchTransferable'
+  | 'lastGreeting'
+  | 'greetingUpdatedAt'
+>;
 
 export interface ResumeSection {
   key: string;

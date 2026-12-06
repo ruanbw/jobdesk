@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -40,6 +41,7 @@ const LowMatchSystem = `你是求职者本人，正在 BOSS 直聘上给招聘�
 
 // Brief 是生成时用到的岗位摘要。
 type Brief struct {
+	JobID       string
 	Title       string
 	Company     string
 	Meta        []string
@@ -309,6 +311,9 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 			}
 			if normalized := Normalize(text); normalized != "" {
 				final, violations, regenerated, err := enforce(normalized, assessment, provider, system, user, ctx)
+				if err == nil {
+					persistJobGreeting(st, job.JobID, assessment, final)
+				}
 				return Result{
 					Text:        final,
 					Variants:    []string{final},
@@ -378,6 +383,7 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 			}
 		}
 
+		persistJobGreeting(st, job.JobID, assessment, finalVariants[0])
 		return Result{
 			Text:        finalVariants[0],
 			Variants:    finalVariants,
@@ -388,6 +394,15 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 	}
 
 	return Result{Assessment: assessment}, errors.New("模型没返回可用的多版本打招呼语（可能只输出了推理内容），换一个对话模型或再点一次")
+}
+
+func persistJobGreeting(st *store.Store, jobID string, assessment Assessment, text string) {
+	if st == nil || strings.TrimSpace(jobID) == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	if err := st.SaveJobGreeting(jobID, assessment.Level, assessment.Gaps, assessment.Transferable, text, time.Now().UnixMilli()); err != nil {
+		log.Printf("保存岗位打招呼语与匹配度失败 (job=%s): %v", jobID, err)
+	}
 }
 
 var variantPrefixRe = regexp.MustCompile(`^(?:(?:\d+|[一二三四五])[\.、\)）]\s*|[-*•]\s*|(?:版本|角度|方案|打招呼语)\s*[0-9一二三]?\s*(?:[（(][^）)]*[）)])?\s*[：:]\s*)`)

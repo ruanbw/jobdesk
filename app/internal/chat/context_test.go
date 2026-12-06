@@ -325,6 +325,54 @@ func TestDefaultChatPromptMentionsContextFiles(t *testing.T) {
 	}
 }
 
+func TestSyncContextExportsMatchAndLastGreeting(t *testing.T) {
+	st := openTestStore(t)
+	svc := newTestService(t)
+	svc.SetStore(st)
+
+	now := time.Now().UnixMilli()
+	if err := st.UpsertJob(store.Job{
+		ID:          "job-assessed-1",
+		Title:       "云原生 Go 开发",
+		Salary:      "35-50K",
+		Company:     "极光云",
+		Description: "负责 K8s Operator 与控制面研发。",
+		FirstSeen:   now,
+		LastSeen:    now,
+	}); err != nil {
+		t.Fatalf("upsert job: %v", err)
+	}
+	if err := st.SaveJobGreeting(
+		"job-assessed-1",
+		"medium",
+		[]string{"缺少 Operator 实战"},
+		[]string{"Go 后端高并发", "Docker 容器化"},
+		"您好，关注到贵司云原生 Go 岗，我有 4 年 Go 控制面与容器化经验，想了解团队目前核心方向。",
+		now+1000,
+	); err != nil {
+		t.Fatalf("SaveJobGreeting: %v", err)
+	}
+
+	dir := filepath.Join(t.TempDir(), "conv-assessed")
+	if err := svc.SyncContext(dir, "job-assessed-1"); err != nil {
+		t.Fatalf("SyncContext: %v", err)
+	}
+
+	jobsIndex := mustRead(t, filepath.Join(dir, "context", "jobs.md"))
+	if !strings.Contains(jobsIndex, "匹配度") || !strings.Contains(jobsIndex, "方向相关") {
+		t.Errorf("jobs.md should include match level column and value:\n%s", jobsIndex)
+	}
+
+	for _, rel := range []string{filepath.Join("context", "jobs", "job-assessed-1.md"), filepath.Join("context", "current-job.md")} {
+		text := mustRead(t, filepath.Join(dir, rel))
+		for _, want := range []string{"方向相关", "缺少 Operator 实战", "Go 后端高并发", "最近生成的打招呼语", "我有 4 年 Go 控制面与容器化经验"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q:\n%s", rel, want, text)
+			}
+		}
+	}
+}
+
 func mustRead(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

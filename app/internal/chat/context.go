@@ -314,24 +314,26 @@ func formatJobsIndexMarkdown(jobs []store.Job, detailPaths map[string]string, ex
 	}
 
 	b.WriteString(fmt.Sprintf("共 %d 个已同步岗位（最近 %d 个已导出完整 JD 到 `context/jobs/` 目录，按最近查看时间倒序排列）。\n\n", len(jobs), exportedCount))
-	b.WriteString("| 岗位 ID | 职位 | 公司 | 薪资 | 条件 | 浏览次数 | 最近查看时间 | 详细文件 |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| 岗位 ID | 职位 | 公司 | 薪资 | 匹配度 | 条件 | 浏览次数 | 最近查看时间 | 详细文件 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 
 	for _, job := range jobs {
 		title := fallbackText(job.Title, "未命名岗位")
 		company := fallbackText(job.Company, "—")
 		salary := fallbackText(job.Salary, "—")
+		matchLabel := formatMatchLevel(job.MatchLevel)
 		meta := fallbackText(strings.Join(job.Meta, " / "), "—")
 		lastSeen := fallbackText(formatTimestamp(job.LastSeen), "—")
 		fileCell := "—"
 		if path, ok := detailPaths[job.ID]; ok {
 			fileCell = "`" + path + "`"
 		}
-		b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %d | %s | %s |\n",
+		b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %d | %s | %s |\n",
 			escapeTableCell(escapeInlineCode(job.ID)),
 			escapeTableCell(title),
 			escapeTableCell(company),
 			escapeTableCell(salary),
+			escapeTableCell(matchLabel),
 			escapeTableCell(meta),
 			job.Visits,
 			escapeTableCell(lastSeen),
@@ -340,6 +342,19 @@ func formatJobsIndexMarkdown(jobs []store.Job, detailPaths map[string]string, ex
 	}
 
 	return b.String()
+}
+
+func formatMatchLevel(level string) string {
+	switch strings.TrimSpace(level) {
+	case "high":
+		return "高匹配"
+	case "medium":
+		return "方向相关"
+	case "low":
+		return "跨栈"
+	default:
+		return "—"
+	}
 }
 
 func formatJobMarkdown(job store.Job, focused bool) string {
@@ -373,6 +388,23 @@ func formatJobMarkdown(job store.Job, focused bool) string {
 	}
 	if url := strings.TrimSpace(job.URL); url != "" {
 		b.WriteString("- 原页面链接：" + url + "\n")
+	}
+	if match := strings.TrimSpace(job.MatchLevel); match != "" {
+		b.WriteString(fmt.Sprintf("- 匹配度评估：%s（%s）\n", formatMatchLevel(match), match))
+	}
+	if len(job.MatchGaps) > 0 {
+		b.WriteString("- 简历缺口：" + strings.Join(job.MatchGaps, "、") + "\n")
+	}
+	if len(job.MatchTransferable) > 0 {
+		b.WriteString("- 可迁移能力：" + strings.Join(job.MatchTransferable, "、") + "\n")
+	}
+
+	if greeting := strings.TrimSpace(job.LastGreeting); greeting != "" {
+		b.WriteString("\n## 最近生成的打招呼语\n\n")
+		b.WriteString(greeting + "\n")
+		if job.GreetingUpdatedAt > 0 {
+			b.WriteString("\n- 生成时间：" + formatTimestamp(job.GreetingUpdatedAt) + "\n")
+		}
 	}
 
 	b.WriteString("\n## 职位描述\n\n")

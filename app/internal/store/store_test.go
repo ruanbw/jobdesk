@@ -303,3 +303,123 @@ func TestPruneProtectsActiveResume(t *testing.T) {
 		t.Fatalf("expected oldest active resume from LatestResume, got %+v, err=%v", latest, err)
 	}
 }
+
+func TestLegacyJobsTableMigration(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy-jobs.db")
+
+	// 模拟老版本数据库：jobs 表缺少 match_* / last_greeting / greeting_updated_at 列
+	rawDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	legacyDDL := `CREATE TABLE jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL);`
+	if err := rawDB.Exec(legacyDDL).Error; err != nil {
+		t.Fatalf("create legacy jobs table: %v", err)
+	}
+	if err := rawDB.Exec(`INSERT INTO jobs (id, title, salary, company, meta, tags, description, url, visits, first_seen, last_seen) VALUES ('legacy-1', '老岗位', '25-40K', '旧公司', '["北京"]', '["Go"]', '职位描述', 'https://example.test/job/legacy-1', 2, 1000, 2000)`).Error; err != nil {
+		t.Fatalf("insert legacy job: %v", err)
+	}
+	sqlDB, _ := rawDB.DB()
+	_ = sqlDB.Close()
+
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open migrated store: %v", err)
+	}
+	defer st.Close()
+
+	job, err := st.GetJob("legacy-1")
+	if err != nil || job == nil {
+		t.Fatalf("get legacy job = %+v, err=%v", job, err)
+	}
+	if job.MatchLevel != "" || job.LastGreeting != "" || job.GreetingUpdatedAt != 0 {
+		t.Errorf("unexpected default match fields: %+v", job)
+	}
+	if job.MatchGaps == nil || len(job.MatchGaps) != 0 || job.MatchTransferable == nil || len(job.MatchTransferable) != 0 {
+		t.Errorf("match slices should be non-nil empty: gaps=%#v transferable=%#v", job.MatchGaps, job.MatchTransferable)
+	}
+
+	if err := st.SaveJobGreeting("legacy-1", "high", []string{"缺 K8s 经验"}, []string{"高并发架构"}, "您好，应聘老岗位。", 5000); err != nil {
+		t.Fatalf("save greeting on migrated job: %v", err)
+	}
+	updated, err := st.GetJob("legacy-1")
+	if err != nil || updated == nil {
+		t.Fatalf("get updated legacy job: %+v, err=%v", updated, err)
+	}
+	if updated.MatchLevel != "high" || len(updated.MatchGaps) != 1 || updated.MatchGaps[0] != "缺 K8s 经验" ||
+		len(updated.MatchTransferable) != 1 || updated.MatchTransferable[0] != "高并发架构" ||
+		updated.LastGreeting != "您好，应聘老岗位。" || updated.GreetingUpdatedAt != 5000 {
+		t.Errorf("migrated job greeting not saved properly: %+v", updated)
+	}
+}
+
+func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
+	st := openTemp(t)
+
+	if err := st.UpsertJob(Job{
+		ID:          "job-match-1",
+		Title:       "Go 架构师",
+		Salary:      "40-60K",
+		Company:     "星辰科技",
+		Meta:        []string{"上海", "5-10年"},
+		Tags:        []string{"Go", "微服务"},
+		Description: "负责分布式网关建设",
+		URL:         "https://example.test/job/match-1",
+		FirstSeen:   1000,
+		LastSeen:    1000,
+	}); err != nil {
+		t.Fatalf("upsert initial: %v", err)
+	}
+
+	// 保存匹配评估与打招呼语
+	if err := st.SaveJobGreeting(
+		"job-match-1",
+		"low",
+		[]string{"无 C++ 经验", "无 Qt 经验"},
+		[]string{"并发调优", "工程化能力"},
+		"您好，看到贵司 Go 架构师岗位，虽偏不同栈但具备扎实并发调优经验。",
+		9000,
+	); err != nil {
+		t.Fatalf("SaveJobGreeting: %v", err)
+	}
+
+	// 再次浏览同一岗位触发 UpsertJob（带空的 match 字段），不应冲掉已落库的评估与招呼语
+	if err := st.UpsertJob(Job{
+		ID:       "job-match-1",
+		Title:    "Go 架构师（核心团队）",
+		Salary:   "45-65K",
+		LastSeen: 12000,
+	}); err != nil {
+		t.Fatalf("re-upsert job: %v", err)
+	}
+
+	got, err := st.GetJob("job-match-1")
+	if err != nil || got == nil {
+		t.Fatalf("GetJob = %+v, err=%v", got, err)
+	}
+	if got.Title != "Go 架构师（核心团队）" || got.Salary != "45-65K" || got.LastSeen != 12000 {
+		t.Errorf("basic fields should update: %+v", got)
+	}
+	if got.MatchLevel != "low" || len(got.MatchGaps) != 2 || got.MatchGaps[0] != "无 C++ 经验" ||
+		len(got.MatchTransferable) != 2 || got.MatchTransferable[1] != "工程化能力" ||
+		got.LastGreeting != "您好，看到贵司 Go 架构师岗位，虽偏不同栈但具备扎实并发调优经验。" ||
+		got.GreetingUpdatedAt != 9000 {
+		t.Errorf("UpsertJob overwrote match/greeting fields: %+v", got)
+	}
+
+	// ListJobs 也应完整读回且切片非 nil
+	list, err := st.ListJobs(10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListJobs = %+v, err=%v", list, err)
+	}
+	if list[0].MatchLevel != "low" || list[0].LastGreeting == "" || len(list[0].MatchGaps) != 2 {
+		t.Errorf("ListJobs missing match/greeting: %+v", list[0])
+	}
+
+	// 对尚未入库的 jobID 调用 SaveJobGreeting 不报错
+	if err := st.SaveJobGreeting("not-exist-yet", "high", nil, nil, "hello", 10000); err != nil {
+		t.Errorf("SaveJobGreeting on missing job should ignore rows affected=0, got: %v", err)
+	}
+}

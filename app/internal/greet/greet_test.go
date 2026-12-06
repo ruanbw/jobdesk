@@ -3,6 +3,7 @@ package greet
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -374,5 +375,114 @@ func TestParseVariantsJSONAndFallbacks(t *testing.T) {
 	// 5. 空内容应报错
 	if _, err := parseVariants("   ", 3); err == nil {
 		t.Fatal("empty raw should fail")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestGenerateGreetPersistsMatchAndGreeting(t *testing.T) {
+	st, providers := newProviderStore(t)
+
+	callNum := 0
+	origTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		callNum++
+		var content string
+		switch callNum {
+		case 1:
+			// Assess 响应
+			content = `{"level":"high","gaps":["缺 K8s 经验"],"transferable":["高并发治理","性能调优"]}`
+		case 2:
+			// 单版本生成响应
+			content = "看到贵司在招 Go 架构师，我有 5 年高并发与性能调优实战经验，方便聊聊团队当前核心挑战吗？"
+		case 3:
+			// 多版本生成响应（Assess 命中缓存，直接走生成）
+			content = `{"variants":["版本一：我有 5 年高并发架构经验，想了解贵司核心方向。","版本二：此前主导系统 P99 降幅 60%，方便聊聊技术难点吗？"]}`
+		default:
+			content = "默认回复"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+		})
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(string(payload))),
+			Request:    r,
+		}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = origTransport })
+
+	if _, err := providers.UpsertProvider(store.Provider{
+		Name:         "Mock",
+		Kind:         "openai",
+		BaseURL:      "http://mock.local/v1",
+		APIKey:       "sk-test",
+		Models:       []string{"mock-chat"},
+		DefaultModel: "mock-chat",
+	}); err != nil {
+		t.Fatalf("seed provider: %v", err)
+	}
+	if err := st.SaveResume(store.Resume{
+		Name:     "张三",
+		Text:     "5 年 Go 后端高并发架构经验",
+		SyncedAt: 1000,
+	}); err != nil {
+		t.Fatalf("save resume: %v", err)
+	}
+	if err := st.UpsertJob(store.Job{
+		ID:          "persist-job-1",
+		Title:       "Go 架构师",
+		Company:     "测试科技",
+		Description: "负责高并发分布式网关研发",
+		FirstSeen:   1000,
+		LastSeen:    1000,
+	}); err != nil {
+		t.Fatalf("upsert job: %v", err)
+	}
+
+	brief := Brief{
+		JobID:       "persist-job-1",
+		Title:       "Go 架构师",
+		Company:     "测试科技",
+		Description: "负责高并发分布式网关研发",
+	}
+
+	// 1. 单版本生成自动落库
+	res, err := GenerateWithOptions(context.Background(), st, providers, brief, Options{Variants: 1})
+	if err != nil {
+		t.Fatalf("GenerateWithOptions single: %v", err)
+	}
+	if res.Assessment.Level != "high" || !strings.Contains(res.Text, "Go 架构师") {
+		t.Fatalf("unexpected single result: %+v", res)
+	}
+
+	saved, err := st.GetJob("persist-job-1")
+	if err != nil || saved == nil {
+		t.Fatalf("GetJob after single: %+v, err=%v", saved, err)
+	}
+	if saved.MatchLevel != "high" || len(saved.MatchGaps) != 1 || saved.MatchGaps[0] != "缺 K8s 经验" ||
+		len(saved.MatchTransferable) != 2 || saved.LastGreeting != res.Text || saved.GreetingUpdatedAt <= 0 {
+		t.Fatalf("job not persisted properly after single generate: %+v", saved)
+	}
+
+	// 2. 多版本生成也应将首选版本落库
+	resMulti, err := GenerateWithOptions(context.Background(), st, providers, brief, Options{Variants: 2})
+	if err != nil {
+		t.Fatalf("GenerateWithOptions multi: %v", err)
+	}
+	if len(resMulti.Variants) != 2 {
+		t.Fatalf("expected 2 variants, got %+v", resMulti.Variants)
+	}
+	saved2, err := st.GetJob("persist-job-1")
+	if err != nil || saved2 == nil {
+		t.Fatalf("GetJob after multi: %+v, err=%v", saved2, err)
+	}
+	if saved2.LastGreeting != resMulti.Variants[0] || saved2.MatchLevel != "high" {
+		t.Fatalf("job not persisted properly after multi generate: %+v", saved2)
 	}
 }

@@ -127,6 +127,7 @@ func (d *DataService) DeleteResume(id int64) error { return d.store.DeleteResume
 func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job) (greet.Result, error) {
 		return greet.Generate(ctx, st, providers, greet.Brief{
+			JobID:       job.ID,
 			Title:       job.Title,
 			Company:     job.Company,
 			Meta:        job.Meta,
@@ -139,6 +140,7 @@ func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Co
 func greetWithOptionsFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job, greet.Options) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job, opts greet.Options) (greet.Result, error) {
 		return greet.GenerateWithOptions(ctx, st, providers, greet.Brief{
+			JobID:       job.ID,
 			Title:       job.Title,
 			Company:     job.Company,
 			Meta:        job.Meta,
@@ -251,6 +253,7 @@ func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
 // GenerateGreetingWithOptions 给窗口用的带偏好选项的打招呼语生成方法
 func (d *DataService) GenerateGreetingWithOptions(job store.Job, opts greet.Options) (greet.Result, error) {
 	return greet.GenerateWithOptions(context.Background(), d.store, d.providers, greet.Brief{
+		JobID:       job.ID,
 		Title:       job.Title,
 		Company:     job.Company,
 		Meta:        job.Meta,

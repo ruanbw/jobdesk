@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
+import { jobId } from '@/lib/boss/url.ts'
 import { Diagnose } from './components/Diagnose.tsx'
 import { HistoryView } from './components/HistoryView.tsx'
 import { JobView } from './components/JobView.tsx'
@@ -23,9 +24,22 @@ export default function App() {
   const { state: syncState, retrying, retry } = useSyncState()
   const [view, setView] = useState<View>('current')
 
+  const savedJob = useMemo(() => {
+    if (!job?.url) return null
+    const id = jobId(job.url)
+    return jobs.find((item) => item.id === id) ?? null
+  }, [job?.url, jobs])
+
   const currentView =
     status === 'ready' && job ? (
-      <JobView key={job.url} job={job} onRefresh={() => void refresh()} modelReady={modelReady} />
+      <JobView
+        key={job.url}
+        job={job}
+        savedJob={savedJob}
+        onRefresh={() => void refresh()}
+        onGenerated={() => void refreshJobs()}
+        modelReady={modelReady}
+      />
     ) : (
       <div className="flex flex-col items-start gap-3 rounded-xl border border-line bg-surface p-4 text-[14px] text-muted">
         {status === 'loading' && <p>正在读取当前页面岗位信息…</p>}

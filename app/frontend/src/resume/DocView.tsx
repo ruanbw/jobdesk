@@ -23,7 +23,7 @@ export default function DocView({ doc, className }: DocViewProps) {
 
   return (
     <div
-      className={`mx-auto w-full max-w-[620px] rounded-[10px] bg-white px-10 py-9 text-[#1f2328] shadow-[0_1px_2px_rgba(16,24,40,0.08),0_12px_32px_-12px_rgba(16,24,40,0.28)] ${className ?? ''}`}
+      className={`mx-auto w-full max-w-[210mm] rounded-[10px] bg-white px-10 py-9 text-[#1f2328] shadow-[0_1px_2px_rgba(16,24,40,0.08),0_12px_32px_-12px_rgba(16,24,40,0.28)] ${className ?? ''}`}
     >
       <header className="flex flex-col gap-1.5 border-b border-[#e5e7eb] pb-4">
         <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.01em]">

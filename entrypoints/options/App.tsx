@@ -330,13 +330,13 @@ export default function App() {
       </header>
 
       {/* 外观设置 */}
-      <section className="flex flex-col gap-3">
+      <section className="@container flex flex-col gap-3">
         <div className="flex flex-col gap-0.5 px-0.5">
           <h2 className="text-[13px] font-semibold text-body2">主题模式</h2>
           <p className="text-[13px] text-muted">支持浅色、深色与跟随系统，切换后与桌面端共用同一设置。</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-3" role="group" aria-label="主题模式">
+        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-3" role="group" aria-label="主题模式">
           {THEME_OPTIONS.map((option) => {
             const active = theme === option.value
             return (

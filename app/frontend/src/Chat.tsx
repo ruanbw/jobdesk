@@ -665,7 +665,7 @@ export default function Chat({
               const isUser = message.role === 'user'
               if (isUser) {
                 return (
-                  <div key={index} className="flex max-w-[78%] flex-col items-end gap-1 self-end">
+                  <div key={index} className="flex max-w-[min(78%,72ch)] flex-col items-end gap-1 self-end">
                     <pre className="whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-surface2/85 px-4 py-2.5 font-sans text-[14px] leading-[1.65] text-body">
                       {message.text}
                     </pre>
@@ -678,7 +678,7 @@ export default function Chat({
                   <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
                     <IconSparkles size={14} />
                   </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex min-w-0 max-w-[88ch] flex-1 flex-col gap-1.5">
                     <Markdown text={message.text} />
                     {!message.streaming && (
                       <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">

@@ -340,6 +340,7 @@ export default function JobsView({
           <div className="flex items-center gap-2">
             <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
             {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
+            <span className="text-[11.5px] text-muted">全部岗位，不受左侧筛选影响</span>
           </div>
           {viewToggle}
         </div>

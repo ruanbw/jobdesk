@@ -77,7 +77,7 @@ export default function JobBoard({
 }) {
   const [funnel, setFunnel] = useState<Funnel | null>(null)
   const [draggingId, setDraggingId] = useState('')
-  const [dragOver, setDragOver] = useState<StageValue | ''>('')
+  const [dragOver, setDragOver] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -217,15 +217,32 @@ export default function JobBoard({
           )
         })}
 
-        {/* 未进入流程的岗位 */}
-        <div className="flex w-[228px] shrink-0 flex-col gap-2 rounded-2xl bg-surface/50 p-2">
+        {/* 未进入流程的岗位：也接受拖放，否则一旦进了流程就再也拖不回来 */}
+        <div
+          onDragOver={(event) => {
+            event.preventDefault()
+            setDragOver('untracked')
+          }}
+          onDragLeave={() => setDragOver((prev) => (prev === 'untracked' ? '' : prev))}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragOver('')
+            const job = jobs.find((item) => item.id === draggingId)
+            setDraggingId('')
+            if (job) void moveJob(job, '')
+          }}
+          className={cn(
+            'flex w-[228px] shrink-0 flex-col gap-2 rounded-2xl p-2 transition-colors duration-150',
+            dragOver === 'untracked' ? 'bg-accent-soft/70 ring-1 ring-accent/35' : 'bg-surface/50',
+          )}
+        >
           <div className="flex items-center justify-between px-1">
             <span className="text-[12.5px] font-semibold text-body2">未进入流程</span>
             <Badge tone="neutral" className="px-1.5 text-[10.5px]">
               {untracked.length}
             </Badge>
           </div>
-          <span className="px-1 text-[10.5px] leading-relaxed text-muted/80">仅浏览 / 不合适</span>
+          <span className="px-1 text-[10.5px] leading-relaxed text-muted/80">仅浏览 / 不合适 · 拖回这里可移出流程</span>
           <ul className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
             {untracked.length === 0 && (
               <li className="px-2 py-4 text-center text-[11.5px] text-muted/70">暂无</li>

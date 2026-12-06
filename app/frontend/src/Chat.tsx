@@ -323,6 +323,17 @@ export default function Chat({
     }
   }
 
+  // 流结束的唯一入口：中断、进程退出、agent_settled 都走它，
+  // 同时清掉最后一条消息的 streaming 标记（否则气泡没有复制按钮、迟到 delta 还会继续写）
+  const finishStream = useCallback(() => {
+    setStreaming(false)
+    setMessages((current) => {
+      const last = current[current.length - 1]
+      if (!last?.streaming) return current
+      return [...current.slice(0, -1), { role: last.role, text: last.text }]
+    })
+  }, [])
+
   // pi 的事件流：用 activeIdRef 实时匹配，避免新建/切换瞬间漏掉首个事件
   useEffect(() => {
     const off = Events.On('chat:event', (payload: any) => {
@@ -330,16 +341,12 @@ export default function Chat({
       if (!event || event.conversationId !== activeIdRef.current) return
 
       if (event.type === 'agent_start' || event.type === 'turn_start') setStreaming(true)
-      if (event.type === 'agent_settled' || event.type === 'agent_end') {
-        setStreaming(false)
-        setMessages((current) => {
-          const last = current[current.length - 1]
-          if (!last?.streaming) return current
-          return [...current.slice(0, -1), { role: last.role, text: last.text }]
-        })
-      }
+      // agent_end 只关闭一次底层 run：自动重试、overflow recovery、steering、
+      // follow-up 之后还会继续出 delta（pi 文档 json.md）。真正的收尾只认
+      // agent_settled，否则一次自动重试会把一条回复拆成两个气泡
+      if (event.type === 'agent_settled') finishStream()
       if (event.type === 'process_exit') {
-        setStreaming(false)
+        finishStream()
         setError(event.error ? `pi 进程退出：${event.error}` : 'pi 进程退出')
       }
       if (event.type === 'message_update') {
@@ -376,7 +383,7 @@ export default function Chat({
     return () => {
       if (typeof off === 'function') off()
     }
-  }, [])
+  }, [finishStream])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -499,8 +506,11 @@ export default function Chat({
     if (!activeId) return
     try {
       await Stop(activeId)
-      setStreaming(false)
+      finishStream()
     } catch (err) {
+      // pi 子进程已退出时 Stop 会报错；这时同样要结束流式态，
+      // 否则界面永久卡在「正在思考」，发送按钮不出现
+      finishStream()
       setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
     }
   }

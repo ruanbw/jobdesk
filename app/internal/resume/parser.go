@@ -317,19 +317,13 @@ func splitSections(text string, isMarkdown bool) []store.Section {
 		if m := mdHeadingRe.FindStringSubmatch(trimmed); len(m) == 3 {
 			level := len(m[1])
 			heading := cleanHeadingLabel(m[2])
-			if level == 1 {
-				if cur == nil {
-					preamble = append(preamble, rawLine)
-					continue
-				}
-			}
-			if level == 2 || level == 3 {
-				if heading != "" {
-					flushCurrent()
-					key := canonicalSectionKey(heading)
-					cur = &rawSection{key: key, label: heading}
-					continue
-				}
+			// 一级标题既可能是文档标题（# 张三），也可能是分区（# 工作经历）。
+			// 只有命中已知分区时才当分区，否则在还没有任何分区时按标题进前言。
+			// 否则整篇只用 # 分区的简历会把内容全堆进前言、丢掉分区结构。
+			if heading != "" && level <= 3 && (level > 1 || knownSectionKey(heading) != "") {
+				flushCurrent()
+				cur = &rawSection{key: canonicalSectionKey(heading), label: heading}
+				continue
 			}
 		}
 
@@ -442,7 +436,19 @@ func cleanHeadingLabel(s string) string {
 }
 
 func canonicalSectionKey(label string) string {
+	if key := knownSectionKey(label); key != "" {
+		return key
+	}
+	return slugifyKey(label)
+}
+
+// knownSectionKey 只在标签命中已知分区关键词时返回分区键，未知标签返回空串。
+// splitSections 靠它区分「一级标题是文档标题」与「一级标题是分区」。
+func knownSectionKey(label string) string {
 	lower := strings.ToLower(strings.TrimSpace(label))
+	if lower == "" {
+		return ""
+	}
 	for _, pat := range knownSections {
 		for _, kw := range pat.keywords {
 			if lower == kw || strings.Contains(lower, kw) {
@@ -450,7 +456,7 @@ func canonicalSectionKey(label string) string {
 			}
 		}
 	}
-	return slugifyKey(label)
+	return ""
 }
 
 func slugifyKey(label string) string {

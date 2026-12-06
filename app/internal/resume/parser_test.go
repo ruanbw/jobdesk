@@ -348,3 +348,52 @@ func TestExtractPDFTextRejectsNonTextPDF(t *testing.T) {
 		t.Fatal("Parse 应把无有效正文的 PDF 判为无法提取")
 	}
 }
+
+func TestParseMarkdownSingleHashSections(t *testing.T) {
+	// 只用 # 做分区的 Markdown：一级标题既是文档标题又是分区标题
+	doc := "# 张三\n\n13800001111 zhang@test.io\n\n# 工作经历\n\n某某科技 · 后端工程师 2021-2024\n负责订单服务\n\n# 教育经历\n\n某某大学 · 计算机 本科\n"
+	resume, err := Parse("resume.md", []byte(doc), "")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if resume.Name != "张三" {
+		t.Errorf("name = %q, want 张三", resume.Name)
+	}
+	keys := map[string]string{}
+	for _, sec := range resume.Sections {
+		keys[sec.Key] = sec.Text
+	}
+	if _, ok := keys["work"]; !ok {
+		t.Errorf("缺少 work 分区，实际分区=%v", keys)
+	}
+	if _, ok := keys["education"]; !ok {
+		t.Errorf("缺少 education 分区，实际分区=%v", keys)
+	}
+	if _, ok := keys["content"]; ok {
+		t.Error("分区识别失败时才会回退成单个 content 分区")
+	}
+}
+
+func TestParseMarkdownMixedHeadingLevels(t *testing.T) {
+	// 混用层级：一级标题出现在二级分区之后，不能被并入上一个分区
+	doc := "## 工作经历\n\n某某科技 · 后端工程师\n\n# 教育经历\n\n某某大学 · 计算机\n"
+	resume, err := Parse("resume.md", []byte(doc), "")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	work, education := "", ""
+	for _, sec := range resume.Sections {
+		switch sec.Key {
+		case "work":
+			work = sec.Text
+		case "education":
+			education = sec.Text
+		}
+	}
+	if work == "" || education == "" {
+		t.Fatalf("两个分区都应该存在，实际=%v", resume.Sections)
+	}
+	if strings.Contains(work, "教育经历") {
+		t.Errorf("「# 教育经历」被并进了工作经历：%q", work)
+	}
+}

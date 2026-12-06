@@ -49,17 +49,22 @@ type TemplateDoc struct {
 }
 
 type ResumeTemplate struct {
-	ID        int64       `json:"id"`
-	Title     string      `json:"title"`
-	Doc       TemplateDoc `json:"doc"`
-	CreatedAt int64       `json:"createdAt"`
-	UpdatedAt int64       `json:"updatedAt"`
+	ID int64 `json:"id"`
+	// Key 只有内置模板非空（preset:*）；用户模板的标识是 ID 的字符串形式。
+	Key       string        `json:"key,omitempty"`
+	Title     string        `json:"title"`
+	Style     TemplateStyle `json:"style"`
+	Builtin   bool          `json:"builtin,omitempty"`
+	Doc       TemplateDoc   `json:"doc"`
+	CreatedAt int64         `json:"createdAt"`
+	UpdatedAt int64         `json:"updatedAt"`
 }
 
 type resumeTemplateRecord struct {
 	ID        int64  `gorm:"primaryKey;column:id"`
 	Title     string `gorm:"column:title;not null;default:''"`
 	Doc       string `gorm:"column:doc;not null;default:'{}'"`
+	Style     string `gorm:"column:style;not null;default:''"`
 	CreatedAt int64  `gorm:"column:created_at;not null;default:0"`
 	UpdatedAt int64  `gorm:"column:updated_at;not null;default:0"`
 }
@@ -198,9 +203,17 @@ func recordToTemplate(rec resumeTemplateRecord) ResumeTemplate {
 		_ = json.Unmarshal([]byte(rec.Doc), &doc)
 	}
 	doc.Normalize()
+	var style *TemplateStyle
+	if strings.TrimSpace(rec.Style) != "" {
+		var parsed TemplateStyle
+		if err := json.Unmarshal([]byte(rec.Style), &parsed); err == nil {
+			style = &parsed
+		}
+	}
 	return ResumeTemplate{
 		ID:        rec.ID,
 		Title:     rec.Title,
+		Style:     ResolveStyle("", style),
 		Doc:       doc,
 		CreatedAt: rec.CreatedAt,
 		UpdatedAt: rec.UpdatedAt,
@@ -222,16 +235,20 @@ func (s *Store) ListResumeTemplates() ([]ResumeTemplate, error) {
 func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) {
 	title := strings.TrimSpace(tpl.Title)
 	tpl.Doc.Normalize()
+	// 模板 = 样式参数：Doc 仍可保存（历史模板照旧读），但不再要求非空。
+	tpl.Key = ""                             // Key 只由 BuiltinTemplates 产生，用户模板不能占用 preset key
+	tpl.Style = ResolveStyle("", &tpl.Style) // 零值 / 非法样式在落库前就补全
 	if title == "" {
 		title = strings.TrimSpace(tpl.Doc.Name)
 	}
 	if title == "" {
 		title = "未命名模板"
 	}
-	if !tpl.Doc.HasContent() {
-		return nil, errors.New("模板内容为空")
-	}
 	raw, err := json.Marshal(tpl.Doc)
+	if err != nil {
+		return nil, err
+	}
+	styleRaw, err := json.Marshal(tpl.Style)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +257,7 @@ func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) 
 		ID:        tpl.ID,
 		Title:     title,
 		Doc:       string(raw),
+		Style:     string(styleRaw),
 		CreatedAt: tpl.CreatedAt,
 		UpdatedAt: now,
 	}
@@ -254,6 +272,7 @@ func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) 
 		res := s.db.Model(&resumeTemplateRecord{}).Where("id = ?", rec.ID).Updates(map[string]any{
 			"title":      rec.Title,
 			"doc":        rec.Doc,
+			"style":      rec.Style,
 			"updated_at": rec.UpdatedAt,
 		})
 		if res.Error != nil {

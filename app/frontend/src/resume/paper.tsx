@@ -2,39 +2,57 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from '
 
 import type { DocSection, ResumeDoc } from './parse'
 import { isBulletLine, splitLines, stripBullet } from './parse'
+import {
+  DEFAULT_STYLE,
+  deriveFontSizes,
+  resolveStyle,
+  type BulletStyle,
+  type DerivedFontSizes,
+  type MetaSep,
+  type TagStyle,
+  type TemplateStyle,
+} from './style'
 
 export interface PaperPreviewProps {
   doc: ResumeDoc
+  style: TemplateStyle
   zoom: 'fit' | number
 }
 
 export const PAGE = {
   widthMm: 210,
   heightMm: 297,
-  marginMm: { top: 14, bottom: 14, left: 16, right: 16 },
 } as const
 
 const MM_TO_PX = 96 / 25.4
 const PAGE_WIDTH_PX = PAGE.widthMm * MM_TO_PX
-const CONTENT_WIDTH_MM = PAGE.widthMm - PAGE.marginMm.left - PAGE.marginMm.right
-const CONTENT_HEIGHT_MM = PAGE.heightMm - PAGE.marginMm.top - PAGE.marginMm.bottom
-const CONTENT_HEIGHT_PX = CONTENT_HEIGHT_MM * MM_TO_PX
 
 // 页码在纸外，高度 = 2mm 间距 + 9pt × 1.4 行高；占位高度要和实际排版一致，否则缩放后会留白/裁切
 const PAGE_CAPTION_MM = 2 + 9 * 1.4 * (25.4 / 72)
 const PAGE_GAP_MM = 8
 
-const INK = '#1f2328'
-const MUTED = '#6c727c'
-const RULE = '#dfe2e7'
 const PAPER_FONT = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
-const bodyText: CSSProperties = {
-  margin: 0,
-  fontFamily: PAPER_FONT,
-  color: INK,
-  lineHeight: 1.55,
-  overflowWrap: 'break-word',
+const META_SEPARATORS: Record<MetaSep, string> = { dot: '   ·   ', pipe: '   |   ' }
+const TAG_SEPARATORS: Record<TagStyle, string> = { inline: '   ·   ', comma: '、' }
+const BULLET_MARKS: Record<BulletStyle, string> = { dot: '•', dash: '–' }
+
+function baseText(style: TemplateStyle): CSSProperties {
+  return {
+    margin: 0,
+    fontFamily: PAPER_FONT,
+    color: style.textColor,
+    lineHeight: style.lineHeight,
+    overflowWrap: 'break-word',
+  }
+}
+
+/**
+ * 结构间距（条目之间、要点之间等）随字号与行高一起缩放，
+ * 让 compact 收得更紧、airy 放得更松；分区间距由 style.sectionGap 直接给。
+ */
+function spacingUnit(style: TemplateStyle): number {
+  return (style.fontSize / DEFAULT_STYLE.fontSize) * (style.lineHeight / DEFAULT_STYLE.lineHeight)
 }
 
 type BlockPayload =
@@ -73,8 +91,10 @@ function sectionHasContent(section: DocSection): boolean {
   }
 }
 
-function buildBlocks(doc: ResumeDoc): PaperBlock[] {
+function buildBlocks(doc: ResumeDoc, style: TemplateStyle): PaperBlock[] {
   const blocks: PaperBlock[] = []
+  const unit = spacingUnit(style)
+  const gap = (mm: number) => mm * unit
   const meta = [doc.label, doc.phone, doc.email].map((item) => item.trim()).filter(Boolean)
 
   // 页眉永远在流里：导出 PDF 对空姓名也会写「未填写姓名」，预览保持一致
@@ -90,7 +110,7 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
     const sectionKey = `section-${sectionIndex}`
     blocks.push({
       key: `${sectionKey}-title`,
-      paddingTopMm: 4.2,
+      paddingTopMm: style.sectionGap,
       // 标题必须和后面第一块内容同页，否则会出现标题孤零零落在页尾
       keepWithNext: true,
       payload: { kind: 'sectionTitle', label: section.label.trim() || '未命名分区' },
@@ -103,7 +123,7 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
         if (!label && !value) return
         blocks.push({
           key: `${sectionKey}-field-${fieldIndex}`,
-          paddingTopMm: 0.8,
+          paddingTopMm: gap(0.8),
           payload: { kind: 'field', label, value },
         })
       })
@@ -123,7 +143,7 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
           blocks.push({
             key: `${entryKey}-head`,
             // 和 export.go 一致：第一条 0.6mm，之后每条先空 2.4mm 再空 0.6mm
-            paddingTopMm: entryIndex === 0 ? 0.6 : 3,
+            paddingTopMm: entryIndex === 0 ? gap(0.6) : gap(3),
             keepWithNext: Boolean(subtitle || bullets.length > 0),
             payload: { kind: 'entryHeader', title, period },
           })
@@ -131,14 +151,14 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
         if (subtitle) {
           blocks.push({
             key: `${entryKey}-subtitle`,
-            paddingTopMm: 0.5,
+            paddingTopMm: gap(0.5),
             payload: { kind: 'entrySubtitle', subtitle },
           })
         }
         bullets.forEach((bullet, bulletIndex) => {
           blocks.push({
             key: `${entryKey}-bullet-${bulletIndex}`,
-            paddingTopMm: 0.8,
+            paddingTopMm: gap(0.8),
             payload: { kind: 'bullet', text: bullet },
           })
         })
@@ -151,7 +171,7 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
       if (tags.length > 0) {
         blocks.push({
           key: `${sectionKey}-tags`,
-          paddingTopMm: 1.4,
+          paddingTopMm: gap(1.4),
           payload: { kind: 'tags', tags },
         })
       }
@@ -163,7 +183,7 @@ function buildBlocks(doc: ResumeDoc): PaperBlock[] {
       blocks.push({
         key: `${sectionKey}-line-${lineIndex}`,
         // export.go 的正文首行前空 1.4mm，其余行各自有 0.8mm 行上间距
-        paddingTopMm: lineIndex === 0 ? 1.4 : 0.8,
+        paddingTopMm: lineIndex === 0 ? gap(1.4) : gap(0.8),
         payload: { kind: 'paragraph', text: bulleted ? stripBullet(line) : line, bulleted },
       })
     })
@@ -218,40 +238,210 @@ export function paginateBlocks(
   return pages
 }
 
-function BlockBody({ payload }: { payload: BlockPayload }) {
+interface BlockBodyProps {
+  payload: BlockPayload
+  style: TemplateStyle
+  sizes: DerivedFontSizes
+  unit: number
+}
+
+function BulletLine({
+  text,
+  style,
+  sizes,
+  unit,
+}: {
+  text: string
+  style: TemplateStyle
+  sizes: DerivedFontSizes
+  unit: number
+}) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: `${2 * unit}mm` }}>
+      <span
+        aria-hidden="true"
+        style={{
+          ...baseText(style),
+          width: `${4 * unit}mm`,
+          flexShrink: 0,
+          fontSize: `${sizes.body}pt`,
+          color: style.mutedColor,
+        }}
+      >
+        {BULLET_MARKS[style.bullet]}
+      </span>
+      <span
+        style={{
+          ...baseText(style),
+          flex: 1,
+          minWidth: 0,
+          fontSize: `${sizes.body}pt`,
+        }}
+      >
+        {text}
+      </span>
+    </div>
+  )
+}
+
+function EntryHeader({
+  title,
+  period,
+  style,
+  sizes,
+  unit,
+}: {
+  title: string
+  period: string
+  style: TemplateStyle
+  sizes: DerivedFontSizes
+  unit: number
+}) {
+  const stacked = style.entryLayout === 'stacked'
+  const header = (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: stacked ? 'column' : 'row',
+        alignItems: stacked ? 'flex-start' : 'baseline',
+        gap: stacked ? `${0.2 * unit}mm` : `${3 * unit}mm`,
+        borderBottom: style.entryAccent === 'rule' ? `0.2pt solid ${style.mutedColor}` : undefined,
+        paddingBottom: style.entryAccent === 'rule' ? `${0.5 * unit}mm` : undefined,
+      }}
+    >
+      {title && (
+        <span
+          style={{
+            ...baseText(style),
+            minWidth: 0,
+            fontSize: `${sizes.entryTitle}pt`,
+            fontWeight: 700,
+          }}
+        >
+          {title}
+        </span>
+      )}
+      {period && (
+        <span
+          style={{
+            ...baseText(style),
+            marginLeft: stacked ? undefined : 'auto',
+            flexShrink: 0,
+            fontSize: `${sizes.time}pt`,
+            color: style.mutedColor,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {period}
+        </span>
+      )}
+    </div>
+  )
+
+  if (style.entryAccent !== 'bar') return header
+  return (
+    <div style={{ display: 'flex', alignItems: 'stretch', gap: `${2 * unit}mm` }}>
+      <div
+        aria-hidden="true"
+        style={{
+          width: '0.8mm',
+          flexShrink: 0,
+          backgroundColor: style.accentColor,
+          borderRadius: '0.4mm',
+        }}
+      />
+      <div style={{ flex: 1, minWidth: 0 }}>{header}</div>
+    </div>
+  )
+}
+
+function SectionHeading({
+  label,
+  style,
+  sizes,
+  unit,
+}: {
+  label: string
+  style: TemplateStyle
+  sizes: DerivedFontSizes
+  unit: number
+}) {
+  const titleStyle: CSSProperties = {
+    ...baseText(style),
+    fontSize: `${sizes.sectionTitle}pt`,
+    fontWeight: 700,
+  }
+
+  if (style.heading === 'boxed') {
+    return (
+      <h2
+        style={{
+          ...titleStyle,
+          color: '#ffffff',
+          backgroundColor: style.accentColor,
+          borderRadius: '0.8mm',
+          padding: `${0.7 * unit}mm ${2 * unit}mm`,
+        }}
+      >
+        {label}
+      </h2>
+    )
+  }
+
+  return (
+    <div>
+      <h2
+        style={{
+          ...titleStyle,
+          color: style.heading === 'accentRule' ? style.accentColor : style.textColor,
+        }}
+      >
+        {label}
+      </h2>
+      {style.heading !== 'plain' && (
+        <div
+          aria-hidden="true"
+          style={{ marginTop: `${1.6 * unit}mm`, borderTop: `0.22pt solid ${style.mutedColor}` }}
+        />
+      )}
+    </div>
+  )
+}
+
+function BlockBody({ payload, style, sizes, unit }: BlockBodyProps) {
   switch (payload.kind) {
     case 'header':
       return (
         <div>
-          <h1 style={{ ...bodyText, fontSize: '19pt', fontWeight: 700, lineHeight: 1.25 }}>
+          <h1
+            style={{
+              ...baseText(style),
+              textAlign: style.nameAlign,
+              fontSize: `${sizes.name}pt`,
+              fontWeight: 700,
+            }}
+          >
             {payload.name}
           </h1>
           {payload.meta.length > 0 && (
             <p
               style={{
-                ...bodyText,
-                marginTop: '1.4mm',
-                fontSize: '9pt',
-                color: MUTED,
-                lineHeight: 1.4,
+                ...baseText(style),
+                marginTop: `${1.4 * unit}mm`,
+                textAlign: style.nameAlign,
+                fontSize: `${sizes.muted}pt`,
+                color: style.mutedColor,
                 whiteSpace: 'pre-wrap',
               }}
             >
-              {payload.meta.join('   ·   ')}
+              {payload.meta.join(META_SEPARATORS[style.metaSep])}
             </p>
           )}
         </div>
       )
 
     case 'sectionTitle':
-      return (
-        <div>
-          <h2 style={{ ...bodyText, fontSize: '10.4pt', fontWeight: 700, lineHeight: 1.35 }}>
-            {payload.label}
-          </h2>
-          <div aria-hidden="true" style={{ marginTop: '1.6mm', borderTop: `0.22pt solid ${RULE}` }} />
-        </div>
-      )
+      return <SectionHeading label={payload.label} style={style} sizes={sizes} unit={unit} />
 
     case 'field':
       return (
@@ -259,17 +449,19 @@ function BlockBody({ payload }: { payload: BlockPayload }) {
           style={{
             display: 'grid',
             gridTemplateColumns: '25% 1fr',
-            columnGap: '2mm',
+            columnGap: `${2 * unit}mm`,
             alignItems: 'baseline',
           }}
         >
           {payload.label && (
-            <span style={{ ...bodyText, fontSize: '9pt', color: MUTED }}>{payload.label}</span>
+            <span style={{ ...baseText(style), fontSize: `${sizes.muted}pt`, color: style.mutedColor }}>
+              {payload.label}
+            </span>
           )}
           <span
             style={{
-              ...bodyText,
-              fontSize: '9.2pt',
+              ...baseText(style),
+              fontSize: `${sizes.body}pt`,
               gridColumn: payload.label ? undefined : '1 / -1',
             }}
           >
@@ -280,85 +472,76 @@ function BlockBody({ payload }: { payload: BlockPayload }) {
 
     case 'entryHeader':
       return (
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: '3mm' }}>
-          {payload.title && (
-            <span style={{ ...bodyText, minWidth: 0, fontSize: '9.8pt', fontWeight: 700 }}>
-              {payload.title}
-            </span>
-          )}
-          {payload.period && (
-            <span
-              style={{
-                ...bodyText,
-                marginLeft: 'auto',
-                flexShrink: 0,
-                fontSize: '8.6pt',
-                color: MUTED,
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {payload.period}
-            </span>
-          )}
-        </div>
+        <EntryHeader
+          title={payload.title}
+          period={payload.period}
+          style={style}
+          sizes={sizes}
+          unit={unit}
+        />
       )
 
     case 'entrySubtitle':
-      return <p style={{ ...bodyText, fontSize: '9pt', color: MUTED }}>{payload.subtitle}</p>
+      return (
+        <p style={{ ...baseText(style), fontSize: `${sizes.muted}pt`, color: style.mutedColor }}>
+          {payload.subtitle}
+        </p>
+      )
 
     case 'bullet':
-      return (
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm' }}>
-          <span
-            aria-hidden="true"
-            style={{ ...bodyText, width: '4mm', flexShrink: 0, fontSize: '9.2pt', color: MUTED }}
-          >
-            •
-          </span>
-          <span style={{ ...bodyText, flex: 1, minWidth: 0, fontSize: '9.2pt' }}>{payload.text}</span>
-        </div>
-      )
+      return <BulletLine text={payload.text} style={style} sizes={sizes} unit={unit} />
 
     case 'tags':
       return (
-        <p style={{ ...bodyText, fontSize: '9.2pt', paddingBottom: '0.8mm', whiteSpace: 'pre-wrap' }}>
-          {payload.tags.join('   ·   ')}
+        <p
+          style={{
+            ...baseText(style),
+            fontSize: `${sizes.body}pt`,
+            paddingBottom: `${0.8 * unit}mm`,
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {payload.tags.join(TAG_SEPARATORS[style.tags])}
         </p>
       )
 
     case 'paragraph':
       if (payload.bulleted) {
-        return (
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm' }}>
-            <span
-              aria-hidden="true"
-              style={{ ...bodyText, width: '4mm', flexShrink: 0, fontSize: '9.2pt', color: MUTED }}
-            >
-              •
-            </span>
-            <span style={{ ...bodyText, flex: 1, minWidth: 0, fontSize: '9.2pt' }}>{payload.text}</span>
-          </div>
-        )
+        return <BulletLine text={payload.text} style={style} sizes={sizes} unit={unit} />
       }
       return (
-        <p style={{ ...bodyText, fontSize: '9.2pt', whiteSpace: 'pre-wrap', paddingBottom: '0.8mm' }}>
+        <p
+          style={{
+            ...baseText(style),
+            fontSize: `${sizes.body}pt`,
+            whiteSpace: 'pre-wrap',
+            paddingBottom: `${0.8 * unit}mm`,
+          }}
+        >
           {payload.text}
         </p>
       )
   }
 }
 
-export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
+export default function PaperPreview({ doc, style: styleProp, zoom }: PaperPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const [fitScale, setFitScale] = useState(1)
   const [heights, setHeights] = useState<number[]>([])
 
-  const blocks = useMemo(() => buildBlocks(doc), [doc])
+  // 调用方可能直接传后端绑定里的样式（字段不全），这里再兜一次底
+  const style = useMemo(() => resolveStyle(styleProp), [styleProp])
+  const sizes = useMemo(() => deriveFontSizes(style), [style])
+  const unit = useMemo(() => spacingUnit(style), [style])
+  const blocks = useMemo(() => buildBlocks(doc, style), [doc, style])
   const hasContent = useMemo(
     () => doc.name.trim() !== '' || doc.sections.some(sectionHasContent),
     [doc],
   )
+
+  const contentWidthMm = PAGE.widthMm - style.marginX * 2
+  const contentHeightPx = (PAGE.heightMm - style.marginY * 2) * MM_TO_PX
 
   // 隐藏层离屏渲染全部块，用真实排版高度分页；字号/行高/换行都走浏览器，避免手算误差
   useLayoutEffect(() => {
@@ -421,7 +604,10 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
 
   if (!hasContent) {
     return (
-      <p className="px-2 py-16 text-center" style={{ fontFamily: PAPER_FONT, fontSize: '9.5pt', color: MUTED }}>
+      <p
+        className="px-2 py-16 text-center"
+        style={{ fontFamily: PAPER_FONT, fontSize: '9.5pt', color: style.mutedColor }}
+      >
         左侧填写内容后，这里会显示分页预览
       </p>
     )
@@ -435,7 +621,7 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
             height: heights[index],
             keepWithNext: block.keepWithNext,
           })),
-          CONTENT_HEIGHT_PX,
+          contentHeightPx,
         )
       : []
 
@@ -453,7 +639,7 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
           position: 'fixed',
           top: 0,
           left: '-10000px',
-          width: `${CONTENT_WIDTH_MM}mm`,
+          width: `${contentWidthMm}mm`,
           visibility: 'hidden',
           pointerEvents: 'none',
           zIndex: -1,
@@ -461,7 +647,7 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
       >
         {blocks.map((block) => (
           <div key={block.key} data-paper-block="" style={{ paddingTop: `${block.paddingTopMm}mm` }}>
-            <BlockBody payload={block.payload} />
+            <BlockBody payload={block.payload} style={style} sizes={sizes} unit={unit} />
           </div>
         ))}
       </div>
@@ -491,10 +677,10 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
                   style={{
                     width: `${PAGE.widthMm}mm`,
                     height: `${PAGE.heightMm}mm`,
-                    padding: `${PAGE.marginMm.top}mm ${PAGE.marginMm.right}mm ${PAGE.marginMm.bottom}mm ${PAGE.marginMm.left}mm`,
+                    padding: `${style.marginY}mm ${style.marginX}mm`,
                     boxSizing: 'border-box',
                     backgroundColor: '#ffffff',
-                    color: INK,
+                    color: style.textColor,
                     // 整页放不下的单块会单独占一页，超出纸张的部分按页边界裁掉
                     overflow: 'hidden',
                     boxShadow:
@@ -508,7 +694,12 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
                         paddingTop: position === 0 ? 0 : `${blocks[blockIndex].paddingTopMm}mm`,
                       }}
                     >
-                      <BlockBody payload={blocks[blockIndex].payload} />
+                      <BlockBody
+                        payload={blocks[blockIndex].payload}
+                        style={style}
+                        sizes={sizes}
+                        unit={unit}
+                      />
                     </div>
                   ))}
                 </div>
@@ -519,7 +710,7 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
                     fontFamily: PAPER_FONT,
                     fontSize: '9pt',
                     lineHeight: 1.4,
-                    color: MUTED,
+                    color: style.mutedColor,
                   }}
                 >
                   第 {pageIndex + 1} / {pages.length} 页

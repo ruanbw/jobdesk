@@ -2,6 +2,7 @@ package resume
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"jobdesk/internal/store"
@@ -52,6 +53,44 @@ func TestExportPDFProducesPDF(t *testing.T) {
 func TestExportPDFRejectsEmptyDoc(t *testing.T) {
 	if _, err := ExportPDF(store.TemplateDoc{}); err == nil {
 		t.Fatal("空文档应返回错误")
+	}
+}
+
+// 7 套内置模板都要能出 PDF，且正文可被取文函数读回（覆盖 boxed / bar / stacked 等全部分支）。
+func TestExportPDFWithStyleRendersEveryBuiltinTemplate(t *testing.T) {
+	for _, tpl := range store.BuiltinTemplates() {
+		t.Run(tpl.Key, func(t *testing.T) {
+			raw, err := ExportPDFWithStyle(sampleDoc(), tpl.Style)
+			if err != nil {
+				t.Fatalf("ExportPDFWithStyle: %v", err)
+			}
+			if len(raw) < 10_000 {
+				t.Fatalf("PDF 体积异常小：%d 字节", len(raw))
+			}
+			if !bytes.HasPrefix(raw, []byte("%PDF-")) {
+				t.Fatalf("期望 PDF 文件头，got %q", raw[:8])
+			}
+
+			text, err := extractPDFText(raw)
+			if err != nil {
+				t.Fatalf("取文失败: %v", err)
+			}
+			for _, want := range []string{"张三", "工作经历", "某某科技有限公司", "Vue 3"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("PDF 正文缺少 %q:\n%s", want, text)
+				}
+			}
+		})
+	}
+}
+
+func TestExportPDFWithStyleNormalizesInvalidStyle(t *testing.T) {
+	raw, err := ExportPDFWithStyle(sampleDoc(), store.TemplateStyle{FontSize: 99, TextColor: "nope"})
+	if err != nil {
+		t.Fatalf("非法样式不应导致导出失败: %v", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("%PDF-")) {
+		t.Fatalf("期望 PDF 文件头，got %q", raw[:8])
 	}
 }
 

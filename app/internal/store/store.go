@@ -65,6 +65,10 @@ type Resume struct {
 	Label    string    `json:"label"`
 	IsActive bool      `json:"isActive"`
 	SyncedAt int64     `json:"syncedAt"`
+	// TemplateID 是模板标识：内置为 preset:*，用户模板为数字 id 的字符串形式。
+	TemplateID string `json:"templateId"`
+	// Style 永远读出完整 16 个字段（见 ResolveStyle），前端不必再兜底。
+	Style *TemplateStyle `json:"style"`
 	// Doc 仅存在于手动编辑 / 模板生成的版本上，保留结构化内容以便原样再编辑。
 	Doc *TemplateDoc `json:"doc"`
 }
@@ -98,18 +102,20 @@ type settingRecord struct {
 func (settingRecord) TableName() string { return "settings" }
 
 type resumeRecord struct {
-	ID       int64     `gorm:"primaryKey;autoIncrement;column:id"`
-	Name     string    `gorm:"column:name;not null;default:''"`
-	Phone    string    `gorm:"column:phone;not null;default:''"`
-	Email    string    `gorm:"column:email;not null;default:''"`
-	Sections []Section `gorm:"column:sections;serializer:json;not null;default:'[]'"`
-	Text     string    `gorm:"column:text;not null;default:''"`
-	URL      string    `gorm:"column:url;not null;default:''"`
-	Source   string    `gorm:"column:source;not null;default:'boss'"`
-	Label    string    `gorm:"column:label;not null;default:''"`
-	IsActive bool      `gorm:"column:is_active;not null;default:false"`
-	SyncedAt int64     `gorm:"column:synced_at;not null"`
-	Doc      string    `gorm:"column:doc;not null;default:''"`
+	ID         int64     `gorm:"primaryKey;autoIncrement;column:id"`
+	Name       string    `gorm:"column:name;not null;default:''"`
+	Phone      string    `gorm:"column:phone;not null;default:''"`
+	Email      string    `gorm:"column:email;not null;default:''"`
+	Sections   []Section `gorm:"column:sections;serializer:json;not null;default:'[]'"`
+	Text       string    `gorm:"column:text;not null;default:''"`
+	URL        string    `gorm:"column:url;not null;default:''"`
+	Source     string    `gorm:"column:source;not null;default:'boss'"`
+	Label      string    `gorm:"column:label;not null;default:''"`
+	IsActive   bool      `gorm:"column:is_active;not null;default:false"`
+	SyncedAt   int64     `gorm:"column:synced_at;not null"`
+	Doc        string    `gorm:"column:doc;not null;default:''"`
+	TemplateID string    `gorm:"column:template_id;not null;default:''"`
+	Style      string    `gorm:"column:style;not null;default:''"`
 }
 
 func (resumeRecord) TableName() string { return "resumes" }
@@ -124,8 +130,8 @@ CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id 
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL, doc TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS resume_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', doc TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL, doc TEXT NOT NULL DEFAULT '', template_id TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS resume_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', doc TEXT NOT NULL DEFAULT '{}', style TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_events (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', from_stage TEXT NOT NULL DEFAULT '', to_stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, at DESC);
 `
@@ -152,6 +158,12 @@ var resumeMigrations = []columnSpec{
 	{name: "label", ddl: "TEXT NOT NULL DEFAULT ''"},
 	{name: "is_active", ddl: "INTEGER NOT NULL DEFAULT 0"},
 	{name: "doc", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "template_id", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "style", ddl: "TEXT NOT NULL DEFAULT ''"},
+}
+
+var templateMigrations = []columnSpec{
+	{name: "style", ddl: "TEXT NOT NULL DEFAULT ''"},
 }
 
 type Store struct {
@@ -184,6 +196,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := st.ensureColumns("resumes", resumeMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	if err := st.ensureColumns("resume_templates", templateMigrations); err != nil {
 		_ = sqlDB.Close()
 		return nil, err
 	}
@@ -404,19 +420,29 @@ func recordToResume(rec resumeRecord) Resume {
 			doc = &parsed
 		}
 	}
+	var style *TemplateStyle
+	if strings.TrimSpace(rec.Style) != "" {
+		var parsed TemplateStyle
+		if err := json.Unmarshal([]byte(rec.Style), &parsed); err == nil {
+			style = &parsed
+		}
+	}
+	resolved := ResolveStyle(rec.TemplateID, style)
 	return Resume{
-		ID:       rec.ID,
-		Name:     rec.Name,
-		Phone:    rec.Phone,
-		Email:    rec.Email,
-		Sections: orEmptySections(rec.Sections),
-		Text:     rec.Text,
-		URL:      rec.URL,
-		Source:   source,
-		Label:    rec.Label,
-		IsActive: rec.IsActive,
-		SyncedAt: rec.SyncedAt,
-		Doc:      doc,
+		ID:         rec.ID,
+		Name:       rec.Name,
+		Phone:      rec.Phone,
+		Email:      rec.Email,
+		Sections:   orEmptySections(rec.Sections),
+		Text:       rec.Text,
+		URL:        rec.URL,
+		Source:     source,
+		Label:      rec.Label,
+		IsActive:   rec.IsActive,
+		SyncedAt:   rec.SyncedAt,
+		TemplateID: rec.TemplateID,
+		Style:      &resolved,
+		Doc:        doc,
 	}
 }
 
@@ -438,16 +464,17 @@ func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 		label = "BOSS 在线简历"
 	}
 	rec := resumeRecord{
-		Name:     resume.Name,
-		Phone:    resume.Phone,
-		Email:    resume.Email,
-		Sections: orEmptySections(resume.Sections),
-		Text:     resume.Text,
-		URL:      resume.URL,
-		Source:   source,
-		Label:    label,
-		IsActive: true,
-		SyncedAt: resume.SyncedAt,
+		Name:       resume.Name,
+		Phone:      resume.Phone,
+		Email:      resume.Email,
+		Sections:   orEmptySections(resume.Sections),
+		Text:       resume.Text,
+		URL:        resume.URL,
+		Source:     source,
+		Label:      label,
+		IsActive:   true,
+		SyncedAt:   resume.SyncedAt,
+		TemplateID: strings.TrimSpace(resume.TemplateID),
 	}
 	if resume.Doc != nil {
 		doc := *resume.Doc
@@ -457,6 +484,15 @@ func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 			return nil, err
 		}
 		rec.Doc = string(raw)
+	}
+	// 样式按当前值存成快照：之后内置预设再调整，也不影响已保存的版本。
+	if resume.Style != nil {
+		style := ResolveStyle(rec.TemplateID, resume.Style)
+		raw, err := json.Marshal(style)
+		if err != nil {
+			return nil, err
+		}
+		rec.Style = string(raw)
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&resumeRecord{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
@@ -469,6 +505,36 @@ func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 	}
 	saved := recordToResume(rec)
 	return &saved, nil
+}
+
+// SaveResumeDesign 只更新一条已保存简历的模板与样式，不新增版本。
+// 样式按当前值存成快照；旧行没有样式时仍由 recordToResume 从模板 ID / classic 补全。
+func (s *Store) SaveResumeDesign(id int64, templateID string, style TemplateStyle) (*Resume, error) {
+	if id <= 0 {
+		return nil, errors.New("无效的简历 ID")
+	}
+	templateID = strings.TrimSpace(templateID)
+	resolved := ResolveStyle(templateID, &style)
+	raw, err := json.Marshal(resolved)
+	if err != nil {
+		return nil, err
+	}
+	res := s.db.Model(&resumeRecord{}).Where("id = ?", id).Updates(map[string]any{
+		"template_id": templateID,
+		"style":       string(raw),
+	})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, errors.New("简历版本不存在")
+	}
+	var rec resumeRecord
+	if err := s.db.Where("id = ?", id).First(&rec).Error; err != nil {
+		return nil, err
+	}
+	out := recordToResume(rec)
+	return &out, nil
 }
 
 func (s *Store) LatestResume() (*Resume, error) {

@@ -139,6 +139,11 @@ func (d *DataService) ResumeTemplates() ([]store.ResumeTemplate, error) {
 	return d.store.ListResumeTemplates()
 }
 
+// ResumeTemplatePresets 返回 7 套内置模板：Key 为 preset:*，Style 已补全，Builtin=true。
+func (d *DataService) ResumeTemplatePresets() []store.ResumeTemplate {
+	return store.BuiltinTemplates()
+}
+
 func (d *DataService) SaveResumeTemplate(tpl store.ResumeTemplate) (*store.ResumeTemplate, error) {
 	return d.store.SaveResumeTemplate(tpl)
 }
@@ -147,22 +152,35 @@ func (d *DataService) DeleteResumeTemplate(id int64) error {
 	return d.store.DeleteResumeTemplate(id)
 }
 
-func (d *DataService) SaveResumeVersion(doc store.TemplateDoc) (*store.Resume, error) {
-	if !doc.HasContent() {
-		return nil, errors.New("简历内容为空，无法保存")
-	}
-	saved, err := d.store.SaveResumeWithID(resume.DocToResume(doc))
+// SaveResumeDesign 把模板与样式写回当前简历（不新增版本）。
+func (d *DataService) SaveResumeDesign(resumeID int64, templateID string, style store.TemplateStyle) (store.Resume, error) {
+	saved, err := d.store.SaveResumeDesign(resumeID, templateID, style)
 	if err != nil {
-		return nil, err
+		return store.Resume{}, err
+	}
+	return *saved, nil
+}
+
+func (d *DataService) SaveResumeVersion(doc store.TemplateDoc, templateID string, style store.TemplateStyle) (store.Resume, error) {
+	if !doc.HasContent() {
+		return store.Resume{}, errors.New("简历内容为空，无法保存")
+	}
+	resolved := store.ResolveStyle(templateID, &style)
+	version := resume.DocToResume(doc)
+	version.TemplateID = strings.TrimSpace(templateID)
+	version.Style = &resolved
+	saved, err := d.store.SaveResumeWithID(version)
+	if err != nil {
+		return store.Resume{}, err
 	}
 	if err := d.store.Prune(time.Now()); err != nil {
 		log.Printf("保存简历版本后清理旧快照失败: %v", err)
 	}
-	return saved, nil
+	return *saved, nil
 }
 
-func (d *DataService) ExportResumePDF(doc store.TemplateDoc) (string, error) {
-	raw, err := resume.ExportPDF(doc)
+func (d *DataService) ExportResumePDF(doc store.TemplateDoc, style store.TemplateStyle) (string, error) {
+	raw, err := resume.ExportPDFWithStyle(doc, style)
 	if err != nil {
 		return "", err
 	}

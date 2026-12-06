@@ -31,6 +31,7 @@ import { CSS } from '@dnd-kit/utilities'
 import type { DocSection, EntryItem, FieldItem, ResumeDoc, SectionKind } from './parse'
 import { SECTION_PRESETS, emptyEntry, emptyField, emptySection } from './parse'
 import PaperPreview from './paper'
+import type { TemplateStyle } from './style'
 import SelectMenu, { type MenuOption } from '../ui/SelectMenu'
 import { Badge, Button, Card, ConfirmButton, Field, TextArea, TextInput, cn } from '../ui'
 import {
@@ -45,6 +46,7 @@ import {
 
 interface ResumeEditorProps {
   doc: ResumeDoc
+  style: TemplateStyle
   onChange: (next: ResumeDoc) => void
 }
 
@@ -659,7 +661,7 @@ function SortableSection({
   )
 }
 
-export default function ResumeEditor({ doc, onChange }: ResumeEditorProps) {
+export default function ResumeEditor({ doc, style, onChange }: ResumeEditorProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [focusPreview, setFocusPreview] = useState(false)
   const [zoom, setZoom] = useState<'fit' | number>('fit')
@@ -1012,7 +1014,7 @@ export default function ResumeEditor({ doc, onChange }: ResumeEditorProps) {
               </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
-              <PaperPreview doc={doc} zoom={zoom} />
+              <PaperPreview doc={doc} style={style} zoom={zoom} />
             </div>
           </aside>
         </div>

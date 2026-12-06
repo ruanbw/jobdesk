@@ -307,3 +307,47 @@ export function IconEdit(props: IconProps) {
     </IconBase>
   )
 }
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </IconBase>
+  )
+}
+
+export function IconX(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </IconBase>
+  )
+}
+
+export function IconCompose(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />
+    </IconBase>
+  )
+}
+
+export function IconBrain(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" />
+      <path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" />
+      <path d="M12 5v13" />
+    </IconBase>
+  )
+}
+
+export function IconArrowRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </IconBase>
+  )
+}

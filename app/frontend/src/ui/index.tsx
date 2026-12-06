@@ -1,9 +1,12 @@
-import type {
-  ButtonHTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from 'react'
 
 /** 拼接类名的小工具 */
@@ -12,15 +15,15 @@ export function cn(...parts: (string | false | null | undefined)[]): string {
 }
 
 const BUTTON_VARIANTS = {
-  primary: 'bg-accent text-accent-fg font-medium hover:bg-accent-hover shadow-[var(--shadow-sm)]',
-  ghost: 'border border-line-strong bg-canvas text-body hover:bg-surface2',
-  subtle: 'text-muted hover:bg-surface2 hover:text-body',
-  danger: 'border border-danger/30 bg-canvas text-danger hover:bg-danger-soft',
+  primary: 'bg-accent text-accent-fg font-medium hover:bg-accent-hover shadow-[var(--shadow-xs)] active:scale-[0.985]',
+  ghost: 'bg-surface2/80 text-body font-medium hover:bg-surface-hover active:scale-[0.985]',
+  subtle: 'text-muted hover:bg-surface2/80 hover:text-body active:scale-[0.985]',
+  danger: 'bg-danger-soft text-danger font-medium hover:bg-danger/15 active:scale-[0.985]',
 } as const
 
 const BUTTON_SIZES = {
-  sm: 'h-7 gap-1.5 rounded-md px-2.5 text-[13px]',
-  md: 'h-8 gap-1.5 rounded-lg px-3.5 text-[14px]',
+  sm: 'h-7 gap-1.5 rounded-lg px-2.5 text-[13px]',
+  md: 'h-8 gap-1.5 rounded-lg px-3.5 text-[13.5px]',
   icon: 'h-8 w-8 rounded-lg p-0',
 } as const
 
@@ -35,7 +38,7 @@ export function Button({ variant = 'ghost', size = 'md', className, type = 'butt
       type={type}
       {...rest}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-colors duration-150 disabled:opacity-45 disabled:pointer-events-none',
+        'inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-all duration-150 disabled:pointer-events-none disabled:opacity-40',
         BUTTON_VARIANTS[variant],
         BUTTON_SIZES[size],
         className,
@@ -55,16 +58,16 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...rest} className={cn('w-full', className)} />
+  return <input {...rest} className={cn('ui-field-input w-full', className)} />
 }
 
 export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea {...rest} className={cn('w-full resize-y', className)} />
+  return <textarea {...rest} className={cn('ui-field-input w-full resize-y', className)} />
 }
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...rest} className={cn('w-full', className)}>
+    <select {...rest} className={cn('ui-field-input w-full', className)}>
       {children}
     </select>
   )
@@ -72,7 +75,7 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <section className={cn('flex flex-col gap-3 rounded-xl border border-line bg-surface p-4', className)}>
+    <section className={cn('flex flex-col gap-3 rounded-2xl bg-surface p-5', className)}>
       {children}
     </section>
   )
@@ -90,14 +93,14 @@ export function SettingGroup({
   className?: string
 }) {
   return (
-    <section className={cn('flex flex-col gap-2', className)}>
+    <section className={cn('flex flex-col gap-2.5', className)}>
       {(title || description) && (
         <div className="flex flex-col gap-0.5 px-1">
           {title && <h3 className="text-[13px] font-semibold text-body2">{title}</h3>}
           {description && <p className="text-[13px] text-muted">{description}</p>}
         </div>
       )}
-      <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+      <div className="divide-y divide-line/65 overflow-hidden rounded-2xl bg-surface">
         {children}
       </div>
     </section>
@@ -146,17 +149,143 @@ export function Switch({
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full border border-transparent transition-colors duration-150',
-        checked ? 'bg-accent' : 'bg-line-strong',
-        disabled && 'opacity-45',
+        'relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full transition-colors duration-200',
+        checked ? 'bg-accent' : 'bg-line-strong/85 hover:bg-muted/45',
+        disabled && 'opacity-40',
       )}
     >
       <span
         className={cn(
-          'pointer-events-none inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.22)] transition-transform duration-150',
-          checked ? 'translate-x-[18px]' : 'translate-x-[2px]',
+          'pointer-events-none inline-block h-[16px] w-[16px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.22)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          checked ? 'translate-x-[19px]' : 'translate-x-[3px]',
         )}
       />
+    </button>
+  )
+}
+
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+  disabled,
+  className,
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (value: T) => void
+  disabled?: boolean
+  className?: string
+}) {
+  return (
+    <div
+      role="radiogroup"
+      className={cn(
+        'inline-flex items-center gap-1 rounded-xl bg-surface2/80 p-1',
+        disabled && 'pointer-events-none opacity-50',
+        className,
+      )}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(opt.value)}
+            className={cn(
+              'flex-1 rounded-lg px-3 py-1.5 text-[13px] transition-all duration-150',
+              active
+                ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
+                : 'text-muted hover:text-body',
+            )}
+          >
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 轻量两段式确认按钮：替代原生 window.confirm，不打断窗口心流 */
+export function ConfirmButton({
+  onConfirm,
+  children,
+  confirmLabel = '确认删除',
+  title,
+  ariaLabel,
+  className,
+  confirmClassName,
+  disabled,
+}: {
+  onConfirm: () => void
+  children: ReactNode
+  confirmLabel?: string
+  title?: string
+  ariaLabel?: string
+  className?: string
+  confirmClassName?: string
+  disabled?: boolean
+}) {
+  const [armed, setArmed] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  const arm = () => {
+    setArmed(true)
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => setArmed(false), 3200)
+  }
+
+  if (armed) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={(event) => {
+          event.stopPropagation()
+          clearTimeout(timerRef.current)
+          setArmed(false)
+          onConfirm()
+        }}
+        onBlur={() => {
+          clearTimeout(timerRef.current)
+          setArmed(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            clearTimeout(timerRef.current)
+            setArmed(false)
+          }
+        }}
+        className={cn(
+          'inline-flex h-6 shrink-0 items-center justify-center rounded-md bg-danger px-2 text-[11.5px] font-medium text-white shadow-[var(--shadow-xs)] transition-all hover:bg-danger/90',
+          confirmClassName,
+        )}
+      >
+        {confirmLabel}
+      </button>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={ariaLabel ?? title}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation()
+        arm()
+      }}
+      className={className}
+    >
+      {children}
     </button>
   )
 }
@@ -200,13 +329,13 @@ export function Notice({
   className?: string
 }) {
   const styles = {
-    error: 'border-danger/25 bg-danger-soft text-danger',
-    ok: 'border-accent/25 bg-accent-soft text-accent',
-    muted: 'border-line bg-surface text-muted',
+    error: 'bg-danger-soft text-danger',
+    ok: 'bg-accent-soft text-accent',
+    muted: 'bg-surface2/80 text-muted',
   }[kind]
 
   return (
-    <div className={cn('rounded-lg border px-3 py-2 text-[13px] leading-relaxed', styles, className)}>
+    <div className={cn('rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed', styles, className)}>
       {children}
     </div>
   )
@@ -214,26 +343,31 @@ export function Notice({
 
 export function EmptyState({
   icon,
+  bareIcon,
   title,
   children,
   action,
   className,
 }: {
   icon?: ReactNode
+  bareIcon?: boolean
   title?: string
   children: ReactNode
   action?: ReactNode
   className?: string
 }) {
   return (
-    <div className={cn('flex flex-col items-center justify-center gap-2.5 px-6 py-12 text-center', className)}>
-      {icon && (
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-muted">
-          {icon}
-        </div>
-      )}
-      {title && <p className="text-[15px] font-semibold text-body">{title}</p>}
-      <p className="max-w-[38ch] text-[14px] leading-relaxed text-muted">{children}</p>
+    <div className={cn('flex flex-col items-center justify-center gap-3 px-6 py-12 text-center', className)}>
+      {icon &&
+        (bareIcon ? (
+          <div className="mb-1 flex items-center justify-center">{icon}</div>
+        ) : (
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface2/80 text-muted">
+            {icon}
+          </div>
+        ))}
+      {title && <p className="text-[16px] font-semibold tracking-[-0.015em] text-body">{title}</p>}
+      <p className="max-w-[40ch] text-[13.5px] leading-relaxed text-muted">{children}</p>
       {action && <div className="mt-1">{action}</div>}
     </div>
   )
@@ -272,10 +406,10 @@ export function PageHeader({
   action?: ReactNode
 }) {
   return (
-    <header className="flex items-start justify-between gap-4 border-b border-line pb-4">
+    <header className="flex items-start justify-between gap-4 pb-1">
       <div className="flex flex-col gap-1">
-        <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-body">{title}</h2>
-        {description && <p className="text-[14px] leading-relaxed text-muted">{description}</p>}
+        <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-body">{title}</h2>
+        {description && <p className="text-[13.5px] leading-relaxed text-muted">{description}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </header>

@@ -5,12 +5,18 @@
   color-scheme: light dark;
 
   --bg: #ffffff;
-  --rail: #f4f5f7;
-  --surface: #f8f9fb;
-  --surface-2: #eef0f4;
-  --surface-hover: #e5e8ef;
-  --line: #e5e7ec;
-  --line-strong: #d1d5df;
+  --rail: #f3f4f6;
+  --chrome-subtle: rgba(15, 23, 42, 0.045);
+  --chrome-hover: rgba(15, 23, 42, 0.075);
+  --surface: #f7f8fa;
+  --surface-2: #eceef2;
+  --surface-hover: #e4e7ed;
+  --line: #e6e8ee;
+  --line-strong: #d3d7e0;
+  --sheet-ring: rgba(15, 23, 42, 0.06);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sheet: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.03);
+  --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
 
   --body: #14171f;
   --body-2: #384152;
@@ -39,13 +45,19 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    --bg: #13161b;
-    --rail: #0e1015;
-    --surface: #1a1e25;
-    --surface-2: #232832;
-    --surface-hover: #2c3240;
+    --bg: #14171d;
+    --rail: #0d0f14;
+    --chrome-subtle: rgba(255, 255, 255, 0.06);
+    --chrome-hover: rgba(255, 255, 255, 0.10);
+    --surface: #1b1f27;
+    --surface-2: #242934;
+    --surface-hover: #2d3442;
     --line: #272d38;
     --line-strong: #374050;
+    --sheet-ring: rgba(255, 255, 255, 0.07);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-sheet: 0 1px 3px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.22);
+    --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
 
     --body: #eceff4;
     --body-2: #c9d1de;
@@ -75,12 +87,18 @@
   color-scheme: light;
 
   --bg: #ffffff;
-  --rail: #f4f5f7;
-  --surface: #f8f9fb;
-  --surface-2: #eef0f4;
-  --surface-hover: #e5e8ef;
-  --line: #e5e7ec;
-  --line-strong: #d1d5df;
+  --rail: #f3f4f6;
+  --chrome-subtle: rgba(15, 23, 42, 0.045);
+  --chrome-hover: rgba(15, 23, 42, 0.075);
+  --surface: #f7f8fa;
+  --surface-2: #eceef2;
+  --surface-hover: #e4e7ed;
+  --line: #e6e8ee;
+  --line-strong: #d3d7e0;
+  --sheet-ring: rgba(15, 23, 42, 0.06);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sheet: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.03);
+  --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
 
   --body: #14171f;
   --body-2: #384152;
@@ -108,13 +126,19 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #13161b;
-  --rail: #0e1015;
-  --surface: #1a1e25;
-  --surface-2: #232832;
-  --surface-hover: #2c3240;
+  --bg: #14171d;
+  --rail: #0d0f14;
+  --chrome-subtle: rgba(255, 255, 255, 0.06);
+  --chrome-hover: rgba(255, 255, 255, 0.10);
+  --surface: #1b1f27;
+  --surface-2: #242934;
+  --surface-hover: #2d3442;
   --line: #272d38;
   --line-strong: #374050;
+  --sheet-ring: rgba(255, 255, 255, 0.07);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sheet: 0 1px 3px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.22);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
 
   --body: #eceff4;
   --body-2: #c9d1de;
@@ -143,11 +167,14 @@
 @theme inline {
   --color-canvas: var(--bg);
   --color-rail: var(--rail);
+  --color-chrome-subtle: var(--chrome-subtle);
+  --color-chrome-hover: var(--chrome-hover);
   --color-surface: var(--surface);
   --color-surface2: var(--surface-2);
   --color-surface-hover: var(--surface-hover);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  --color-sheet-ring: var(--sheet-ring);
   --color-body: var(--body);
   --color-body2: var(--body-2);
   --color-muted: var(--muted);

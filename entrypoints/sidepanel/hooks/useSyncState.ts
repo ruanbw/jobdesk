@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { SYNC_KEY, type SyncState } from '@/lib/boss/outbox.ts';
 
-/** 最近一次同步结果：让"为什么没同步上"在面板里可见 */
 export function useSyncState() {
   const [state, setState] = useState<SyncState | null>(null);
   const [retrying, setRetrying] = useState(false);

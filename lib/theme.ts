@@ -28,7 +28,6 @@ export async function loadTheme(): Promise<Theme> {
   return normalizeTheme(stored[KEY] as string | undefined)
 }
 
-/** 先立即套用本地缓存，再尝试从 JobDesk 桌面端拉取统一主题 */
 export async function syncThemeFromApp(): Promise<Theme> {
   const local = await loadTheme()
   applyTheme(local)
@@ -56,7 +55,6 @@ export async function saveTheme(theme: Theme): Promise<boolean> {
   }
 }
 
-/** 监听扩展其他页面对主题的修改，保证 sidepanel 与 options 实时同步 */
 export function watchThemeChanges(onChange?: (theme: Theme) => void): () => void {
   const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
     if (area !== 'local' || !changes[KEY]) return

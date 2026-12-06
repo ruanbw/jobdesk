@@ -19,7 +19,6 @@ export default defineContentScript({
   matches: ['*://*.zhipin.com/*'],
   runAt: 'document_idle',
   main() {
-    // 侧边栏生成完成后，把文本填进沟通窗口的输入框
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const payload = message as { type?: string; text?: string } | undefined;
       if (payload?.type !== 'INSERT_TEXT' || !payload.text) return;
@@ -112,7 +111,6 @@ function insertText(text: string): boolean {
   try {
     if (document.execCommand('insertText', false, text)) return true;
   } catch {
-    // 落到下面的兜底
   }
 
   editor.textContent = text;
@@ -120,7 +118,6 @@ function insertText(text: string): boolean {
   return true;
 }
 
-// ---- 聊天记录抓取 ----
 
 const CHAT_LIST_SELECTORS = [
   '.chat-message ul.im-list',
@@ -173,7 +170,6 @@ function findChatScope(): ParentNode {
         (el) => isVisible(el) && !SIDEBAR_LIST_RE.test(el.className),
       );
       if (!lists.length) continue;
-      // 优先选包含真实消息节点的容器
       const withMessages = lists.find((list) =>
         list.querySelector('[class*="item-myself"], [class*="item-friend"], .message-item, [class*="msg-item"]'),
       );
@@ -194,7 +190,6 @@ function collectMessageItems(scope: ParentNode): HTMLElement[] {
     });
     if (!raw.length) continue;
 
-    // 去除包含其他命中项的外层容器，保留最内层单条消息节点
     const deduped = raw.filter((el) => !raw.some((other) => other !== el && el.contains(other)));
     if (deduped.length) return deduped;
   }
@@ -221,7 +216,6 @@ function detectTurnRole(item: HTMLElement, scopeRect: DOMRect | null): 'hr' | 'm
   if (item.closest('[class*="item-myself"], [class*="myself"], [class*="msg-self"]')) return 'me';
   if (item.closest('[class*="item-friend"], [class*="item-boss"], [class*="item-hr"]')) return 'hr';
 
-  // 兜底：通过气泡相对聊天容器水平位置判断左右方向
   if (scopeRect && scopeRect.width > 160) {
     const bubble =
       item.querySelector<HTMLElement>('.text, [class*="text-content"], [class*="bubble"], [class*="msg-content"], p') ??
@@ -256,7 +250,6 @@ function extractTurnText(item: HTMLElement): string {
   return text;
 }
 
-/** 抓取当前 BOSS 聊天窗口的最近 N 条对话记录（按时间从早到晚） */
 export function extractChatMessages(limit = 16): ChatTurn[] {
   const scope = findChatScope();
   const items = collectMessageItems(scope);
@@ -275,7 +268,6 @@ export function extractChatMessages(limit = 16): ChatTurn[] {
   return turns.slice(-Math.max(1, limit));
 }
 
-// ---- 模型状态 & 岗位信息 ----
 
 // 模型状态缓存 60 秒，避免每次挂按钮都问 app
 let modelReady: boolean | null = null;
@@ -338,7 +330,6 @@ function applyReplyReadyState(button: HTMLButtonElement, ready: boolean) {
   button.title = ready ? '基于当前聊天记录生成多轮候选回复' : '先在 app 的「模型」页添加平台并选择默认模型';
 }
 
-// ---- 多轮回复浮层面板（Shadow DOM 隔离宿主样式） ----
 
 interface PopoverState {
   host: HTMLDivElement;
@@ -738,7 +729,6 @@ function openReplyPopover(anchor: HTMLButtonElement) {
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'AI 多轮回复助手');
 
-  // Header
   const header = document.createElement('div');
   header.className = 'header';
 
@@ -760,7 +750,6 @@ function openReplyPopover(anchor: HTMLButtonElement) {
 
   header.append(titleWrap, closeBtn);
 
-  // Controls
   const controls = document.createElement('div');
   controls.className = 'controls';
 
@@ -783,7 +772,6 @@ function openReplyPopover(anchor: HTMLButtonElement) {
   hintRow.append(hintInput, goBtn);
   controls.append(scenariosWrap, hintRow);
 
-  // Body
   const body = document.createElement('div');
   body.className = 'body';
 
@@ -1007,7 +995,6 @@ function openReplyPopover(anchor: HTMLButtonElement) {
   requestAnimationFrame(() => positionPopover(host, anchor));
 }
 
-// ---- 按钮注入 ----
 
 function syncButtonsReady(greetBtn: HTMLButtonElement, replyBtn: HTMLButtonElement, ready: boolean) {
   if (greetBtn.isConnected && greetBtn.dataset.busy !== '1') {
@@ -1039,7 +1026,6 @@ function ensureButton() {
   const editor = findEditor();
 
   if (!editor) {
-    // 沟通窗口已关闭时移除悬浮按钮与浮层面板
     if (existingGroup && existingGroup.style.position === 'fixed') existingGroup.remove();
     closeReplyPopover();
     return false;
@@ -1053,7 +1039,6 @@ function ensureButton() {
     return false;
   }
 
-  // 若旧结构残留则先清理
   existingGroup?.remove();
   existingGreet?.remove();
   existingReply?.remove();
@@ -1151,7 +1136,6 @@ function ensureButton() {
 
   group.append(greetButton, replyButton);
 
-  // 优先贴在发送按钮旁，找不到就浮在右下角
   const send = findSendButton();
   if (send?.parentElement) {
     group.style.position = 'static';

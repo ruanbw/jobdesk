@@ -27,7 +27,6 @@ const LEVEL_META: Record<string, { label: string; short: string; desc: string }>
   max: { label: '最高', short: '推理 · 最高', desc: '最大推理深度' },
 }
 
-/** 轻量无边框模型与推理选择器：使用 Portal 浮层菜单替代原生 <select> */
 export default function ModelPicker({
   models,
   modelKey,

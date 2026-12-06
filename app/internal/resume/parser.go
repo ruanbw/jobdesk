@@ -15,13 +15,10 @@ import (
 )
 
 var (
-	phoneRe = regexp.MustCompile(`(?:^|[^\d])(?:\+?86[-\s]?)?(1[3-9]\d[\s-]?\d{4}[\s-]?\d{4})(?:[^\d]|$)`)
-	emailRe = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
-	// Markdown 标题：# 姓名，## / ### 分区
-	mdHeadingRe = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
-	// 显式「姓名：张三」
-	nameFieldRe = regexp.MustCompile(`^(?:姓\s*名|Name)\s*[:：]\s*(.+)$`)
-	// 清理标题装饰符号
+	phoneRe         = regexp.MustCompile(`(?:^|[^\d])(?:\+?86[-\s]?)?(1[3-9]\d[\s-]?\d{4}[\s-]?\d{4})(?:[^\d]|$)`)
+	emailRe         = regexp.MustCompile(`[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}`)
+	mdHeadingRe     = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*$`)
+	nameFieldRe     = regexp.MustCompile(`^(?:姓\s*名|Name)\s*[:：]\s*(.+)$`)
 	headingPrefixRe = regexp.MustCompile(`^(?:[一二三四五六七八九十]+[、.．\s]+|\d+[、.．)）]\s*|[【\[◆●■▪▸►▌|·\-—=*#★☆]+\s*)`)
 	headingSuffixRe = regexp.MustCompile(`[\s】\]◆●■▪▸►▌|·\-—=*#★☆:：]+$`)
 )
@@ -97,7 +94,6 @@ var knownSections = []sectionPattern{
 	},
 }
 
-// Parse 解析本地上传的 PDF / Markdown / 纯文本简历，产出统一的 store.Resume 结构。
 func Parse(filename string, data []byte, label string) (store.Resume, error) {
 	if len(data) == 0 {
 		return store.Resume{}, errors.New("简历文件内容为空")
@@ -198,7 +194,6 @@ func extractPhone(text string) string {
 	if len(m) < 2 {
 		return ""
 	}
-	// 去除中间空格或横杠，返回干净的 11 位手机号
 	var b strings.Builder
 	for _, r := range m[1] {
 		if r >= '0' && r <= '9' {
@@ -215,7 +210,6 @@ func extractEmail(text string) string {
 func extractName(text string) string {
 	lines := strings.Split(text, "\n")
 
-	// 1. 优先取首个 Markdown 一级标题 `# 姓名`
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -228,7 +222,6 @@ func extractName(text string) string {
 		}
 	}
 
-	// 2. 扫描前 8 行非空文本：支持「姓名：张三」或首行姓名
 	nonEmpty := 0
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
@@ -244,7 +237,6 @@ func extractName(text string) string {
 				return candidate
 			}
 		}
-		// 跳过二级以下标题和已知章节标题
 		if m := mdHeadingRe.FindStringSubmatch(line); len(m) == 3 {
 			continue
 		}
@@ -266,7 +258,6 @@ func cleanNameCandidate(raw string) string {
 	if s == "" {
 		return ""
 	}
-	// 常见格式：「张三 | 高级 Go 工程师」或「张三 - 个人简历」
 	for _, sep := range []string{" | ", "|", "｜", " · ", " / ", " - ", " — "} {
 		if idx := strings.Index(s, sep); idx > 0 {
 			left := strings.TrimSpace(s[:idx])
@@ -276,7 +267,6 @@ func cleanNameCandidate(raw string) string {
 			}
 		}
 	}
-	// 去除常见简历标题后缀
 	for _, suffix := range []string{"的个人简历", "个人简历", "的简历", "简历", "Resume", "CV"} {
 		if strings.HasSuffix(s, suffix) && len(s) > len(suffix) {
 			s = strings.TrimSpace(strings.TrimSuffix(s, suffix))
@@ -286,14 +276,12 @@ func cleanNameCandidate(raw string) string {
 	if s == "" {
 		return ""
 	}
-	// 排除联系方式或已知章节名
 	if strings.Contains(s, "@") || extractPhone(s) != "" {
 		return ""
 	}
 	if _, _, _, ok := matchPlainHeading(s); ok {
 		return ""
 	}
-	// 排除列表项和过长句子
 	if strings.HasPrefix(s, "-") || strings.HasPrefix(s, "•") || strings.HasPrefix(s, ">") {
 		return ""
 	}
@@ -326,12 +314,10 @@ func splitSections(text string, isMarkdown bool) []store.Section {
 	for _, rawLine := range lines {
 		trimmed := strings.TrimSpace(rawLine)
 
-		// 1. Markdown `## ` / `### ` 标题拆分
 		if m := mdHeadingRe.FindStringSubmatch(trimmed); len(m) == 3 {
 			level := len(m[1])
 			heading := cleanHeadingLabel(m[2])
 			if level == 1 {
-				// 一级标题通常是姓名，放入前言而非正文分区
 				if cur == nil {
 					preamble = append(preamble, rawLine)
 					continue
@@ -347,7 +333,6 @@ func splitSections(text string, isMarkdown bool) []store.Section {
 			}
 		}
 
-		// 2. 常见中文 / 英文简历章节标题（纯文本 / PDF / 无 # 标记的 Markdown）
 		if !isMarkdown || cur == nil || !strings.HasPrefix(trimmed, "#") {
 			if key, heading, rest, ok := matchPlainHeading(trimmed); ok {
 				flushCurrent()
@@ -367,7 +352,6 @@ func splitSections(text string, isMarkdown bool) []store.Section {
 	}
 	flushCurrent()
 
-	// 组装最终非空分区，保证 Key 唯一
 	usedKeys := make(map[string]int)
 	result := make([]store.Section, 0, len(sections))
 	nextKey := func(base string) string {
@@ -490,19 +474,15 @@ func slugifyKey(label string) string {
 	return out
 }
 
-// matchPlainHeading 识别纯文本或 PDF 中的常见中文/英文简历章节标题。
-// 支持「工作经历」「【专业技能】」「专业技能：Go / Rust」以及「工作经历 / Work Experience」。
 func matchPlainHeading(line string) (key, label, inlineRest string, ok bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
 		return "", "", "", false
 	}
-	// 排除列表项和引用
 	if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "• ") || strings.HasPrefix(trimmed, ">") {
 		return "", "", "", false
 	}
 
-	// 先检查「标题：同行内容」格式
 	headPart := trimmed
 	restPart := ""
 	if idx := strings.IndexAny(trimmed, "：:"); idx > 0 {
@@ -524,7 +504,6 @@ func matchPlainHeading(line string) (key, label, inlineRest string, ok bool) {
 	}
 
 	lower := strings.ToLower(cleaned)
-	// 支持中英双语标题，如「工作经历 / Work Experience」或「工作经历 Work Experience」
 	primaryPart := lower
 	for _, sep := range []string{"/", "|", "｜", "·"} {
 		if idx := strings.Index(primaryPart, sep); idx > 0 {
@@ -536,14 +515,12 @@ func matchPlainHeading(line string) (key, label, inlineRest string, ok bool) {
 	for _, pat := range knownSections {
 		for _, kw := range pat.keywords {
 			if lower == kw || primaryPart == kw {
-				// 使用主标题作为清晰展示标签
 				displayLabel := cleaned
 				if restPart == "" {
 					return pat.key, displayLabel, "", true
 				}
 				return pat.key, displayLabel, restPart, true
 			}
-			// 支持「工作经历 Work Experience」空格拼接形式（仅当 kw 为中文标题时）
 			if strings.HasPrefix(lower, kw+" ") && utf8.RuneCountInString(cleaned) <= 28 {
 				return pat.key, cleaned, restPart, true
 			}

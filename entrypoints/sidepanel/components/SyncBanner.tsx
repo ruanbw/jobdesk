@@ -18,7 +18,6 @@ const hint = (error?: string) => {
   return ''
 }
 
-/** 同步失败时常驻在面板顶部，不再静默丢数据 */
 export function SyncBanner({ state, retrying, onRetry }: Props) {
   if (!state || state.ok) return null
 

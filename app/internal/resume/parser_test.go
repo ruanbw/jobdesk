@@ -52,7 +52,6 @@ Go、MySQL、Redis、Kubernetes、gRPC
 		t.Errorf("Text missing original content: %q", got.Text)
 	}
 
-	// 验证按 ## / ### 拆分出 4 个分区
 	wantLabels := []string{"个人优势", "工作经历", "项目经历", "专业技能"}
 	if len(got.Sections) != len(wantLabels) {
 		t.Fatalf("got %d sections (%+v), want %d", len(got.Sections), got.Sections, len(wantLabels))
@@ -121,10 +120,7 @@ func TestParsePlainTextChineseHeadings(t *testing.T) {
 	}
 }
 
-// TestParsePDFWithFlateDecodeAndToUnicodeCMap 构造包含 FlateDecode 压缩流与 ToUnicode CMap 的最小合法 PDF，
-// 验证纯 Go 解析器可正确解码中英文、转义括号与十六进制字符串并拆分简历章节。
 func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
-	// 为中文字符分配 2 字节 CID，并同时覆盖 beginbfchar 和 beginbfrange
 	cjkLines := []string{
 		"王五",
 		"个人优势",
@@ -159,7 +155,6 @@ func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
 		return b.String()
 	}
 
-	// 构造 ToUnicode CMap：前几个用 beginbfchar，其余用 beginbfrange 数组形式，再加一段连续 bfrange 测试
 	var cmapBuf bytes.Buffer
 	cmapBuf.WriteString("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
 	cmapBuf.WriteString("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
@@ -184,7 +179,6 @@ func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
 	}
 	cmapBuf.WriteString("endcmap\nend\nend\n")
 
-	// 构造内容流：混合 /F2（中文 CMap 十六进制字符串）与 /F1（ASCII 括号转义与 TJ 间距）
 	var content bytes.Buffer
 	content.WriteString("BT\n")
 	content.WriteString("/F2 18 Tf 1 0 0 1 50 760 Tm ")
@@ -200,7 +194,6 @@ func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
 
 	pdfBytes := buildMinimalPDF(t, content.Bytes(), cmapBuf.Bytes(), true)
 
-	// 先直接验证纯 Go 提取器（不依赖系统工具）
 	pureText := extractPDFTextPureGo(pdfBytes)
 	for _, want := range []string{"王五", "13700137000", "wangwu@example.com", "(Go/React)", "个人优势", "工作经历", "教育经历", "清华大学"} {
 		if !strings.Contains(pureText, want) {
@@ -208,7 +201,6 @@ func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
 		}
 	}
 
-	// 再验证完整 Parse 管线
 	res, err := Parse("王五-简历.pdf", pdfBytes, "")
 	if err != nil {
 		t.Fatalf("Parse PDF failed: %v", err)
@@ -238,7 +230,6 @@ func TestParsePDFWithFlateDecodeAndToUnicodeCMap(t *testing.T) {
 }
 
 func TestParsePDFUncompressedAndOperators(t *testing.T) {
-	// 覆盖未压缩流、八进制转义 \050 \051、以及 ' 和 " 文本操作符
 	content := []byte("BT\n/F1 12 Tf 14 TL 50 750 Td (Alice Chen) Tj\n(13611112222 alice@test.io) '\n0 0 (Skills: Go \\050Backend\\051) \"\nET\n")
 	pdfBytes := buildMinimalPDF(t, content, nil, false)
 
@@ -251,7 +242,6 @@ func TestParsePDFUncompressedAndOperators(t *testing.T) {
 }
 
 func TestParseCMapContiguousRange(t *testing.T) {
-	// 验证连续区间 beginbfrange: <0010> <0012> <4E00> -> 一 丁 丂
 	cmapData := []byte(`
 begincmap
 1 beginbfrange

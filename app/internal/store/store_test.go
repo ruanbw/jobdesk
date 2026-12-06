@@ -29,7 +29,6 @@ func TestJobUpsertVisitAndList(t *testing.T) {
 		t.Fatalf("upsert initial: %v", err)
 	}
 
-	// 空字段不应覆盖已有值，LastSeen 取最大值
 	if err := st.UpsertJob(Job{
 		ID:       "job-1",
 		Salary:   "35-55K",
@@ -140,13 +139,11 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 		t.Fatalf("save r3: %v", err)
 	}
 
-	// 新写入的 r3 自动成为当前生效
 	latest, err := st.LatestResume()
 	if err != nil || latest == nil || latest.ID != r3.ID || !latest.IsActive {
 		t.Fatalf("expected r3 active, got %+v, err=%v", latest, err)
 	}
 
-	// 列表按 synced_at DESC 排序
 	list, err := st.ListResumes()
 	if err != nil || len(list) != 3 {
 		t.Fatalf("list resumes = %+v, err=%v", list, err)
@@ -155,7 +152,6 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 		t.Fatalf("unexpected order: %d, %d, %d", list[0].ID, list[1].ID, list[2].ID)
 	}
 
-	// 切换当前生效到 r1
 	if err := st.SetActiveResume(r1.ID); err != nil {
 		t.Fatalf("set active r1: %v", err)
 	}
@@ -164,7 +160,6 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 		t.Fatalf("expected r1 active, got %+v, err=%v", latest, err)
 	}
 
-	// 删除非生效的 r2，不影响 r1 生效状态
 	if err := st.DeleteResume(r2.ID); err != nil {
 		t.Fatalf("delete r2: %v", err)
 	}
@@ -173,7 +168,6 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 		t.Fatalf("deleting inactive should keep r1 active, got %+v", latest)
 	}
 
-	// 删除当前生效的 r1，应自动把剩余最新的 r3 设为生效
 	if err := st.DeleteResume(r1.ID); err != nil {
 		t.Fatalf("delete r1: %v", err)
 	}
@@ -182,7 +176,6 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 		t.Fatalf("expected r3 promoted to active, got %+v, err=%v", latest, err)
 	}
 
-	// 删除最后一份，LatestResume 返回 nil
 	if err := st.DeleteResume(r3.ID); err != nil {
 		t.Fatalf("delete r3: %v", err)
 	}
@@ -195,7 +188,6 @@ func TestResumeVersionsSwitchAndDelete(t *testing.T) {
 func TestLegacyResumeTableMigration(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "legacy.db")
 
-	// 模拟老版本数据库：resumes 表没有 source / label / is_active 列
 	rawDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -212,14 +204,12 @@ func TestLegacyResumeTableMigration(t *testing.T) {
 	sqlDB, _ := rawDB.DB()
 	_ = sqlDB.Close()
 
-	// 通过 Store.Open 自动迁移
 	st, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("open migrated store: %v", err)
 	}
 	defer st.Close()
 
-	// 即使老记录 is_active=0，LatestResume 也能回退返回它，且默认 source='boss'
 	latest, err := st.LatestResume()
 	if err != nil || latest == nil {
 		t.Fatalf("latest after migration = %+v, err=%v", latest, err)
@@ -228,7 +218,6 @@ func TestLegacyResumeTableMigration(t *testing.T) {
 		t.Fatalf("unexpected migrated resume: %+v", latest)
 	}
 
-	// 新保存一份后，新记录成为 active
 	created, err := st.SaveResumeWithID(Resume{
 		Name:     "新用户",
 		Source:   "markdown",
@@ -268,7 +257,6 @@ func TestPruneProtectsActiveResume(t *testing.T) {
 		}
 	}
 
-	// 把最早的第 1 份设为当前生效
 	if err := st.SetActiveResume(oldestID); err != nil {
 		t.Fatalf("set active oldest: %v", err)
 	}
@@ -307,7 +295,6 @@ func TestPruneProtectsActiveResume(t *testing.T) {
 func TestLegacyJobsTableMigration(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "legacy-jobs.db")
 
-	// 模拟老版本数据库：jobs 表缺少 match_* / last_greeting / greeting_updated_at 列
 	rawDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -373,7 +360,6 @@ func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
 		t.Fatalf("upsert initial: %v", err)
 	}
 
-	// 保存匹配评估与打招呼语
 	if err := st.SaveJobGreeting(
 		"job-match-1",
 		"low",
@@ -385,7 +371,6 @@ func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
 		t.Fatalf("SaveJobGreeting: %v", err)
 	}
 
-	// 再次浏览同一岗位触发 UpsertJob（带空的 match 字段），不应冲掉已落库的评估与招呼语
 	if err := st.UpsertJob(Job{
 		ID:       "job-match-1",
 		Title:    "Go 架构师（核心团队）",
@@ -409,7 +394,6 @@ func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
 		t.Errorf("UpsertJob overwrote match/greeting fields: %+v", got)
 	}
 
-	// ListJobs 也应完整读回且切片非 nil
 	list, err := st.ListJobs(10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("ListJobs = %+v, err=%v", list, err)
@@ -418,7 +402,6 @@ func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
 		t.Errorf("ListJobs missing match/greeting: %+v", list[0])
 	}
 
-	// 对尚未入库的 jobID 调用 SaveJobGreeting 不报错
 	if err := st.SaveJobGreeting("not-exist-yet", "high", nil, nil, "hello", 10000); err != nil {
 		t.Errorf("SaveJobGreeting on missing job should ignore rows affected=0, got: %v", err)
 	}

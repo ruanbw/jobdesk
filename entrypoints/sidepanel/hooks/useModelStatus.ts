@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { api } from '@/lib/api.ts';
 
-/** 面板判断「能不能生成打招呼语」：app 里至少有一个平台选了默认模型 */
 export function useModelStatus() {
   const [ready, setReady] = useState(false);
   const [offline, setOffline] = useState(false);

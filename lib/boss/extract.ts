@@ -1,15 +1,12 @@
 export interface JobInfo {
-  /** 职位名 */
   title: string;
   /** 薪资，如 "20-35K·14薪" */
   salary: string;
-  /** 公司名 */
   company: string;
   /** 城市 / 经验 / 学历 等短标签 */
   meta: string[];
   /** 福利标签 */
   tags: string[];
-  /** 职位描述全文（含任职要求） */
   description: string;
   url: string;
   extractedAt: number;
@@ -22,7 +19,6 @@ const clean = (raw: string) =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-/** 依次尝试候选选择器，返回第一个有文本的 */
 function pick(selectors: string[], root: ParentNode = document): string {
   for (const selector of selectors) {
     const el = root.querySelector<HTMLElement>(selector);
@@ -33,7 +29,6 @@ function pick(selectors: string[], root: ParentNode = document): string {
   return '';
 }
 
-/** 依次尝试候选选择器，返回第一组非空且去重后的文本列表 */
 function pickAll(selectors: string[], root: ParentNode = document): string[] {
   for (const selector of selectors) {
     const items = Array.from(root.querySelectorAll<HTMLElement>(selector))
@@ -76,7 +71,6 @@ const DESCRIPTION = [
   '[class*="job-sec"] [class*="text"]',
 ];
 
-/** 没有命中固定选择器时，按小标题（职位描述 / 岗位职责…）找同级正文 */
 function sectionByHeading(): string {
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h2, h3, h4, .job-sec-title, .title'));
   for (const heading of headings) {
@@ -91,16 +85,13 @@ function sectionByHeading(): string {
   return '';
 }
 
-/** 把 "北京·朝阳区 3-5年 本科" 拆成短标签 */
 function splitMeta(text: string): string[] {
   if (!text) return [];
   return [...new Set(text.split(/[\s|、]+/).map((s) => s.trim()).filter(Boolean))];
 }
 
-/** 导航/侧栏一类的容器，整页兑底时要排除 */
 const NOISE = /nav|header|footer|menu|sidebar|recommend|hot|banner|breadcrumb|dialog|modal|chat|login|captcha|list/i;
 
-/** 兜底：整页里最像正文的一块（优先选更紧凑且含“任职要求/岗位职责”的容器，避免把整页外层套进来） */
 function largestTextBlock(): string {
   let best = '';
   let bestScore = -Infinity;
@@ -140,7 +131,6 @@ export interface Diagnostics {
   topClasses: { cls: string; count: number }[];
 }
 
-/** 选择器命中情况 + 页面上最常用的 class，用来对真实 DOM 调选择器 */
 export function diagnose(): Diagnostics {
   const selectors = [...TITLE, ...SALARY, ...COMPANY, ...META, ...TAGS, ...DESCRIPTION];
   const counts = new Map<string, number>();

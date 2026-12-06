@@ -1,12 +1,11 @@
-// Package greet 把岗位 + 简历拼成 prompt，并调用已配置的模型生成打招呼语。
 package greet
 
 import (
-	"jobdesk/internal/appcfg"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"jobdesk/internal/appcfg"
 	"log"
 	"regexp"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"jobdesk/internal/store"
 )
 
-// System 是生成打招呼语的角色设定与硬约束。
 const System = `你是求职者本人，正在 BOSS 直聘上给招聘方发第一条消息。
 
 要求：
@@ -27,7 +25,6 @@ const System = `你是求职者本人，正在 BOSS 直聘上给招聘方发第�
 - 最后一句问一个具体问题（例如团队当前的技术方向、这个岗位最看重的能力）。
 - 不要出现"您好，我是……"这类模板句，不要提到 AI、模型或"生成"。`
 
-// LowMatchSystem 用于「岗位技术栈与简历明显不符」时的诚实自荐。
 const LowMatchSystem = `你是求职者本人，正在 BOSS 直聘上给招聘方发第一条消息。
 
 已知：这个岗位的核心技术栈与我的简历有明显差距（差距见用户消息）。
@@ -39,7 +36,6 @@ const LowMatchSystem = `你是求职者本人，正在 BOSS 直聘上给招聘�
 - 用 1 句说明我愿意转的原因或已经在做的准备；简历里没有学习证据就不要写进度。
 - 最后问一个具体问题（例如这个岗位更看重哪些底层能力、团队是否接受跨栈转岗）。`
 
-// Brief 是生成时用到的岗位摘要。
 type Brief struct {
 	JobID       string
 	Title       string
@@ -49,7 +45,6 @@ type Brief struct {
 	Description string
 }
 
-// Build 组装一次生成请求的输入。
 func Build(job Brief, resumeText string) (system string, user string) {
 	var builder strings.Builder
 	builder.WriteString("岗位信息：\n")
@@ -90,7 +85,6 @@ func Normalize(raw string) string {
 	return strings.Join(lines, " ")
 }
 
-// Options 允许单次生成覆盖用户的默认打招呼语偏好；零值字段自动回退到 settings.GreetPrefs。
 type Options struct {
 	Tone         string `json:"tone,omitempty"`
 	MaxChars     int    `json:"maxChars,omitempty"`
@@ -106,7 +100,6 @@ var toneGuides = map[string]string{
 	"story":        "表达风格（项目成果导向）：优先突出简历中真实可核验的项目落地结果、性能/业务提升数据与解决过的关键难题（严禁编造简历中不存在的数字）。",
 }
 
-// ResolveOptions 将单次请求选项与持久化偏好合并并归一化。
 func ResolveOptions(opts Options, prefs appcfg.GreetPrefs) Options {
 	base := appcfg.NormalizeGreetPrefs(prefs)
 
@@ -152,7 +145,6 @@ func ResolveOptions(opts Options, prefs appcfg.GreetPrefs) Options {
 	}
 }
 
-// BuildSystemPrompt 按匹配档位与偏好选项动态组装 System Prompt，同时严格保留防编造约束。
 func BuildSystemPrompt(lowMatch bool, opts Options) string {
 	resolved := ResolveOptions(opts, appcfg.DefaultGreetPrefs())
 
@@ -214,7 +206,6 @@ func BuildSystemPrompt(lowMatch bool, opts Options) string {
 	return builder.String()
 }
 
-// promptFor 按匹配档位选 prompt：低匹配换成诚实自荐，并把差距显式写进输入。
 func promptFor(assessment Assessment, job Brief, resumeText string) (system, user string) {
 	system, user = Build(job, resumeText)
 	if assessment.Level != "low" {
@@ -228,7 +219,6 @@ func promptFor(assessment Assessment, job Brief, resumeText string) (system, use
 	return system, user
 }
 
-// promptForWithOptions 按匹配档位与偏好选项组装 prompt。
 func promptForWithOptions(assessment Assessment, job Brief, resumeText string, opts Options) (system, user string) {
 	_, user = Build(job, resumeText)
 	lowMatch := assessment.Level == "low"
@@ -238,23 +228,18 @@ func promptForWithOptions(assessment Assessment, job Brief, resumeText string, o
 	return BuildSystemPrompt(lowMatch, opts), user
 }
 
-// Result 是生成结果，连同匹配度一起返回给调用方。
 type Result struct {
-	Text       string     `json:"text"`
-	Variants   []string   `json:"variants"`
-	Assessment Assessment `json:"assessment"`
-	/** 生成后仍被判定为「把差距说成经验」的技术词 */
-	Violations []string `json:"violations"`
-	/** 是否因为违规重写过一次 */
-	Regenerated bool `json:"regenerated"`
+	Text        string     `json:"text"`
+	Variants    []string   `json:"variants"`
+	Assessment  Assessment `json:"assessment"`
+	Violations  []string   `json:"violations"`
+	Regenerated bool       `json:"regenerated"`
 }
 
-// Generate 评估匹配度后，按默认偏好生成打招呼语。
 func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, job Brief) (Result, error) {
 	return GenerateWithOptions(ctx, st, providerStore, job, Options{})
 }
 
-// GenerateWithOptions 评估匹配度后，结合用户偏好与单次覆盖选项生成打招呼语（支持多版本对比）。
 func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, job Brief, opts Options) (Result, error) {
 	if providerStore == nil {
 		return Result{}, errors.New("还没有可用的模型：先在「模型」页添加平台并选择默认模型")
@@ -407,7 +392,6 @@ func persistJobGreeting(st *store.Store, jobID string, assessment Assessment, te
 
 var variantPrefixRe = regexp.MustCompile(`^(?:(?:\d+|[一二三四五])[\.、\)）]\s*|[-*•]\s*|(?:版本|角度|方案|打招呼语)\s*[0-9一二三]?\s*(?:[（(][^）)]*[）)])?\s*[：:]\s*)`)
 
-// parseVariants 容错解析多版本输出：支持严格 JSON、Markdown 代码块、裸数组或列表回退。
 func parseVariants(raw string, maxCount int) ([]string, error) {
 	if maxCount < 1 {
 		maxCount = 1
@@ -432,7 +416,6 @@ func parseVariants(raw string, maxCount int) ([]string, error) {
 		}
 	}
 
-	// 回退：按行切分或按单条正文处理
 	text := trimmed
 	if match := codeFenceRe.FindStringSubmatch(trimmed); len(match) > 1 {
 		text = strings.TrimSpace(match[1])
@@ -457,7 +440,6 @@ func parseVariants(raw string, maxCount int) ([]string, error) {
 }
 
 func tryParseVariantsJSON(text string, maxCount int) ([]string, bool) {
-	// 1. 优先尝试 JSON 对象 {"variants":[...]}
 	if start, end := strings.Index(text, "{"), strings.LastIndex(text, "}"); start >= 0 && end > start {
 		var payload struct {
 			Variants []string `json:"variants"`
@@ -469,7 +451,6 @@ func tryParseVariantsJSON(text string, maxCount int) ([]string, bool) {
 		}
 	}
 
-	// 2. 兼容直接返回 JSON 字符串数组 ["...", "..."]
 	if start, end := strings.Index(text, "["), strings.LastIndex(text, "]"); start >= 0 && end > start {
 		var arr []string
 		if err := json.Unmarshal([]byte(text[start:end+1]), &arr); err == nil {
@@ -559,8 +540,6 @@ func fallback(value, empty string) string {
 	return value
 }
 
-// enforce 做确定性的字符串校验：差距里的技术栈不许被写成自己的经验。
-// 命中就带着明确指令重写一次；重写后仍命中则如实返回，交给界面提示。
 func enforce(text string, assessment Assessment, provider *store.Provider, system, user string, ctx context.Context) (string, []string, bool, error) {
 	violations := FindAssertions(text, assessment.Gaps)
 	if len(violations) == 0 {
@@ -591,21 +570,16 @@ func enforce(text string, assessment Assessment, provider *store.Provider, syste
 	return second, FindAssertions(second, assessment.Gaps), true, nil
 }
 
-// ---- 生成后加固：差距里的技术栈不许被写成自己的经验 ----
 // 技术名词（C++、Qt、DirectShow、FFmpeg…）：只从差距里抽拉丁字母/数字片段，
 // 纯中文的差距（如"无音视频经验"）无法可靠做字符串校验，交给模型自己遵守。
 var techToken = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+#./-]{1,}`)
 
-// 把差距说成自己的经历
 var assertVerb = regexp.MustCompile(`熟悉|精通|擅长|掌握|多年|\d+\s*年|负责|做过|使用过|开发过|写过|上手过`)
 
-// 否定的说法是诚实的，放行
 var negation = regexp.MustCompile(`无|没有|未|不具备|不算|并非|零`)
 
 const window = 16 // 以命中词为中心检查的字符数
 
-// FindAssertions 找出「把差距里的技术栈说成自己经验」的片段。
-// 返回去重后的技术词；否定表达（"无 C++ 经验"）不算违规。
 func FindAssertions(text string, gaps []string) []string {
 	if text == "" || len(gaps) == 0 {
 		return []string{}

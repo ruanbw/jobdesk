@@ -29,7 +29,6 @@ function daysSince(ts?: number) {
   return `${Math.floor(diff / day)} 天`
 }
 
-/** 投递漏斗条：浏览 → 打招呼 → 投递 → 面试 → Offer。 */
 export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
   if (!funnel) return null
   const steps = [
@@ -67,7 +66,6 @@ export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
   )
 }
 
-/** 求职进度看板：按阶段分列，支持拖拽换列。 */
 export default function JobBoard({
   jobs,
   onSelect,

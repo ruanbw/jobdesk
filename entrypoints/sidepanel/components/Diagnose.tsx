@@ -2,7 +2,6 @@ import { useState } from 'react'
 
 import { Button, Description } from '../ui'
 
-/** 抓不到数据时用：把各选择器的命中数、页面主要 class 打出来，方便按真实 DOM 调 */
 export function Diagnose() {
   const [output, setOutput] = useState('')
   const [busy, setBusy] = useState(false)

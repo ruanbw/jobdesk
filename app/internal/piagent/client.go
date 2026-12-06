@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// Options 描述一次 pi 子进程的启动参数。
 type Options struct {
 	Bun        string // 随 app 打包的 bun
 	Entry      string // pi 的 dist/bundle/cli.js
@@ -31,13 +30,11 @@ type Options struct {
 	OnExit     func(error)
 }
 
-// Event 是 pi 推来的一条事件（message_start / message_update / message_end / agent_settled…）。
 type Event struct {
 	Type string
 	Raw  json.RawMessage
 }
 
-// Response 是一条命令应答。
 type Response struct {
 	Success bool            `json:"success"`
 	Data    json.RawMessage `json:"data"`
@@ -76,7 +73,6 @@ func (rb *ringBuffer) add(line string) {
 	rb.r = rb.r.Next()
 }
 
-// Tail 返回最近的 stderr 行，出错时给用户看。
 func (rb *ringBuffer) Tail() string {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
@@ -92,7 +88,6 @@ func (rb *ringBuffer) Tail() string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// Start 拉起 pi 的 RPC 子进程。
 func Start(opts Options) (*Client, error) {
 	if opts.Bun == "" || opts.Entry == "" {
 		return nil, errors.New("缺少打包的运行时（bun / pi）")
@@ -219,7 +214,6 @@ func (c *Client) readStderr(r io.Reader) {
 	}
 }
 
-// Send 发一条命令并等它的应答。
 func (c *Client) Send(command string, payload map[string]any, timeout time.Duration) (Response, error) {
 	c.mu.Lock()
 	if c.closed {
@@ -292,7 +286,6 @@ func (c *Client) Prompt(text string) error {
 	return err
 }
 
-// Messages 取回当前会话的完整消息（用于渲染历史）。
 func (c *Client) Messages() (json.RawMessage, error) {
 	resp, err := c.Send("get_messages", nil, 30*time.Second)
 	if err != nil {
@@ -301,7 +294,6 @@ func (c *Client) Messages() (json.RawMessage, error) {
 	return resp.Data, nil
 }
 
-// Close 结束子进程。
 func (c *Client) Close() error {
 	c.mu.Lock()
 	if c.closed {
@@ -326,12 +318,10 @@ func (c *Client) Close() error {
 	}
 }
 
-// RuntimePaths 返回随 app 打包的运行时路径（开发时是 app/runtime）。
 func RuntimePaths(base string) (bun string, entry string) {
 	return filepath.Join(base, "bun"), filepath.Join(base, "pi", "dist", "bundle", "cli.js")
 }
 
-// EnsureAgentDir 确保隔离的 pi 配置目录存在。
 func EnsureAgentDir(dir string) error {
 	return os.MkdirAll(dir, 0o755)
 }

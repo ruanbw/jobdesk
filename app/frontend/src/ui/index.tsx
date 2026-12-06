@@ -9,7 +9,6 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 
-/** 拼接类名的小工具 */
 export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
 }

@@ -40,8 +40,6 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 - 需要读文件或搜索时可以使用只读工具；不要修改文件、不要执行有副作用的命令。
 - 不知道的信息不要猜；若 context/resume.md 提示暂未同步或缺少信息，直接说明缺什么。`
 
-// Service 管聊天会话与它们背后的 pi 子进程。
-// emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
 type Service struct {
 	providers *appcfg.ProviderStore
 	paths     appcfg.Paths
@@ -79,12 +77,10 @@ func validSessionID(id string) bool {
 	return true
 }
 
-// ConversationDir 是某个会话的工作目录：~/.jobdesk/conversations/<id>
 func (s *Service) ConversationDir(id string) string {
 	return filepath.Join(s.paths.Conversations, id)
 }
 
-// SetEmitter 由宿主在 app 创建后注入（Wails 事件推送）。
 func (s *Service) SetEmitter(emit func(string, any)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,7 +104,6 @@ type Session struct {
 	Messages  int    `json:"messages"`
 }
 
-// Sessions 扫 ~/.jobdesk/.pi/sessions 下的 JSONL，标题取第一条用户消息。
 func (s *Service) Sessions() ([]Session, error) {
 	root := s.paths.SessionsDir
 	sessions := make([]Session, 0, 16)
@@ -136,7 +131,6 @@ func (s *Service) Sessions() ([]Session, error) {
 	return sessions, nil
 }
 
-// NewSession 建一个新会话：目录定下来后交给 pi 自己写会话文件。
 func (s *Service) NewSession() (Session, error) {
 	id := uuid.NewString()
 	if _, err := s.client(id); err != nil {
@@ -145,7 +139,6 @@ func (s *Service) NewSession() (Session, error) {
 	return Session{ID: id, Title: "新会话", UpdatedAt: time.Now().UnixMilli()}, nil
 }
 
-// NewJobSession 创建一个绑定指定岗位的新会话，并立即写入 context/current-job.md。
 func (s *Service) NewJobSession(jobID string) (Session, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -172,7 +165,6 @@ func (s *Service) NewJobSession(jobID string) (Session, error) {
 	return Session{ID: id, Title: title, UpdatedAt: time.Now().UnixMilli()}, nil
 }
 
-// DeleteSession 删掉 pi 的会话文件与它的工作目录。
 func (s *Service) DeleteSession(id string) error {
 	if !validSessionID(id) {
 		return errors.New("无效的会话 ID")
@@ -195,7 +187,6 @@ func (s *Service) DeleteSession(id string) error {
 // RenameSession 目前只用于把标题写进 UI；标题本身来自会话文件内容。
 func (s *Service) RenameSession(string, string) error { return nil }
 
-// History 从 pi 的会话文件里取回完整消息。
 func (s *Service) History(id string) (json.RawMessage, error) {
 	client, err := s.client(id)
 	if err != nil {
@@ -204,7 +195,6 @@ func (s *Service) History(id string) (json.RawMessage, error) {
 	return client.Messages()
 }
 
-// Send 发一条用户消息，内容通过事件流回来。
 func (s *Service) Send(id, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -215,7 +205,6 @@ func (s *Service) Send(id, text string) error {
 	if err != nil {
 		return err
 	}
-	// 每次发送前刷新本地上下文快照，确保最新同步的简历或岗位立刻可见
 	if err := s.SyncContext(s.ConversationDir(id), s.focusedJob(id)); err != nil {
 		log.Printf("刷新聊天上下文失败: %v", err)
 	}
@@ -227,7 +216,6 @@ func (s *Service) Send(id, text string) error {
 	return nil
 }
 
-// Stop 中断当前这一轮（保留会话）。
 func (s *Service) Stop(id string) error {
 	s.mu.Lock()
 	client := s.clients[id]
@@ -371,8 +359,6 @@ func errString(err error) string {
 	return fmt.Sprint(err)
 }
 
-// ---- Agent 页：隔离目录 / skills / MCP 配置 ----
-// AgentInfo 是「Agent」页要展示的东西：隔离目录、已装 skills、MCP 配置。
 type AgentInfo struct {
 	AgentDir   string   `json:"agentDir"`
 	SkillsDir  string   `json:"skillsDir"`
@@ -386,7 +372,6 @@ func (s *Service) agentDir() string  { return s.paths.PiDir }
 func (s *Service) skillsDir() string { return s.paths.SkillsDir }
 func (s *Service) mcpPath() string   { return s.paths.MCPJSON }
 
-// Info 汇总 Agent 相关状态。
 func (s *Service) Info() (AgentInfo, error) {
 	info := AgentInfo{
 		AgentDir:   s.agentDir(),
@@ -421,7 +406,6 @@ func (s *Service) Info() (AgentInfo, error) {
 	return info, nil
 }
 
-// SaveMCP 校验并写入 mcp.json；服务名只允许字母数字 _ -。
 func (s *Service) SaveMCP(text string) error {
 	if strings.TrimSpace(text) == "" {
 		text = "{\"mcpServers\":{}}"
@@ -449,7 +433,6 @@ func (s *Service) SaveMCP(text string) error {
 	return renameio.WriteFile(s.mcpPath(), []byte(text), 0o600)
 }
 
-// OpenDir 用系统文件管理器打开目录（跨平台）；仅允许打开 ~/.jobdesk 下已存在的目录。
 func (s *Service) OpenDir(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("路径为空")
@@ -473,7 +456,6 @@ func (s *Service) OpenDir(path string) error {
 	return browser.OpenFile(targetAbs)
 }
 
-// Restart 杀掉所有会话的 pi 进程，下次发消息按新配置重启。
 func (s *Service) Restart() error {
 	s.mu.Lock()
 	clients := make([]interface{ Close() error }, 0, len(s.clients))
@@ -489,14 +471,12 @@ func (s *Service) Restart() error {
 	return nil
 }
 
-// ModelOption 是 pi 返回的一个可选模型。
 type ModelOption struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 }
 
-// Models 列出当前配置里可用的模型。
 func (s *Service) Models(id string) ([]ModelOption, error) {
 	client, err := s.client(id)
 	if err != nil {
@@ -520,7 +500,6 @@ func (s *Service) Models(id string) ([]ModelOption, error) {
 	return wrapped.Models, nil
 }
 
-// SetModel 切换会话使用的模型。
 func (s *Service) SetModel(id, provider, modelID string) error {
 	client, err := s.client(id)
 	if err != nil {
@@ -530,7 +509,6 @@ func (s *Service) SetModel(id, provider, modelID string) error {
 	return err
 }
 
-// Thinking 返回当前模型支持的推理档位与当前档位，以及当前模型。
 func (s *Service) Thinking(id string) (levels []string, current string, model string, err error) {
 	client, err := s.client(id)
 	if err != nil {
@@ -572,7 +550,6 @@ func (s *Service) Thinking(id string) (levels []string, current string, model st
 	return levels, current, model, nil
 }
 
-// SetThinking 设置推理强度。
 func (s *Service) SetThinking(id, level string) error {
 	client, err := s.client(id)
 	if err != nil {
@@ -582,7 +559,6 @@ func (s *Service) SetThinking(id, level string) error {
 	return err
 }
 
-// ChatPrompt 读当前聊天系统提示词（未自定义时是默认求职助手）。
 func (s *Service) ChatPrompt() string {
 	if prompt := s.providers.LoadSettings().ChatPrompt; strings.TrimSpace(prompt) != "" {
 		return prompt
@@ -606,7 +582,6 @@ func sessionIDFromFile(path string) string {
 	return base
 }
 
-// readSessionSummary 从 JSONL 里取第一条用户消息当标题，并统计消息条数。
 func readSessionSummary(path string) (string, int) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -648,7 +623,6 @@ func readSessionSummary(path string) (string, int) {
 	return truncate(title, 32), count
 }
 
-// notifyText 把 content（字符串或 parts 数组）压成一行文本。
 func notifyText(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {

@@ -100,7 +100,6 @@ export function stripBullet(line: string): string {
   return line.replace(BULLET_PREFIX_RE, '').replace(ORDERED_PREFIX_RE, '').trim()
 }
 
-/** 以冒号结尾的短行（内容：/业绩：/技术栈：）当作小标题而不是要点。 */
 export function isLabelLine(line: string): boolean {
   return /[:：]$/.test(line) && line.length <= 14
 }
@@ -116,7 +115,6 @@ function isHeaderish(line: string): boolean {
   return line.length <= 48 && !/[。；;]$/.test(line)
 }
 
-/** 条目型分区：以日期区间为锚点，把前面的 1-2 行作为标题 / 角色。 */
 export function parseEntries(text: string): EntryItem[] {
   const lines = splitLines(text)
   if (lines.length === 0) return []
@@ -151,10 +149,6 @@ export function parseEntries(text: string): EntryItem[] {
   return entries
 }
 
-/**
- * 技术栈行常被采集拍平成「Vue.jsSpringBoot前端开发后端开发Redis」，
- * 这类没有句子标点、命名边界密集的短行按「 · 」重新分隔，其余文本原样返回。
- */
 export function prettifyStackLine(line: string): string {
   const trimmed = line.trim()
   if (trimmed.length < 6 || trimmed.length > 120) return trimmed
@@ -171,7 +165,6 @@ export function prettifyStackLine(line: string): string {
   return tokens.join(' · ')
 }
 
-/** BOSS 的技术栈标签常把多个中文词组连成一段，按常见岗位 / 技术词做最长匹配切分。 */
 const CJK_TECH_WORDS = [
   '前端开发', '后端开发', '全栈开发', '移动端开发', '小程序开发', '游戏开发', '嵌入式开发', '服务端开发',
   '架构设计', '系统设计', '技术选型', '性能优化', '工程化', '组件化', '模块化', '自动化测试', '持续集成',
@@ -205,7 +198,6 @@ function splitCjkRun(run: string): string[] {
   return matched ? out.filter(Boolean) : [run]
 }
 
-/** 技能型分区：按分隔符与脚本边界切开被拍平的标签串。 */
 export function parseTags(text: string): string[] {
   const raw = text
     .replace(/\r\n?/g, '\n')
@@ -229,7 +221,6 @@ function splitGluedToken(token: string): string[] {
   const push = (piece: string) => {
     if (!piece) return
     if (CJK_CHAR_RE.test(piece) && /^[\u2e80-\u9fff\uff00-\uffef]+$/.test(piece) && piece.length > 6) {
-      // 纯中文长串再按技术词切一刀，「前端开发后端开发全栈开发」→ 三段
       pieces.push(...splitCjkRun(piece))
       return
     }
@@ -256,7 +247,6 @@ function splitGluedToken(token: string): string[] {
 
 const CJK_CHAR_RE = /[\u2e80-\u2fdf\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/
 
-/** 返回第一个应断开的位置（CJK↔ASCII、长串里的小写→大写），找不到返回 -1。 */
 function findBoundary(token: string): number {
   // 驼峰只在长串里切：短词（SpringBoot / TypeScript / OpenResty）本身就是完整技术名
   const allowCamel = token.length > 12
@@ -283,7 +273,6 @@ function dedupe(list: string[]): string[] {
   return out
 }
 
-/** 求职期望：拆出岗位 / 薪资 / 城市 / 类型，渲染成一组键值对。 */
 export function parseExpectation(text: string): FieldItem[] {
   const lines = splitLines(text)
   const fields: FieldItem[] = []
@@ -321,7 +310,6 @@ export function parseExpectation(text: string): FieldItem[] {
   return fields
 }
 
-/** 根据分区标题推断该用哪种渲染方式。 */
 export function inferKind(key: string, label: string, text: string): SectionKind {
   const haystack = `${key} ${label}`
   if (FIELD_SECTION_RE.test(haystack)) return 'fields'
@@ -338,7 +326,6 @@ export function inferKind(key: string, label: string, text: string): SectionKind
   return 'text'
 }
 
-/** 把导入的分区（纯文本）解析成结构化区块。 */
 export function sectionFromRaw(key: string, label: string, text: string): DocSection {
   const kind = inferKind(key, label, text)
   const base: DocSection = {
@@ -371,7 +358,6 @@ export function sectionFromRaw(key: string, label: string, text: string): DocSec
   }
 }
 
-/** 把生成的绑定类型规整成前端模型（去掉 null）。 */
 export function sectionFromBinding(section: TemplateSection): DocSection {
   const kind: SectionKind =
     section.kind === 'fields' || section.kind === 'entries' || section.kind === 'tags' || section.kind === 'text'
@@ -422,7 +408,6 @@ export function docToBinding(doc: ResumeDoc): TemplateDoc {
   }
 }
 
-/** 从一条简历版本还原可编辑内容：优先用结构化 doc，否则解析分区文本。 */
 export function docFromResume(resume: ResumeBinding): ResumeDoc {
   if (resume.doc) {
     const doc = docFromBinding(resume.doc)

@@ -110,7 +110,6 @@ func (c *pdfCMap) decode(raw []byte) (string, bool) {
 	return out.String(), matched > 0
 }
 
-// extractPDFText 先用纯 Go 标准库提取 PDF 文本；若结果过短或疑似乱码，在支持的环境下自动回退系统工具。
 func extractPDFText(data []byte) (string, error) {
 	if !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
 		return "", errors.New("无效的 PDF 文件头")
@@ -132,14 +131,12 @@ func extractPDFText(data []byte) (string, error) {
 	return best, nil
 }
 
-// extractPDFTextPureGo 使用纯 Go 标准库解析 PDF 对象、FlateDecode 流、ToUnicode CMap 与 BT..ET 文本指令。
 func extractPDFTextPureGo(data []byte) string {
 	objects := parsePDFObjects(data)
 	if len(objects) == 0 {
 		return ""
 	}
 
-	// 1. 解析所有 ToUnicode CMap，构建 fontObjNum -> *pdfCMap 与全局兜底 CMap
 	cmapsByObj := make(map[int]*pdfCMap)
 	globalCMap := newPDFCMap()
 
@@ -161,7 +158,6 @@ func extractPDFTextPureGo(data []byte) string {
 	}
 	globalCMap.finalize()
 
-	// 建立字体对象 -> CMap 映射（读取字体字典中的 /ToUnicode N M R）
 	fontCMaps := make(map[int]*pdfCMap)
 	for num, obj := range objects {
 		if len(obj.dict) == 0 {
@@ -186,7 +182,6 @@ func extractPDFTextPureGo(data []byte) string {
 		}
 	}
 
-	// 2. 按页面树顺序提取文本
 	pages := collectPDFPages(objects)
 	var out strings.Builder
 
@@ -222,7 +217,6 @@ func extractPDFTextPureGo(data []byte) string {
 		}
 	}
 
-	// 3. 若页面树缺失或未能解析出文本，按对象编号扫描全部含 BT/Tj/TJ 的流
 	if strings.TrimSpace(out.String()) == "" {
 		nums := make([]int, 0, len(objects))
 		for num := range objects {
@@ -263,21 +257,18 @@ func extractPDFTextPureGo(data []byte) string {
 	return cleanExtractedPDFText(out.String())
 }
 
-// parsePDFObjects 扫描顶层间接对象及 PDF 1.5+ ObjStm 压缩对象流。
 func parsePDFObjects(data []byte) map[int]*pdfObject {
 	objects := make(map[int]*pdfObject)
 	n := len(data)
 	i := 0
 
 	for i < n {
-		// 查找 `<num> <gen> obj`
 		num, gen, afterObj, ok := matchObjHeader(data, i)
 		if !ok {
 			i++
 			continue
 		}
 
-		// 从 afterObj 开始寻找字典、可选 stream..endstream 和 endobj
 		pos := skipPDFWhitespace(data, afterObj)
 		var dict []byte
 		if pos+1 < n && data[pos] == '<' && data[pos+1] == '<' {
@@ -300,7 +291,6 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			}
 			sEnd := -1
 			if length, ok := dictInt(dict, "Length"); ok && length >= 0 && sStart+length <= n {
-				// 校验 length 后是否紧跟可选空白与 endstream
 				check := skipPDFWhitespace(data, sStart+length)
 				if bytes.HasPrefix(data[check:], []byte("endstream")) {
 					sEnd = sStart + length
@@ -357,7 +347,6 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 		}
 	}
 
-	// 解包 /Type /ObjStm 压缩对象流（PDF 1.5+）
 	var objStms []*pdfObject
 	for _, obj := range objects {
 		if obj.hasStr && dictName(obj.dict, "Type") == "ObjStm" {
@@ -533,7 +522,6 @@ func isPDFDelimiter(b byte) bool {
 	return false
 }
 
-// decodePDFStream 按 /Filter 解码流（支持 FlateDecode、ASCIIHexDecode、ASCII85Decode 及 PNG/TIFF Predictor）。
 func decodePDFStream(dict, raw []byte, objects map[int]*pdfObject) ([]byte, error) {
 	filters := dictFilters(dict)
 	cur := raw
@@ -554,7 +542,6 @@ func decodePDFStream(dict, raw []byte, objects map[int]*pdfObject) ([]byte, erro
 			}
 			cur = out
 		case "":
-			// 无压缩
 		default:
 			// 未实现的滤镜（如 DCTDecode 图像流），跳过
 			return nil, fmt.Errorf("unsupported filter %s", filter)
@@ -750,7 +737,6 @@ func decodeASCII85(raw []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// 字典提取辅助方法
 func dictValueSlice(dict []byte, key string) []byte {
 	if len(dict) < 4 {
 		return nil
@@ -816,7 +802,6 @@ func dictInt(dict []byte, key string) (int, bool) {
 	if end == 0 {
 		return 0, false
 	}
-	// 排除间接引用 `<num> <gen> R`
 	after := skipPDFWhitespace(v, end)
 	if after < len(v) && v[after] >= '0' && v[after] <= '9' {
 		p := after
@@ -937,7 +922,6 @@ func findMatchingBracketEnd(data []byte, start int) int {
 	return -1
 }
 
-// parseToUnicodeCMap 解析 PDF ToUnicode CMap（beginbfchar / beginbfrange，支持 UTF-16BE 与代理对）。
 func parseToUnicodeCMap(data []byte) *pdfCMap {
 	cm := newPDFCMap()
 	tokens := tokenizeCMap(data)
@@ -1196,7 +1180,6 @@ func collectPDFPages(objects map[int]*pdfObject) []pdfPageInfo {
 		walk(rootPagesNum, nil)
 	}
 
-	// 若未找到 Catalog/Pages，直接按对象编号收集所有 /Type /Page
 	if len(pages) == 0 {
 		nums := make([]int, 0, len(objects))
 		for num := range objects {
@@ -1262,7 +1245,6 @@ func parseNameRefDict(dict []byte) map[string]int {
 	return out
 }
 
-// PDF 内容流词法单元
 type csTokKind int
 
 const (
@@ -1451,7 +1433,6 @@ func parsePDFLiteralString(data []byte, start int) ([]byte, int) {
 	return out, i
 }
 
-// extractContentStreamText 解析 BT..ET 中的文本指令（Tj / TJ / ' / " 及定位指令），支持 Form XObject 递归。
 func extractContentStreamText(
 	stream []byte,
 	pageFonts map[string]*pdfCMap,
@@ -1617,7 +1598,6 @@ func extractContentStreamText(
 				emitDecoded(operands[len(operands)-1].raw)
 			}
 		case "Do":
-			// 递归展开 Form XObject
 			if len(operands) >= 1 && operands[len(operands)-1].kind == csTokName && pageXObjs != nil {
 				xName := operands[len(operands)-1].str
 				if ref, ok := pageXObjs[xName]; ok {
@@ -1648,7 +1628,6 @@ func extractContentStreamText(
 }
 
 func decodeFallbackPDFBytes(raw []byte) string {
-	// UTF-16BE BOM
 	if len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
 		return decodeCMapUTF16(raw[2:])
 	}
@@ -1661,7 +1640,6 @@ func decodeFallbackPDFBytes(raw []byte) string {
 		}
 		return b.String()
 	}
-	// PDFDocEncoding / WinAnsi 基础可见字符兜底
 	var b strings.Builder
 	for _, c := range raw {
 		switch {
@@ -1694,7 +1672,6 @@ func cleanExtractedPDFText(s string) string {
 	return normalizeResumeText(b.String())
 }
 
-// isAcceptableExtractedText 判断纯 Go 解析出的 PDF 文本是否足够清晰可读（非空、非乱码）。
 func isAcceptableExtractedText(text string) bool {
 	meaningful := 0
 	total := 0
@@ -1748,7 +1725,6 @@ func scoreExtractedText(text string) float64 {
 	return score
 }
 
-// extractPDFTextFallbacks 当纯 Go 解析结果不足或含乱码时，尝试系统工具（pdftotext / macOS Quartz / JXA PDFKit / strings）。
 func extractPDFTextFallbacks(data []byte) []string {
 	tmp, err := os.CreateTemp("", "jobdesk-resume-*.pdf")
 	if err != nil {
@@ -1779,7 +1755,6 @@ func extractPDFTextFallbacks(data []byte) []string {
 		return cleanExtractedPDFText(string(out))
 	}
 
-	// 1. pdftotext（Poppler，如已安装）
 	if out := tryCmd("pdftotext", "-layout", tmpPath, "-"); out != "" {
 		candidates = append(candidates, out)
 		if isAcceptableExtractedText(out) {
@@ -1787,7 +1762,6 @@ func extractPDFTextFallbacks(data []byte) []string {
 		}
 	}
 
-	// 2. macOS 系统 PDFKit / Quartz（Python3 或内置 osascript JXA）
 	if runtime.GOOS == "darwin" {
 		pyScript := `import sys
 from Quartz import PDFDocument
@@ -1819,7 +1793,6 @@ function run(argv) {
 		}
 	}
 
-	// 3. 兜底 strings（仅在前序方案都无结果时尝试）
 	if len(candidates) == 0 {
 		if out := tryCmd("strings", "-n", "4", tmpPath); out != "" {
 			candidates = append(candidates, filterPDFStringsNoise(out))
@@ -1829,7 +1802,6 @@ function run(argv) {
 	return candidates
 }
 
-// filterPDFStringsNoise 过滤 strings 输出中的 PDF 内部指令行。
 func filterPDFStringsNoise(raw string) string {
 	lines := strings.Split(raw, "\n")
 	var kept []string

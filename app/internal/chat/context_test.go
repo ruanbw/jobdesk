@@ -142,7 +142,6 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 		t.Fatalf("SyncContext: %v", err)
 	}
 
-	// 检查 resume.md
 	resumeText := mustRead(t, filepath.Join(dir, "context", "resume.md"))
 	for _, want := range []string{"张三", "13800138000", "zhangsan@example.com", "## 工作经历", "峰值 QPS 5万", "## 专业技能", "PostgreSQL"} {
 		if !strings.Contains(resumeText, want) {
@@ -150,7 +149,6 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 		}
 	}
 
-	// 检查 jobs.md
 	jobsIndex := mustRead(t, filepath.Join(dir, "context", "jobs.md"))
 	for _, want := range []string{"job-go-1", "高级 Go 后端工程师", "星辰科技", "35-55K", "context/jobs/job-go-1.md", "job-fe-2", "context/jobs/job-fe-2.md"} {
 		if !strings.Contains(jobsIndex, want) {
@@ -158,7 +156,6 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 		}
 	}
 
-	// 检查单岗位详情文件
 	job1Detail := mustRead(t, filepath.Join(dir, "context", "jobs", "job-go-1.md"))
 	for _, want := range []string{"# 高级 Go 后端工程师", "星辰科技", "35-55K", "Go、高并发、分布式", "负责核心交易系统研发与稳定性建设。", "https://www.zhipin.com/job_detail/job-go-1.html"} {
 		if !strings.Contains(job1Detail, want) {
@@ -166,7 +163,6 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 		}
 	}
 
-	// 检查 current-job.md
 	currentJob := mustRead(t, filepath.Join(dir, "context", "current-job.md"))
 	for _, want := range []string{"当前聚焦岗位：高级 Go 后端工程师", "星辰科技", "负责核心交易系统研发与稳定性建设。"} {
 		if !strings.Contains(currentJob, want) {
@@ -174,7 +170,6 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 		}
 	}
 
-	// 岗位更新后再次 SyncContext(dir, "")，应保留并刷新 current-job.md
 	if err := st.UpsertJob(store.Job{
 		ID:          "job-go-1",
 		Salary:      "45-65K",
@@ -213,7 +208,6 @@ func TestSyncContextCapsDetailedJobFilesAt50(t *testing.T) {
 	}
 
 	dir := filepath.Join(t.TempDir(), "conv-55")
-	// 预先放一个旧的冗余文件，验证刷新后会被清理
 	stalePath := filepath.Join(dir, "context", "jobs", "stale-job.md")
 	if err := os.MkdirAll(filepath.Dir(stalePath), 0o755); err != nil {
 		t.Fatal(err)
@@ -279,7 +273,6 @@ func TestSafeJobFilenameAndCollisionHandling(t *testing.T) {
 		t.Errorf("normal id should remain readable, got %q", got)
 	}
 
-	// 验证同目录导出冲突的非法 ID 不会互相覆盖，也不会逃逸出 context/jobs/
 	st := openTestStore(t)
 	svc := newTestService(t)
 	svc.SetStore(st)

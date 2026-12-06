@@ -1,10 +1,8 @@
-/** 结构化分区渲染：求职期望 / 工作项目经历 / 技能标签 / 正文段落共用一套排版。 */
 import type { DocSection, EntryItem, FieldItem } from './parse'
 import { isLabelLine } from './parse'
 
 interface SectionBodyProps {
   section: DocSection
-  /** paper：A4 预览里更紧凑的排版；card：详情页卡片内的排版 */
   variant?: 'card' | 'paper'
 }
 

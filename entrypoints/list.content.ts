@@ -231,7 +231,6 @@ export default defineContentScript({
           return;
         }
       } catch {
-        // 降级到扩展本地缓存
       } finally {
         if (!disposed && manual) {
           state.refreshing = false;
@@ -252,7 +251,6 @@ export default defineContentScript({
       }
     }
 
-    // 点击岗位卡片链接时，乐观标记为已看，切回列表立刻有反馈
     const onDocumentClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target || target.closest(`#${HOST_ID}`)) return;
@@ -271,14 +269,12 @@ export default defineContentScript({
       scheduleScan(80);
     };
 
-    // 切回列表页时自动同步最新浏览历史和桌面端规则
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         void refreshContext(false);
       }
     };
 
-    // 监听扩展选项页的规则变更，无需刷新页面即可生效
     const unwatchRules = watchFilterRulesChanges((nextRules) => {
       if (disposed) return;
       state.rules = nextRules;
@@ -297,7 +293,6 @@ export default defineContentScript({
     document.addEventListener('click', onDocumentClick, true);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    // 首次先用本地缓存规则立即渲染，同时拉取桌面端最新数据
     void loadCachedFilterRules()
       .then((cached) => {
         if (disposed) return;
@@ -377,7 +372,6 @@ function looksLikeSingleJobCard(el: HTMLElement): boolean {
   return hasJobLink || (hasJobTitle && hasSalary);
 }
 
-/** 扫描当前页面中的 BOSS 岗位卡片并去重嵌套容器 */
 function findJobCards(): HTMLElement[] {
   const candidates: HTMLElement[] = [];
   const seen = new Set<HTMLElement>();
@@ -411,7 +405,6 @@ function findJobCards(): HTMLElement[] {
   });
 
   const unique = Array.from(new Set(normalized));
-  // 去掉被另一个已选单岗卡片包含的子节点
   return unique.filter((el) => !unique.some((other) => other !== el && other.contains(el)));
 }
 
@@ -444,7 +437,6 @@ function pickCardTags(card: HTMLElement): string[] {
 }
 
 function extractHrActive(card: HTMLElement): string {
-  // 1. 优先从专属活跃度元素读取
   for (const selector of HR_ACTIVE_SELECTORS.slice(0, 5)) {
     const el = card.querySelector<HTMLElement>(selector);
     if (!el || el.closest(`.${BAR_CLASS}`)) continue;
@@ -452,7 +444,6 @@ function extractHrActive(card: HTMLElement): string {
     if (text) return text;
   }
 
-  // 2. 从 HR 信息 / 卡片底部提取活跃度短语
   for (const selector of HR_ACTIVE_SELECTORS.slice(5)) {
     const el = card.querySelector<HTMLElement>(selector);
     if (!el || el.closest(`.${BAR_CLASS}`)) continue;
@@ -461,7 +452,6 @@ function extractHrActive(card: HTMLElement): string {
     if (match?.[0]) return match[0];
   }
 
-  // 3. 兜底：从整卡文本中匹配明确活跃度短语（排除我们自己的徽标）
   const cloneText = Array.from(card.childNodes)
     .filter((n) => !isOwnNode(n))
     .map((n) => n.textContent || '')
@@ -851,7 +841,6 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
     const panel = document.createElement('div');
     panel.className = 'panel';
 
-    // Header
     const header = document.createElement('div');
     header.className = 'header';
 
@@ -891,7 +880,6 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
     header.appendChild(collapseBtn);
     panel.appendChild(header);
 
-    // Actions
     const actions = document.createElement('div');
     actions.className = 'actions';
 
@@ -919,7 +907,6 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
     actions.appendChild(refreshBtn);
     panel.appendChild(actions);
 
-    // Footer
     const footer = document.createElement('div');
     footer.className = 'footer';
 

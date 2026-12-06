@@ -42,7 +42,6 @@ func TestProviderLifecycle(t *testing.T) {
 		t.Errorf("读回不一致: %+v", list[0])
 	}
 
-	// 同一个 id 再存一次：更新而不是新增
 	created.Name = "DeepSeek 官方"
 	if _, err := st.UpsertProvider(created); err != nil {
 		t.Fatalf("update: %v", err)

@@ -1,4 +1,3 @@
-/** 简历工作区：支持本地 PDF / Markdown / TXT 导入、历史版本切换与分区行级版本对比。 */
 import {
   useCallback,
   useEffect,
@@ -61,9 +60,7 @@ const MAX_IMPORT_BYTES = 10 * 1024 * 1024 // 10MB
 const ACCEPT_EXTS = ['.pdf', '.md', '.markdown', '.txt']
 
 interface ResumePageProps {
-  /** 外部（如后台定时轮询同步）感知到的最新生效简历，用于触发版本列表同步刷新 */
   activeResume: ResumeModel | null
-  /** 导入、切换或删除简历后同步通知 App.tsx 更新当前生效简历 */
   onActiveChange: (resume: ResumeModel | null) => void
 }
 
@@ -152,10 +149,6 @@ function splitLines(text: string): string[] {
   return normalized.split('\n')
 }
 
-/**
- * 轻量纯 TS 行级 LCS Diff：
- * 先裁剪相同前后缀缩小规模，常规简历毫秒级完成；超大文本自动降级避免卡顿。
- */
 function diffLines(oldText: string, newText: string): DiffLine[] {
   const a = splitLines(oldText)
   const b = splitLines(newText)
@@ -189,7 +182,6 @@ function diffLines(oldText: string, newText: string): DiffLine[] {
   if (m === 0) return [...head, ...midB.map((text) => ({ kind: 'add' as const, text })), ...tail]
   if (n === 0) return [...head, ...midA.map((text) => ({ kind: 'remove' as const, text })), ...tail]
 
-  // 矩阵过大时做安全降级，防止极端超大文本阻塞渲染
   if (m * n > 250_000) {
     return [
       ...head,
@@ -199,7 +191,6 @@ function diffLines(oldText: string, newText: string): DiffLine[] {
     ]
   }
 
-  // LCS 动态规划表（扁平 Uint32Array，低内存占用）
   const cols = n + 1
   const dp = new Uint32Array((m + 1) * cols)
   for (let i = m - 1; i >= 0; i--) {
@@ -264,7 +255,6 @@ function computeResumeDiff(base: ResumeModel, target: ResumeModel): SectionDiff[
   const consumedBase = new Set<Section>()
   const diffs: SectionDiff[] = []
 
-  // 先按目标版本 B 的顺序对齐
   targetSecs.forEach((tSec, idx) => {
     const k = sectionMatchKey(tSec)
     const bucket = baseMap.get(k)
@@ -295,7 +285,6 @@ function computeResumeDiff(base: ResumeModel, target: ResumeModel): SectionDiff[
     }
   })
 
-  // 再补上基准版本 A 中独有（被删掉）的分区
   baseSecs.forEach((bSec, idx) => {
     if (consumedBase.has(bSec)) return
     const lines = diffLines(bSec.text, '')
@@ -339,7 +328,6 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [copiedId, setCopiedId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
 
-  // 简历 / 模板双模式：同一个窗口左侧切列表，右侧切内容
   const [mode, setMode] = useState<'versions' | 'templates'>('versions')
   const [templates, setTemplates] = useState<ResumeTemplate[]>([])
   const [templatesLoading, setTemplatesLoading] = useState(true)
@@ -349,13 +337,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [exporting, setExporting] = useState(false)
   const [exportedPath, setExportedPath] = useState('')
 
-  // 版本对比模式状态
   const [compareMode, setCompareMode] = useState(false)
   const [baseId, setBaseId] = useState<number | null>(null)
   const [targetId, setTargetId] = useState<number | null>(null)
   const [onlyChanges, setOnlyChanges] = useState(false)
 
-  // 拖拽上传状态
   const [dragging, setDragging] = useState(false)
   const dragDepthRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -425,7 +411,6 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     }
   }, [refreshList])
 
-  // 当扩展在后台同步了新的 BOSS 简历（activeResume 变化）时自动刷新列表
   const activeSignature = activeResume ? `${activeResume.id}:${activeResume.syncedAt}` : ''
   useEffect(() => {
     if (!activeSignature) return
@@ -447,7 +432,6 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     return resumes.find((r) => r.id === selectedId) ?? resumes.find((r) => r.isActive) ?? resumes[0]
   }, [resumes, selectedId])
 
-  // 优先用版本自带的结构化内容渲染（手动编辑 / 模板生成的版本），否则按文本特征切分
   const viewSections = useMemo<DocSection[]>(() => {
     if (!current) return []
     const docSections = current.doc?.sections ?? []
@@ -589,7 +573,6 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     }
   }
 
-  // 进入或维持版本对比模式时，保证基准 A / 目标 B 合法有效
   useEffect(() => {
     if (!compareMode || resumes.length < 2) return
     const validTarget = targetId && resumes.some((r) => r.id === targetId) ? targetId : (current?.id ?? resumes[0].id)

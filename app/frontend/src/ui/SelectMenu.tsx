@@ -42,10 +42,6 @@ interface SelectMenuProps {
   maxMenuWidth?: number
 }
 
-/**
- * Portal 下拉菜单：替代原生 <select>，不受父容器 overflow 裁剪，
- * 支持分组、实时搜索、键盘上下导航与自动上下翻转定位。
- */
 export default function SelectMenu({
   value,
   options,

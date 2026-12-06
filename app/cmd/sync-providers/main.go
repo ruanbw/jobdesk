@@ -155,7 +155,6 @@ func main() {
 	fmt.Printf("已写入 %s：%d 个平台\n", *out, len(providers))
 }
 
-// load 下载 models.dev（并留一份给 -offline 用），或直接读本地 dump
 func load(offline bool) ([]byte, error) {
 	const dump = "/tmp/models-dev-api.json"
 	if offline {

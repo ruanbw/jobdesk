@@ -45,7 +45,6 @@ var (
 	ruleColor  = &props.Color{Red: 223, Green: 226, Blue: 231}
 )
 
-// ExportPDF 把结构化简历渲染成 A4 单栏 PDF，返回文件字节。
 func ExportPDF(doc store.TemplateDoc) ([]byte, error) {
 	doc.Normalize()
 	if !doc.HasContent() {
@@ -89,7 +88,6 @@ func ExportPDF(doc store.TemplateDoc) ([]byte, error) {
 	return raw, nil
 }
 
-// resumeFileName 只用于 PDF 元数据标题，文件名由调用方按模板名生成。
 func resumeFileName(doc store.TemplateDoc) string {
 	name := strings.TrimSpace(doc.Name)
 	if name == "" {
@@ -251,7 +249,6 @@ func isBulletLine(line string) bool {
 			return true
 		}
 	}
-	// 「1. 」「2、」这类有序列表也算要点
 	digits := 0
 	for _, r := range line {
 		if r < '0' || r > '9' {

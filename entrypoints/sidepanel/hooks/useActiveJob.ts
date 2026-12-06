@@ -6,7 +6,6 @@ export type JobStatus = 'loading' | 'ready' | 'not-job-page' | 'no-data';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 向当前活动标签页的内容脚本要岗位信息 */
 async function readJobFromActiveTab(): Promise<{ job: JobInfo | null; onJobPage: boolean }> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !isJobDetailUrl(tab.url)) return { job: null, onJobPage: false };
@@ -54,7 +53,6 @@ export function useActiveJob() {
     setStatus('no-data');
   }, []);
 
-  /** 合并短时间内的连续触发（切换标签 / 页面连续导航） */
   const scheduleRefresh = useCallback(() => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void refresh(), 200);

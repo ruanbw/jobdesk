@@ -153,7 +153,6 @@ func TestEnrichJobFromStore(t *testing.T) {
 func TestGenerateReplyValidationAndProviderErrors(t *testing.T) {
 	st, providers := newProviderStore(t)
 
-	// 1. 空消息校验
 	_, err := GenerateReply(context.Background(), st, providers, ReplyRequest{
 		Job:      store.Job{Title: "后端"},
 		Messages: []ChatTurn{{Role: "hr", Text: "   "}},
@@ -169,13 +168,11 @@ func TestGenerateReplyValidationAndProviderErrors(t *testing.T) {
 		Scenario: ScenarioAuto,
 	}
 
-	// 2. 无模型平台
 	_, err = GenerateReply(context.Background(), st, providers, validReq)
 	if err == nil || !strings.Contains(err.Error(), "模型") {
 		t.Fatalf("无模型平台时应提示配置模型，得到: %v", err)
 	}
 
-	// 3. 平台未选默认模型
 	if _, err := providers.UpsertProvider(store.Provider{
 		Name:    "未选默认模型",
 		Kind:    "openai",
@@ -187,7 +184,6 @@ func TestGenerateReplyValidationAndProviderErrors(t *testing.T) {
 		t.Fatal("未选默认模型时应报错")
 	}
 
-	// 4. 默认模型不是对话模型
 	if _, err := providers.UpsertProvider(store.Provider{
 		Name:         "非对话模型",
 		Kind:         "openai",

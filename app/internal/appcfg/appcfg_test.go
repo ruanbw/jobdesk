@@ -84,7 +84,6 @@ func TestWriteModelsMapsProtocolAndIncludesDefault(t *testing.T) {
 		}
 	}
 
-	// 仅填写 Models 未显式选 DefaultModel 时，也应自动回退到第一项并生成 models.json
 	if _, err := ps.UpsertProvider(store.Provider{
 		ID:      "p2",
 		Name:    "fallback",
@@ -103,7 +102,6 @@ func TestWriteModelsMapsProtocolAndIncludesDefault(t *testing.T) {
 		t.Fatalf("models.json should be created from Models fallback: %v", err)
 	}
 
-	// 删除最后一个提供商后应移除旧 models.json，不残留过期配置
 	if err := ps.DeleteProvider("p2"); err != nil {
 		t.Fatalf("delete p2: %v", err)
 	}
@@ -152,7 +150,6 @@ func TestSettingsNormalizationAndConcurrency(t *testing.T) {
 func TestGreetPrefsNormalizationAndBackwardsCompatibility(t *testing.T) {
 	ps := NewProviderStore(testPaths(t))
 
-	// 1. 旧版 settings.json 不包含 greetPrefs 时应自动补齐默认值
 	legacyJSON := `{"autoCheck":true,"autoDownload":false,"intervalHours":12,"theme":"dark"}`
 	if err := os.WriteFile(ps.Paths().Settings, []byte(legacyJSON), 0o600); err != nil {
 		t.Fatalf("write legacy settings: %v", err)
@@ -166,7 +163,6 @@ func TestGreetPrefsNormalizationAndBackwardsCompatibility(t *testing.T) {
 		t.Fatalf("legacy greetPrefs = %+v, want %+v", got.GreetPrefs, wantDefault)
 	}
 
-	// 2. 边界值与非法值归一化
 	cases := []struct {
 		name string
 		in   GreetPrefs
@@ -210,7 +206,6 @@ func TestGreetPrefsNormalizationAndBackwardsCompatibility(t *testing.T) {
 func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 	ps := NewProviderStore(testPaths(t))
 
-	// 1. 首次读取（settings.json 不存在）返回默认排雷规则
 	initial := ps.LoadSettings()
 	if !initial.FilterRules.Enabled || !initial.FilterRules.HideInactiveHR || !initial.FilterRules.DimViewed || initial.FilterRules.AutoHideFlagged {
 		t.Fatalf("unexpected default filter booleans: %+v", initial.FilterRules)
@@ -222,7 +217,6 @@ func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 		t.Fatalf("default excludeKeywords len=%d, want 3 (%v)", len(initial.FilterRules.ExcludeKeywords), initial.FilterRules.ExcludeKeywords)
 	}
 
-	// 2. 老版本 settings.json（不含 filterRules 字段）应补齐默认排雷规则
 	if err := os.WriteFile(ps.Paths().Settings, []byte(`{"theme":"dark","intervalHours":12}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +228,6 @@ func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 		t.Fatalf("legacy settings should receive default filterRules: %+v", migrated.FilterRules)
 	}
 
-	// 3. 用户显式清空排雷关键词、传入负薪资或空白/重复项时，应规范化并尊重清空结果
 	if err := ps.SaveSettings(Settings{
 		Theme:         "light",
 		IntervalHours: 6,
@@ -266,7 +259,6 @@ func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 	}
 }
 
-// 品牌改名后，~/.provider 里的配置与会话要自动搬到 ~/.jobdesk。
 func TestResolveMigratesLegacyHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

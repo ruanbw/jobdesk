@@ -5,7 +5,6 @@ export default defineContentScript({
   matches: ['*://*.zhipin.com/job_detail/*'],
   runAt: 'document_idle',
   main() {
-    // 侧边栏按需来问，同步返回当前 DOM 里的岗位信息
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const type = (message as ContentMessage | undefined)?.type;
       if (type === 'GET_JOB_INFO') {

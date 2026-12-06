@@ -1,4 +1,3 @@
-/** 简历结构化编辑器：左侧表单把改动不可变地冒泡成新的 ResumeDoc，右侧 A4 预览实时跟随。 */
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import type { DocSection, EntryItem, FieldItem, ResumeDoc, SectionKind } from './parse'
@@ -31,7 +30,6 @@ function appendTags(tags: string[], incoming: string[]): string[] {
   return next
 }
 
-/** 分区 key 作为 React key 与推送标识，重复时追加 -2、-3 后缀。 */
 function uniqueSectionKey(base: string, sections: DocSection[]): string {
   if (!sections.some((section) => section.key === base)) return base
   let suffix = 2

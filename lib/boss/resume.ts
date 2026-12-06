@@ -1,6 +1,5 @@
 import type { Resume, ResumeSection } from '../api.ts';
 
-/** BOSS 的在线简历页（编辑态） */
 export const RESUME_URL = /^https?:\/\/([a-z0-9-]+\.)*zhipin\.com\/(web\/)?geek\/resume/i;
 
 export const isResumeUrl = (url?: string) => (url ? RESUME_URL.test(url) : false);
@@ -65,7 +64,6 @@ function readableText(root: HTMLElement): string {
   return structured.length * 2 < fallback.length ? fallback : structured;
 }
 
-/** 找分区标题：复用单次标题查询，命中关键词后取所在容器的正文 */
 function findSection(headings: { el: HTMLElement; title: string }[], pattern: RegExp): string {
   for (const { el: heading, title } of headings) {
     if (!pattern.test(title)) continue;

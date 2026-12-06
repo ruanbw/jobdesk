@@ -30,10 +30,8 @@ type Server struct {
 	onFilterRulesChange func(appcfg.FilterRules)
 }
 
-// Option 是本机 API 的可选回调。
 type Option func(*Server)
 
-// WithOnThemeChange 在扩展修改主题时通知宿主（如推送到 Wails 窗口）。
 func WithOnThemeChange(fn func(string)) Option {
 	return func(s *Server) { s.onThemeChange = fn }
 }
@@ -43,17 +41,14 @@ func WithGreetWithOptions(fn func(context.Context, store.Job, greet.Options) (gr
 	return func(s *Server) { s.greetWithOpts = fn }
 }
 
-// WithOnFilterRulesChange 在扩展修改列表页排雷规则时通知宿主（如推送到 Wails 窗口）。
 func WithOnFilterRulesChange(fn func(appcfg.FilterRules)) Option {
 	return func(s *Server) { s.onFilterRulesChange = fn }
 }
 
-// WithReply 注入多轮聊天回复生成函数；未设置时 /api/reply 返回 503。
 func WithReply(fn func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)) Option {
 	return func(s *Server) { s.reply = fn }
 }
 
-// New 组装本机 API（基于 Gin + gin-contrib/cors）；greet 为 nil 时打招呼生成接口返回 503。
 func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error), opts ...Option) http.Handler {
 	s := &Server{store: st, providers: providers, greet: generate}
 	for _, opt := range opts {
@@ -141,7 +136,6 @@ func (s *Server) postVisit(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// postJobStage 更新岗位的求职进度阶段（收藏 / 已打招呼 / 已投递 / 面试 / Offer 等）。
 func (s *Server) postJobStage(c *gin.Context) {
 	var body struct {
 		JobID string `json:"jobId" binding:"required"`
@@ -158,7 +152,6 @@ func (s *Server) postJobStage(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "stage": body.Stage})
 }
 
-// postJobNote 保存岗位备注（HR 反馈、面试题、薪资范围等）。
 func (s *Server) postJobNote(c *gin.Context) {
 	var body struct {
 		JobID string `json:"jobId" binding:"required"`
@@ -199,7 +192,6 @@ func (s *Server) listProviders(c *gin.Context) {
 	ready := false
 	providers := make([]gin.H, 0, len(list))
 	for _, provider := range list {
-		// 只要配了平台并选了默认模型就算可用；模型类型不合适由生成时报错提示
 		if provider.DefaultModel != "" {
 			ready = true
 		}
@@ -214,7 +206,6 @@ func (s *Server) listProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ready": ready, "providers": providers})
 }
 
-// postGreeting 依据岗位 + 已存简历生成一条或多条打招呼语（支持可选 options 覆盖默认偏好）
 func (s *Server) postGreeting(c *gin.Context) {
 	if s.greet == nil && s.greetWithOpts == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "生成功能未启用"})
@@ -270,7 +261,6 @@ func (s *Server) postGreeting(c *gin.Context) {
 	})
 }
 
-// postReply 依据岗位 + 简历 + 多轮聊天记录生成 2~3 条候选回复与沟通策略
 func (s *Server) postReply(c *gin.Context) {
 	if s.reply == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "多轮回复功能未启用"})

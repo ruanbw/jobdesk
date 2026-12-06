@@ -14,7 +14,6 @@ import (
 	"jobdesk/internal/store"
 )
 
-// Assessment 是一次「岗位 × 简历」匹配度判断的结果。
 type Assessment struct {
 	Level        string   `json:"level"` // high | medium | low
 	Gaps         []string `json:"gaps"`
@@ -50,7 +49,6 @@ func assessKey(provider *store.Provider, job Brief, resumeStamp int64) string {
 	return provider.Kind + "|" + provider.DefaultModel + "|" + job.Title + "|" + desc + "|" + strconv.FormatInt(resumeStamp, 10)
 }
 
-// Assess 用配置的模型判断岗位与简历的匹配档位。
 func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText string, resumeStamp int64) (Assessment, error) {
 	key := assessKey(provider, job, resumeStamp)
 	if cached, ok := assessCache.Get(key); ok {
@@ -81,7 +79,6 @@ func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText
 	return assessment, nil
 }
 
-// parseAssessment 容忍模型套代码块、加前后缀的情况。
 func parseAssessment(raw string) (Assessment, error) {
 	text := strings.TrimSpace(raw)
 	text = strings.TrimPrefix(text, "```json")

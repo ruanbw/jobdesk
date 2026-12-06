@@ -15,12 +15,10 @@ const (
 	appDirName = "jobdesk-app"
 	dbFileName = "jobdesk.db"
 
-	// 品牌改名前的名字，用于一次性迁移旧数据
 	legacyAppDirName = "boss-app"
 	legacyDBFileName = "boss.db"
 )
 
-// Dir 返回 ~/Library/Application Support/jobdesk-app
 func Dir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {

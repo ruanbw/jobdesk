@@ -133,13 +133,11 @@ async function runFlush(): Promise<FlushResult> {
   return { sent, pending: remaining.length, error };
 }
 
-/** 入队后立刻尝试同步一次 */
 export async function enqueueAndFlush(op: OutboxOp): Promise<FlushResult> {
   await enqueue(op);
   return flush();
 }
 
-/** flush 并把结果落盘，供面板展示 */
 export async function flushAndReport(): Promise<FlushResult> {
   const result = await flush();
   if (result.sent === 0 && result.pending === 0 && !result.error) {

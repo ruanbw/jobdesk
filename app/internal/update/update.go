@@ -19,7 +19,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
 )
 
-// Info 是给界面看的检查结果。
 type Info struct {
 	Current   string `json:"current"`
 	Latest    string `json:"latest"`
@@ -27,7 +26,6 @@ type Info struct {
 	Available bool   `json:"available"`
 }
 
-// Service 包一层 Wails updater：只做「检查 / 安装」，窗口交给前端。
 type Service struct {
 	up      *updater.Updater
 	current string
@@ -68,7 +66,6 @@ func (h host) Quit() {
 	}
 }
 
-// New 组装 updater。publicKeyBase64 为空时只做 sha256 校验（不验签）。
 func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, any), quit func()) (*Service, error) {
 	if manifestURL == "" {
 		return nil, errors.New("没有配置更新清单地址")
@@ -101,7 +98,6 @@ func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, 
 
 func (s *Service) CurrentVersion() string { return s.current }
 
-// Check 返回是否有新版本；没有更新时 Available=false。
 func (s *Service) Check(ctx context.Context) (Info, error) {
 	info := Info{Current: s.current}
 
@@ -123,7 +119,6 @@ func (s *Service) Check(ctx context.Context) (Info, error) {
 	return info, nil
 }
 
-// Install 下载、校验、替换并重启（updater 负责 helper 进程）。
 func (s *Service) Install(ctx context.Context) error {
 	s.mu.Lock()
 	hasRelease := s.last != nil
@@ -137,14 +132,10 @@ func (s *Service) Install(ctx context.Context) error {
 	return s.up.DownloadAndInstall(ctx)
 }
 
-// Restart 用 updater 的 helper 进程替换并重启应用。
 func (s *Service) Restart(ctx context.Context) error { return s.up.Restart(ctx) }
 
-// State 透出 updater 状态，界面可显示"下载中/校验中/安装中"。
 func (s *Service) State() string { return string(s.up.State()) }
 
-// ---- 发布清单：sha256 + ed25519 签名 ----
-// Artifact 描述发布清单里的一条产物。
 type Artifact struct {
 	Platform string
 	Arch     string // 用 Go 的 GOARCH 命名：amd64 / arm64
@@ -173,7 +164,6 @@ type manifest struct {
 	Artifacts     []manifestArtifact `json:"artifacts"`
 }
 
-// BuildManifest 计算每个产物的 sha256，用 ed25519 对「摘要本身」签名，产出更新清单。
 // 与 Wails updater 的 ed25519 校验约定一致（签名对象是 digest，不是整文件）。
 func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed25519.PrivateKey) ([]byte, error) {
 	if len(artifacts) == 0 {

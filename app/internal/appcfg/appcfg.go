@@ -23,7 +23,6 @@ const (
 	legacyHomeDirName = ".boss"
 )
 
-// Paths 是 ~/.jobdesk 下的全部位置。
 type Paths struct {
 	Root          string
 	Providers     string
@@ -36,7 +35,6 @@ type Paths struct {
 	Conversations string
 }
 
-// Resolve 返回 ~/.jobdesk 的布局，并把目录建好。
 func Resolve() (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -78,7 +76,6 @@ func Resolve() (Paths, error) {
 			return Paths{}, err
 		}
 	} else {
-		// 统一写回一次：补齐新字段（theme、filterRules 等），文件始终是完整的
 		if err := store.SaveSettings(store.LoadSettings()); err != nil {
 			return Paths{}, err
 		}
@@ -86,7 +83,6 @@ func Resolve() (Paths, error) {
 	return paths, nil
 }
 
-// ProviderStore 是提供商的唯一入口：读写 providers.json，同时生成 models.json。
 type ProviderStore struct {
 	paths Paths
 	mu    sync.Mutex
@@ -201,7 +197,6 @@ func effectiveDefaultModel(provider store.Provider) string {
 	return ""
 }
 
-// DefaultModel 返回最近保存、且有可用模型的提供商配置（缺省回退到 Models 第一项）。
 func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 	list, err := p.ListProviders()
 	if err != nil {
@@ -216,7 +211,6 @@ func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 	return store.Provider{}, false
 }
 
-// WriteModels 生成 pi 的 ~/.jobdesk/.pi/models.json。
 func (p *ProviderStore) WriteModels(list []store.Provider) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -294,7 +288,6 @@ func piAPIForKind(kind string) string {
 	}
 }
 
-// GreetPrefs 是打招呼语的默认风格与个人偏好配置。
 type GreetPrefs struct {
 	Tone            string `json:"tone"`            // professional | enthusiastic | concise | story
 	MaxChars        int    `json:"maxChars"`        // 60 ~ 240，默认 120
@@ -303,7 +296,6 @@ type GreetPrefs struct {
 	DefaultVariants int    `json:"defaultVariants"` // 1 ~ 3，默认 1
 }
 
-// DefaultGreetPrefs 返回默认的打招呼语偏好。
 func DefaultGreetPrefs() GreetPrefs {
 	return GreetPrefs{
 		Tone:            "professional",
@@ -314,7 +306,6 @@ func DefaultGreetPrefs() GreetPrefs {
 	}
 }
 
-// NormalizeGreetPrefs 对打招呼语偏好做默认值补齐与边界归一化。
 func NormalizeGreetPrefs(prefs GreetPrefs) GreetPrefs {
 	switch strings.ToLower(strings.TrimSpace(prefs.Tone)) {
 	case "professional", "enthusiastic", "concise", "story":
@@ -343,7 +334,6 @@ func NormalizeGreetPrefs(prefs GreetPrefs) GreetPrefs {
 	return prefs
 }
 
-// FilterRules 是 BOSS 搜索/推荐列表页的筛选与排雷规则配置。
 type FilterRules struct {
 	Enabled          bool     `json:"enabled"`
 	ExcludeCompanies []string `json:"excludeCompanies"`
@@ -354,7 +344,6 @@ type FilterRules struct {
 	AutoHideFlagged  bool     `json:"autoHideFlagged"`
 }
 
-// Settings 是 ~/.jobdesk/settings.json 的内容。
 type Settings struct {
 	AutoCheck     bool        `json:"autoCheck"`
 	AutoDownload  bool        `json:"autoDownload"`
@@ -365,7 +354,6 @@ type Settings struct {
 	FilterRules   FilterRules `json:"filterRules"`
 }
 
-// DefaultFilterRules 返回首次初始化时的默认排雷规则（每次返回独立切片）。
 func DefaultFilterRules() FilterRules {
 	return FilterRules{
 		Enabled:          true,
@@ -461,7 +449,6 @@ func (p *ProviderStore) SaveSettings(settings Settings) error {
 	return writeFileAtomic(p.paths.Settings, append(encoded, '\n'), 0o600)
 }
 
-// MigrateFromDB 第一次启动时把旧数据库里的提供商/设置搬到文件里。
 func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

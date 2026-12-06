@@ -20,7 +20,6 @@ const (
 	focusedJobMetaFile  = ".focused-job"
 )
 
-// ContextSummary 汇总当前可挂载到聊天工作目录的本地数据状态。
 type ContextSummary struct {
 	HasResume      bool   `json:"hasResume"`
 	ResumeName     string `json:"resumeName"`
@@ -28,7 +27,6 @@ type ContextSummary struct {
 	JobCount       int    `json:"jobCount"`
 }
 
-// SetStore 注入本地 SQLite store，用于导出聊天上下文快照（允许为 nil，优雅降级）。
 func (s *Service) SetStore(st *store.Store) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,7 +58,6 @@ func (s *Service) focusedJob(sessionID string) string {
 	return s.focusedJobs[sessionID]
 }
 
-// ContextSummary 返回当前本地简历与岗位数量，供前端展示上下文挂载状态。
 func (s *Service) ContextSummary() (ContextSummary, error) {
 	st := s.getStore()
 	if st == nil {
@@ -87,8 +84,6 @@ func (s *Service) ContextSummary() (ContextSummary, error) {
 	return summary, nil
 }
 
-// SyncContext 把 SQLite 中的最新简历与岗位列表导出为只读 Markdown 文件到 <conversationDir>/context/ 下。
-// 当 store 为 nil 时优雅降级，不报错。
 func (s *Service) SyncContext(conversationDir string, focusedJobID string) error {
 	conversationDir = strings.TrimSpace(conversationDir)
 	if conversationDir == "" {
@@ -151,7 +146,6 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		}
 	}
 
-	// 清理已过期/已删除岗位的旧详情文件
 	if entries, err := os.ReadDir(jobsDir); err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
@@ -207,7 +201,6 @@ func (s *Service) findJob(jobID string) *store.Job {
 	return nil
 }
 
-// safeJobFilename 把岗位 ID 转成安全的单层文件名（不含扩展名与路径分隔符）。
 func safeJobFilename(id string) string {
 	raw := strings.TrimSpace(id)
 	var b strings.Builder
@@ -469,7 +462,6 @@ func minInt(a, b int) int {
 	return b
 }
 
-// clampRunes 按字符数截断，避免长备注把上下文文件撑大。
 func clampRunes(text string, limit int) string {
 	runes := []rune(text)
 	if len(runes) <= limit {

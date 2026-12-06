@@ -187,7 +187,6 @@ func Open(path string) (*Store, error) {
 	return st, nil
 }
 
-// ensureColumns 检查表是否缺少列并逐一执行 ALTER TABLE ADD COLUMN，保证老库平滑升级。
 func (s *Store) ensureColumns(table string, cols []columnSpec) error {
 	var rows []struct {
 		Name string `gorm:"column:name"`
@@ -252,7 +251,6 @@ func (s *Store) UpsertJob(job Job) error {
 	}).Create(&job).Error
 }
 
-// SaveJobGreeting 持久化岗位的匹配度评估结果与最新生成的打招呼语。
 // 若该岗位尚未入库，UPDATE 影响行数为 0 且不返回错误。
 func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string, greeting string, at int64) error {
 	jobID = strings.TrimSpace(jobID)
@@ -280,7 +278,6 @@ func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string
 		return err
 	}
 
-	// 生成打招呼语后，把「仅浏览 / 待投递」的岗位自动推进到「已打招呼」
 	return s.advanceStageAfterGreeting(jobID, at)
 }
 
@@ -316,7 +313,6 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 	return jobs, nil
 }
 
-// GetJob 按 ID 查询已保存的岗位信息，未找到时返回 (nil, nil)。
 func (s *Store) GetJob(id string) (*Job, error) {
 	if id == "" {
 		return nil, nil
@@ -370,7 +366,6 @@ func (s *Store) SaveResume(resume Resume) error {
 	return err
 }
 
-// SaveResumeWithID 保存新简历快照并自动设为当前生效版本，返回含自增 ID 的完整记录。
 func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 	if resume.SyncedAt == 0 {
 		resume.SyncedAt = nowMillis()
@@ -417,7 +412,6 @@ func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 	return &saved, nil
 }
 
-// LatestResume 优先返回当前生效的简历（is_active = 1），兼容老数据时回退到最新同步的一条。
 func (s *Store) LatestResume() (*Resume, error) {
 	var rec resumeRecord
 	err := s.db.Where("is_active = ?", true).Order("synced_at DESC, id DESC").First(&rec).Error
@@ -434,7 +428,6 @@ func (s *Store) LatestResume() (*Resume, error) {
 	return &out, nil
 }
 
-// ListResumes 按 synced_at DESC, id DESC 返回全部简历快照（最多 20 条）。
 func (s *Store) ListResumes() ([]Resume, error) {
 	var recs []resumeRecord
 	if err := s.db.Order("synced_at DESC, id DESC").Limit(maxResumes).Find(&recs).Error; err != nil {
@@ -447,7 +440,6 @@ func (s *Store) ListResumes() ([]Resume, error) {
 	return out, nil
 }
 
-// SetActiveResume 事务切换当前生效简历。
 func (s *Store) SetActiveResume(id int64) error {
 	if id <= 0 {
 		return errors.New("无效的简历 ID")
@@ -467,7 +459,6 @@ func (s *Store) SetActiveResume(id int64) error {
 	})
 }
 
-// DeleteResume 删除指定简历快照；若删掉的是当前生效版本，自动将剩余最新一条设为生效。
 func (s *Store) DeleteResume(id int64) error {
 	if id <= 0 {
 		return errors.New("无效的简历 ID")
@@ -498,8 +489,6 @@ func (s *Store) DeleteResume(id int64) error {
 	})
 }
 
-// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照。
-// 进入投递流程（阶段非空且非「不合适」）或被手动保留的岗位不会被清理。
 func (s *Store) Prune(now time.Time) error {
 	cutoff := cutoffMillis(now)
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -541,7 +530,6 @@ func (s *Store) ListProviders() ([]Provider, error) {
 	return providers, nil
 }
 
-// UpsertProvider 保存平台配置；id 为空时新建
 func (s *Store) UpsertProvider(p Provider) (Provider, error) {
 	if p.BaseURL == "" {
 		return p, errors.New("baseUrl 不能为空")
@@ -566,7 +554,6 @@ func (s *Store) DeleteProvider(id string) error {
 	return s.db.Where("id = ?", id).Delete(&Provider{}).Error
 }
 
-// SaveProviderModels 缓存拉到的模型列表
 func (s *Store) SaveProviderModels(id string, models []string) error {
 	return s.db.Model(&Provider{}).Where("id = ?", id).
 		Select("models", "updated_at").

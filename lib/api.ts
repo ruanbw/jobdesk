@@ -125,7 +125,6 @@ export interface GreetingResult {
   text: string;
   variants?: string[];
   assessment: Assessment;
-  /** 重写后仍被判定为「把差距说成经验」的技术词 */
   violations: string[];
   regenerated: boolean;
 }
@@ -183,7 +182,6 @@ export async function saveCachedFilterRules(rules: Partial<FilterRules>): Promis
   return normalized;
 }
 
-/** 优先从 JobDesk 桌面端拉取最新排雷规则并写入本地缓存；桌面端离线时优雅降级到本地缓存 */
 export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; online: boolean }> {
   try {
     const remote = await api.getSettings();
@@ -199,7 +197,6 @@ export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; on
   }
 }
 
-/** 保存排雷规则：先写本地缓存兜底，再尝试同步至 JobDesk 桌面端 */
 export async function saveFilterRules(rules: FilterRules): Promise<{ rules: FilterRules; synced: boolean }> {
   const normalized = await saveCachedFilterRules(rules);
   try {
@@ -211,7 +208,6 @@ export async function saveFilterRules(rules: FilterRules): Promise<{ rules: Filt
   }
 }
 
-/** 监听扩展其他页面对排雷规则的修改，保持列表页与选项页实时同步 */
 export function watchFilterRulesChanges(onChange: (rules: FilterRules) => void): () => void {
   const listener = (changes: Record<string, { newValue?: unknown }>, area: string) => {
     if (area !== 'local' || !changes[FILTER_RULES_KEY]) return;

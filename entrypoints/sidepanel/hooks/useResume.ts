@@ -9,7 +9,6 @@ export function useResume() {
   const [syncing, setSyncing] = useState(false);
   const [offline, setOffline] = useState(false);
 
-  /** 简历只从 app 读；app 没起来时标记离线 */
   const reload = useCallback(async () => {
     try {
       setResume(await api.getResume());
@@ -23,7 +22,6 @@ export function useResume() {
     void reload();
   }, [reload]);
 
-  /** 从当前标签页的在线简历页抓一次，交给 background 上报到 app */
   const sync = useCallback(async () => {
     setSyncing(true);
     setNotice('');

@@ -23,7 +23,6 @@ const (
 // maxNoteRunes 限制单条备注长度，避免长文本把列表查询拖慢。
 const maxNoteRunes = 4000
 
-// ValidStage 判断阶段值是否合法（空字符串也算合法，表示仅浏览）。
 func ValidStage(stage string) bool {
 	switch stage {
 	case StageNone, StageSaved, StageGreeted, StageApplied, StageInterview, StageOffer, StageRejected, StageIgnored:
@@ -33,7 +32,6 @@ func ValidStage(stage string) bool {
 	}
 }
 
-// StageLabel 返回阶段的中文展示名。
 func StageLabel(stage string) string {
 	switch stage {
 	case StageSaved:
@@ -55,12 +53,10 @@ func StageLabel(stage string) string {
 	}
 }
 
-// IsProtected 判断岗位是否应免于自动清理：进入投递流程（非仅浏览/不合适）或被手动保留。
 func IsProtected(job Job) bool {
 	return job.Pinned || (job.Stage != StageNone && job.Stage != StageIgnored)
 }
 
-// JobEvent 是岗位进度时间线上的一条记录。
 type JobEvent struct {
 	ID        int64  `json:"id"`
 	JobID     string `json:"jobId"`
@@ -87,7 +83,6 @@ type Funnel struct {
 	OfferRate     float64 `json:"offerRate"`     // Offer / 面试
 }
 
-// UpdateJobStage 更新岗位进度阶段并写一条时间线事件；阶段未变化时不重复写事件。
 func (s *Store) UpdateJobStage(jobID, stage string, at int64) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -127,7 +122,6 @@ func (s *Store) UpdateJobStage(jobID, stage string, at int64) error {
 	})
 }
 
-// UpdateJobNote 保存岗位备注（超过 4000 字截断）。
 func (s *Store) UpdateJobNote(jobID, note string) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -147,7 +141,6 @@ func (s *Store) UpdateJobNote(jobID, note string) error {
 	return nil
 }
 
-// SetJobPinned 手动保留 / 取消保留岗位；保留的岗位不会被自动清理。
 func (s *Store) SetJobPinned(jobID string, pinned bool) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -163,7 +156,6 @@ func (s *Store) SetJobPinned(jobID string, pinned bool) error {
 	return nil
 }
 
-// ListJobEvents 按时间倒序返回岗位的进度时间线（最多 50 条）。
 func (s *Store) ListJobEvents(jobID string) ([]JobEvent, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -176,7 +168,6 @@ func (s *Store) ListJobEvents(jobID string) ([]JobEvent, error) {
 	return events, nil
 }
 
-// StageStats 统计各阶段的岗位数量（包含仅浏览）。
 func (s *Store) StageStats() (map[string]int, error) {
 	var rows []struct {
 		Stage string `gorm:"column:stage"`
@@ -192,7 +183,6 @@ func (s *Store) StageStats() (map[string]int, error) {
 	return stats, nil
 }
 
-// Funnel 统计投递漏斗：各阶段是「进入该阶段及以后」的累计数。
 func (s *Store) Funnel() (Funnel, error) {
 	stats, err := s.StageStats()
 	if err != nil {
@@ -223,7 +213,6 @@ func ratio(part, total int) float64 {
 	return float64(part) / float64(total)
 }
 
-// advanceStageAfterGreeting 在生成打招呼语后把「仅浏览 / 待投递」自动推进到「已打招呼」。
 func (s *Store) advanceStageAfterGreeting(jobID string, at int64) error {
 	if jobID == "" {
 		return nil
@@ -255,7 +244,6 @@ func (s *Store) advanceStageAfterGreeting(jobID string, at int64) error {
 	})
 }
 
-// pruneJobs 删除过期或超额的岗位，但保护进入投递流程或手动保留的岗位。
 func (s *Store) pruneJobs(tx *gorm.DB, cutoff int64) error {
 	protected := "pinned = 1 OR (stage <> '' AND stage <> '" + StageIgnored + "')"
 
@@ -279,7 +267,6 @@ func (s *Store) pruneJobs(tx *gorm.DB, cutoff int64) error {
 	return tx.Where("job_id NOT IN (?)", allJobs).Delete(&JobEvent{}).Error
 }
 
-// 供 Prune 使用的时间截断（毫秒）。
 func cutoffMillis(now time.Time) int64 {
 	return now.AddDate(0, 0, -retentionDays).UnixMilli()
 }

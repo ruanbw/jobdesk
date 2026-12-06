@@ -11,8 +11,6 @@ import (
 	"jobdesk/internal/store"
 )
 
-// 端到端：真实 bun + pi 子进程 + 真实模型端点。
-// 需要 JOBDESK_CHAT_BASE / JOBDESK_CHAT_MODEL，否则跳过（CI 里不跑）。
 func TestChatRoundTrip(t *testing.T) {
 	base := os.Getenv("JOBDESK_CHAT_BASE")
 	model := os.Getenv("JOBDESK_CHAT_MODEL")

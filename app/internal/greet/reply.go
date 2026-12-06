@@ -14,7 +14,6 @@ import (
 	"jobdesk/internal/store"
 )
 
-// 支持的多轮回复沟通场景。
 const (
 	ScenarioAuto      = "auto"
 	ScenarioSalary    = "salary"
@@ -23,13 +22,11 @@ const (
 	ScenarioFollowup  = "followup"
 )
 
-// ChatTurn 表示聊天记录中的单条消息。
 type ChatTurn struct {
 	Role string `json:"role"` // "hr" | "me"
 	Text string `json:"text"`
 }
 
-// ReplyRequest 是多轮回复生成请求。
 type ReplyRequest struct {
 	Job      store.Job  `json:"job"`
 	Messages []ChatTurn `json:"messages"`
@@ -37,13 +34,11 @@ type ReplyRequest struct {
 	Hint     string     `json:"hint"`
 }
 
-// ReplyResult 是多轮回复生成结果：包含沟通策略与 2~3 条候选回复。
 type ReplyResult struct {
 	Replies  []string `json:"replies"`
 	Strategy string   `json:"strategy"`
 }
 
-// ReplySystem 是多轮智能回复的角色设定与输出约束。
 const ReplySystem = `你是求职者本人，正在 BOSS 直聘聊天窗口里与招聘方（HR 或业务面试官）进行多轮沟通。
 
 硬性要求：
@@ -83,7 +78,6 @@ var scenarioSpecs = map[string]scenarioSpec{
 	},
 }
 
-// NormalizeScenario 把未知或空场景归一化为默认的 "auto"。
 func NormalizeScenario(raw string) string {
 	key := strings.ToLower(strings.TrimSpace(raw))
 	if _, ok := scenarioSpecs[key]; ok {
@@ -154,7 +148,6 @@ func enrichJob(st *store.Store, job store.Job) store.Job {
 	return job
 }
 
-// BuildReplyPrompt 组装多轮回复的 system 与 user prompt。
 func BuildReplyPrompt(req ReplyRequest, resumeText string) (system string, user string) {
 	scenario := NormalizeScenario(req.Scenario)
 	spec := scenarioSpecs[scenario]
@@ -201,7 +194,6 @@ func BuildReplyPrompt(req ReplyRequest, resumeText string) (system string, user 
 	return ReplySystem, builder.String()
 }
 
-// GenerateReply 结合本地最新简历、岗位 JD 与最近聊天记录，生成 2~3 条候选回复及沟通策略。
 func GenerateReply(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, req ReplyRequest) (ReplyResult, error) {
 	turns := sanitizeTurns(req.Messages)
 	if len(turns) == 0 {
@@ -271,14 +263,12 @@ var (
 	strategyLabelRe = regexp.MustCompile(`^(?:沟通策略|策略建议|策略|建议)\s*[：:]\s*`)
 )
 
-// parseReplyResult 容错解析模型输出：优先解析 JSON（兼容 Markdown 代码块和前后说明文字），失败时回退为逐条文本解析。
 func parseReplyResult(raw string) (ReplyResult, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ReplyResult{}, errors.New("模型返回为空")
 	}
 
-	// 1. 尝试从代码块或全文中提取 JSON 对象
 	candidates := make([]string, 0, 2)
 	if match := codeFenceRe.FindStringSubmatch(trimmed); len(match) > 1 {
 		candidates = append(candidates, strings.TrimSpace(match[1]))
@@ -291,7 +281,6 @@ func parseReplyResult(raw string) (ReplyResult, error) {
 		}
 	}
 
-	// 2. 回退解析：按行提取策略与候选回复
 	return fallbackParseReply(trimmed)
 }
 
@@ -362,7 +351,6 @@ func cleanSingleReply(raw string) string {
 	text := strings.TrimSpace(raw)
 	text = listPrefixRe.ReplaceAllString(text, "")
 	text = Normalize(text)
-	// 去掉再次暴露在引号内的前缀（如 "回复1：..."）
 	text = listPrefixRe.ReplaceAllString(text, "")
 	return strings.TrimSpace(text)
 }

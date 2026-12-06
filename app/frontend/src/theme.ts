@@ -17,7 +17,6 @@ export function readCachedTheme(): Theme {
   }
 }
 
-/** auto 时清掉 data-theme，交回系统的 prefers-color-scheme */
 export function applyTheme(theme: Theme) {
   const root = document.documentElement
   if (theme === 'auto') {

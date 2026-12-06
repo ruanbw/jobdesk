@@ -49,7 +49,6 @@ func TestUpdateJobStageWritesEvents(t *testing.T) {
 	if err := st.UpdateJobStage("j1", StageSaved, now); err != nil {
 		t.Fatalf("update stage: %v", err)
 	}
-	// 相同阶段不重复写事件
 	if err := st.UpdateJobStage("j1", StageSaved, now+1000); err != nil {
 		t.Fatalf("update same stage: %v", err)
 	}
@@ -87,7 +86,6 @@ func TestUpdateJobNoteAndPin(t *testing.T) {
 		t.Fatal("note on unknown job should fail")
 	}
 
-	// 超长备注被截断到 4000 字
 	long := make([]rune, 4500)
 	for i := range long {
 		long[i] = 'a'
@@ -118,7 +116,6 @@ func TestSaveJobGreetingAutoAdvancesStage(t *testing.T) {
 	st := openTestStore(t)
 	now := time.Now().UnixMilli()
 
-	// 仅浏览 → 已打招呼
 	if err := st.UpsertJob(Job{ID: "j1", Title: "A"}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +127,6 @@ func TestSaveJobGreetingAutoAdvancesStage(t *testing.T) {
 		t.Fatalf("stage = %v, want greeted", job)
 	}
 
-	// 待投递 → 已打招呼
 	if err := st.UpsertJob(Job{ID: "j2", Title: "B"}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +141,6 @@ func TestSaveJobGreetingAutoAdvancesStage(t *testing.T) {
 		t.Fatalf("stage = %v, want greeted", job2)
 	}
 
-	// 已投递 / 面试中 不被回退
 	if err := st.UpsertJob(Job{ID: "j3", Title: "C"}); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +168,6 @@ func TestPruneProtectsTrackedJobs(t *testing.T) {
 	st := openTestStore(t)
 	old := time.Now().AddDate(0, 0, -60).UnixMilli()
 
-	// 4 个很老的岗位：仅浏览 / 待投递 / 不合适 / 仅浏览但手动保留
 	for _, id := range []string{"viewed", "saved", "ignored", "pinned"} {
 		if err := st.UpsertJob(Job{ID: id, Title: id, LastSeen: old}); err != nil {
 			t.Fatal(err)
@@ -212,7 +206,6 @@ func TestPruneProtectsTrackedJobs(t *testing.T) {
 		}
 	}
 
-	// 被删岗位的时间线事件一并清理
 	if events, err := st.ListJobEvents("viewed"); err != nil || len(events) != 0 {
 		t.Errorf("events for pruned job = %v, err = %v", events, err)
 	}
@@ -257,11 +250,9 @@ func TestFunnelAndStageStats(t *testing.T) {
 	if funnel.Total != 8 {
 		t.Errorf("total = %d, want 8", funnel.Total)
 	}
-	// greeted 及以后：greeted/applied/interviewing/offer/rejected = 5
 	if funnel.Greeted != 5 {
 		t.Errorf("greeted = %d, want 5", funnel.Greeted)
 	}
-	// applied 及以后：applied/interviewing/offer/rejected = 4
 	if funnel.Applied != 4 {
 		t.Errorf("applied = %d, want 4", funnel.Applied)
 	}

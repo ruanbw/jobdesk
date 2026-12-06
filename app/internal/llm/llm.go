@@ -19,14 +19,12 @@ import (
 	"google.golang.org/genai"
 )
 
-// Kind 决定用哪套协议列模型 / 发请求。
 const (
 	KindOpenAI    = "openai"
 	KindAnthropic = "anthropic"
 	KindGemini    = "gemini"
 )
 
-// Preset 是 models.dev 目录里的一条平台预设。
 type Preset struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
@@ -62,10 +60,8 @@ func loadCatalog() catalog {
 	return cachedCatalog
 }
 
-// Presets 返回内置平台目录（已按常用程度排序）。
 func Presets() []Preset { return loadCatalog().Providers }
 
-// CatalogSyncedAt 返回目录同步日期。
 func CatalogSyncedAt() string { return loadCatalog().SyncedAt }
 
 func truncateRunes(s string, max int) string {
@@ -157,7 +153,6 @@ func formatSDKError(err error) error {
 	return err
 }
 
-// FetchModels 用平台对应的官方 SDK 拉取模型列表。
 func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, error) {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
@@ -213,7 +208,6 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		}
 	}
 
-	// 生图/视频/语音/向量模型不能对话，直接过滤
 	return FilterChatModels(sortUnique(ids)), nil
 }
 

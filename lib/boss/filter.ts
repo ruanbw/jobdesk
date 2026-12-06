@@ -80,36 +80,25 @@ export function normalizeFilterRules(input?: Partial<FilterRules> | null): Filte
 /** 跳过日薪、时薪、周薪、次结、面议等非月薪 K 格式，避免误杀 */
 const NON_MONTHLY_SALARY_RE = /面议|\/\s*[天日时周次年]|元\s*\/\s*[天日时周次年]|日结|时薪|小时|按天|按次|年薪/i;
 
-/**
- * 解析 BOSS 常见月薪文案为千元（K）区间：
- * - "15-25K" / "20-35K·15薪" / "18-28k" -> { min, max }
- * - "15K-25K" / "25K" -> { min, max }
- * - "8000-12000元/月" -> { min: 8, max: 12 }
- * - "400-500元/天" / "面议" -> null
- */
 export function parseSalaryRangeK(salaryText: string): { min: number; max: number } | null {
   const text = (salaryText || '').replace(/\u00a0/g, ' ').trim();
   if (!text || NON_MONTHLY_SALARY_RE.test(text)) return null;
 
-  // 1. 常见 K/k/千 区间：15-25K、20-35K·15薪、18-28k、15K-25K、8-12千
   const kRange = /(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*(?:[kK](?![a-zA-Z])|千)/.exec(text);
   if (kRange) {
     return makeRange(Number(kRange[1]), Number(kRange[2]));
   }
 
-  // 2. 月薪万区间：1.5-2.5万、1.5-2.5万/月（已排除 /年 与 年薪）
   const wanRange = /(\d+(?:\.\d+)?)\s*万?\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*万/.exec(text);
   if (wanRange) {
     return makeRange(Number(wanRange[1]) * 10, Number(wanRange[2]) * 10);
   }
 
-  // 3. 元/月区间：8000-12000元/月
   const yuanRange = /(\d{4,6})\s*[-~～—–至]\s*(\d{4,6})\s*元(?:\s*\/\s*月)?/.exec(text);
   if (yuanRange) {
     return makeRange(Number(yuanRange[1]) / 1000, Number(yuanRange[2]) / 1000);
   }
 
-  // 4. 单值 K：如 25K / 30K·14薪
   const singleK = /(\d+(?:\.\d+)?)\s*[kK](?![a-zA-Z])/.exec(text);
   if (singleK) {
     const val = Number(singleK[1]);
@@ -124,10 +113,8 @@ function makeRange(a: number, b: number): { min: number; max: number } | null {
   return a <= b ? { min: a, max: b } : { min: b, max: a };
 }
 
-/** 明确的高活跃信号，命中直接放行 */
 const ACTIVE_HR_RE = /在线|刚刚活跃|刚刚|今日活跃|今天活跃|昨日活跃|昨天活跃|本周活跃|本星期活跃|\d+\s*(?:分钟|小时|日|天)内活跃|本月活跃/;
 
-/** 明确的低活跃信号 */
 const INACTIVE_HR_PATTERNS: RegExp[] = [
   /(?:半年前|一年前|1年前|\d+\s*年前|年前|很久未|长期未|长时间未)\s*活跃?/,
   /(?:近半年|半年内|近六个月|近6个月)\s*活跃?/,
@@ -136,10 +123,6 @@ const INACTIVE_HR_PATTERNS: RegExp[] = [
   /(?:[2-9]|1[0-2]|[二两三四五六七八九十])\s*个?月(?:前|内)/,
 ];
 
-/**
- * 识别 BOSS 列表页/卡片上常见的低活跃 HR 文案。
- * 命中时返回提取出的低活跃标签，正常活跃或未识别返回 null。
- */
 export function isInactiveHR(activeText: string): string | null {
   const text = (activeText || '').replace(/\s+/g, ' ').trim();
   if (!text) return null;
@@ -154,9 +137,6 @@ export function isInactiveHR(activeText: string): string | null {
   return null;
 }
 
-/**
- * 综合评估单个岗位卡片是否命中排雷规则。
- */
 export function evaluateJobCard(card: JobCardInput, rules: FilterRules): JobEvaluation {
   if (!rules.enabled) {
     return { reasons: [], flagged: false };
@@ -165,7 +145,6 @@ export function evaluateJobCard(card: JobCardInput, rules: FilterRules): JobEval
   const reasons: string[] = [];
   const companyLower = (card.company || '').toLowerCase();
 
-  // 1. 黑名单公司
   for (const raw of rules.excludeCompanies ?? []) {
     const kw = raw.trim();
     if (!kw) continue;
@@ -175,7 +154,6 @@ export function evaluateJobCard(card: JobCardInput, rules: FilterRules): JobEval
     }
   }
 
-  // 2. 排雷关键词（匹配职位名、公司名与标签）
   const haystack = [card.title || '', card.company || '', ...(card.tags ?? [])].join(' ').toLowerCase();
   const matchedKeywords = new Set<string>();
   for (const raw of rules.excludeKeywords ?? []) {
@@ -189,7 +167,6 @@ export function evaluateJobCard(card: JobCardInput, rules: FilterRules): JobEval
     }
   }
 
-  // 3. 最低期望薪资上限（K）
   if (rules.minSalaryK > 0) {
     const range = parseSalaryRangeK(card.salary || '');
     if (range !== null && range.max < rules.minSalaryK) {
@@ -197,7 +174,6 @@ export function evaluateJobCard(card: JobCardInput, rules: FilterRules): JobEval
     }
   }
 
-  // 4. 低活跃 HR
   if (rules.hideInactiveHR) {
     const inactive = isInactiveHR(card.hrActive || '');
     if (inactive) {

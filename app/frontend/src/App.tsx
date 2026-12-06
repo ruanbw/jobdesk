@@ -1,4 +1,3 @@
-/** 窗口主界面：无边框 macOS Chrome（左侧图标栏 + 上下文侧栏）+ 悬浮主工作区。 */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
@@ -135,7 +134,6 @@ export default function App() {
     }
   }, [])
 
-  // 键盘快捷键：⌘1 聊天 / ⌘2 岗位 / ⌘3 简历 / ⌘, 设置
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return

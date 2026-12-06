@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// 品牌改名（boss → JobDesk）后，旧的配置目录与数据库要自动搬到新名字下。
 func TestLoadMigratesLegacyDirAndDB(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -44,7 +43,6 @@ func TestLoadMigratesLegacyDirAndDB(t *testing.T) {
 	}
 }
 
-// 已有新目录时不要被旧目录覆盖。
 func TestLoadKeepsExistingDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

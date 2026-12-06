@@ -67,7 +67,6 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 		t.Error("签名校验失败（签名对象应是 sha256 digest）")
 	}
 
-	// 篡改文件后，旧签名必须对不上
 	tampered := sha256.Sum256([]byte("tampered payload"))
 	if ed25519.Verify(pub, tampered[:], sig) {
 		t.Error("篡改后的 digest 竟然验签通过")

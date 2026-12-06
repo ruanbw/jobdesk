@@ -57,7 +57,6 @@ func TestSyncContextExportsStageAndNote(t *testing.T) {
 		}
 	}
 
-	// 长备注截断到 300 字
 	long := strings.Repeat("很长的备注", 200)
 	if err := st.UpdateJobNote("job-stage-1", long); err != nil {
 		t.Fatalf("update long note: %v", err)

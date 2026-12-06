@@ -79,7 +79,6 @@ const STARTER_PROMPTS = [
   '针对目标岗位准备 5 道高频面试问题与答题思路',
 ]
 
-/** pi 的 content 可能是字符串，也可能是 [{type:'text',text}] 数组 */
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
@@ -275,7 +274,6 @@ export default function Chat({
     }
   }, [activeId, loadHistory, loadModelState])
 
-  // 自动调整输入框高度
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
@@ -396,7 +394,6 @@ export default function Chat({
     }
   }, [applyPendingModel, loadConversations])
 
-  // ⌘N 新建会话
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
@@ -408,7 +405,6 @@ export default function Chat({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [create])
 
-  // 从岗位详情页触发：自动创建绑定该岗位的新会话并发送首条消息
   useEffect(() => {
     if (!pendingJobChat) return
     if (handledJobChatNonceRef.current === pendingJobChat.nonce) return

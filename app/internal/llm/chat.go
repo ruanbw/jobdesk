@@ -20,7 +20,6 @@ type Message struct {
 	Content string `json:"content"`
 }
 
-// ChatRequest 描述一次补全调用，由对应官方 SDK 发出请求。
 type ChatRequest struct {
 	Kind        string
 	BaseURL     string
@@ -34,7 +33,6 @@ type ChatRequest struct {
 
 var chatHTTPClient = &http.Client{Timeout: 90 * time.Second}
 
-// Chat 发一次对话补全，返回纯文本。
 func Chat(ctx context.Context, req ChatRequest) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 	if base == "" {

@@ -1,4 +1,3 @@
-/** A4 纸张样式的简历预览：编辑器右侧实时预览，与导出 PDF 的层级保持一致。 */
 import type { ResumeDoc } from './parse'
 import SectionBody from './SectionBody'
 

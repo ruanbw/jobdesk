@@ -56,7 +56,6 @@ type DataService struct {
 
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
 
-// ClientLog 收前端异常，写进 app 日志，便于排查界面问题
 func (d *DataService) ClientLog(message string) {
 	log.Printf("CLIENT: %s", message)
 }
@@ -67,7 +66,6 @@ func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestRes
 
 func (d *DataService) Resumes() ([]store.Resume, error) { return d.store.ListResumes() }
 
-// ImportResume 导入本地 PDF / Markdown / 纯文本简历（最大 10MB），解析入库并设为当前使用版本。
 func (d *DataService) ImportResume(filename string, contentBase64 string, label string) (*store.Resume, error) {
 	filename = strings.TrimSpace(filename)
 	if filename == "" {
@@ -125,24 +123,18 @@ func (d *DataService) SetActiveResume(id int64) error { return d.store.SetActive
 
 func (d *DataService) DeleteResume(id int64) error { return d.store.DeleteResume(id) }
 
-// ---- 简历模板：结构化内容 + PDF 导出 ----
-
-// ResumeTemplates 返回全部简历模板（最近编辑在前）。
 func (d *DataService) ResumeTemplates() ([]store.ResumeTemplate, error) {
 	return d.store.ListResumeTemplates()
 }
 
-// SaveResumeTemplate 新建或更新简历模板。
 func (d *DataService) SaveResumeTemplate(tpl store.ResumeTemplate) (*store.ResumeTemplate, error) {
 	return d.store.SaveResumeTemplate(tpl)
 }
 
-// DeleteResumeTemplate 删除简历模板。
 func (d *DataService) DeleteResumeTemplate(id int64) error {
 	return d.store.DeleteResumeTemplate(id)
 }
 
-// SaveResumeVersion 把编辑器里的结构化内容存为一版新简历，并设为当前使用。
 func (d *DataService) SaveResumeVersion(doc store.TemplateDoc) (*store.Resume, error) {
 	if !doc.HasContent() {
 		return nil, errors.New("简历内容为空，无法保存")
@@ -157,7 +149,6 @@ func (d *DataService) SaveResumeVersion(doc store.TemplateDoc) (*store.Resume, e
 	return saved, nil
 }
 
-// ExportResumePDF 把模板内容渲染为 A4 PDF 写入「下载」目录，返回完整路径。
 func (d *DataService) ExportResumePDF(doc store.TemplateDoc) (string, error) {
 	raw, err := resume.ExportPDF(doc)
 	if err != nil {
@@ -178,7 +169,6 @@ func (d *DataService) ExportResumePDF(doc store.TemplateDoc) (string, error) {
 	return path, nil
 }
 
-// OpenPath 用系统默认程序打开导出好的文件。
 func (d *DataService) OpenPath(path string) error {
 	clean := filepath.Clean(strings.TrimSpace(path))
 	if clean == "" || clean == "." {
@@ -202,7 +192,6 @@ func downloadsDir() (string, error) {
 	return dir, nil
 }
 
-// sanitizeFileName 去掉文件名里不适合落盘的字符，保留中文与常见符号。
 func sanitizeFileName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -215,8 +204,6 @@ func sanitizeFileName(name string) string {
 	}
 	return out
 }
-
-// ---- 求职进度：阶段、备注、保留与投递漏斗 ----
 
 func (d *DataService) UpdateJobStage(jobID, stage string) error {
 	return d.store.UpdateJobStage(jobID, stage, 0)
@@ -268,7 +255,6 @@ func replyFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Co
 	}
 }
 
-// UpdateAPI 是给前端的更新接口
 type UpdateAPI struct {
 	service   *update.Service
 	providers *appcfg.ProviderStore
@@ -304,7 +290,6 @@ func (u *UpdateAPI) State() string {
 	return u.service.State()
 }
 
-// ChatAPI 是给前端的聊天接口，只暴露需要的方法
 type ChatAPI struct {
 	service *chat.Service
 }
@@ -357,12 +342,10 @@ func (c *ChatAPI) OpenDir(path string) error { return c.service.OpenDir(path) }
 
 func (c *ChatAPI) RestartAgent() error { return c.service.Restart() }
 
-// GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
 func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
 	return d.GenerateGreetingWithOptions(job, greet.Options{})
 }
 
-// GenerateGreetingWithOptions 给窗口用的带偏好选项的打招呼语生成方法
 func (d *DataService) GenerateGreetingWithOptions(job store.Job, opts greet.Options) (greet.Result, error) {
 	return greet.GenerateWithOptions(context.Background(), d.store, d.providers, greet.Brief{
 		JobID:       job.ID,
@@ -374,7 +357,6 @@ func (d *DataService) GenerateGreetingWithOptions(job store.Job, opts greet.Opti
 	}, opts)
 }
 
-// Catalog 返回内置的平台目录（来自 models.dev 快照）
 func (d *DataService) Catalog() map[string]any {
 	return map[string]any{"syncedAt": llm.CatalogSyncedAt(), "providers": llm.Presets()}
 }
@@ -402,12 +384,10 @@ func (d *DataService) DeleteProvider(id string) error {
 	return nil
 }
 
-// FetchModels 用平台自己的协议现拉模型列表
 func (d *DataService) FetchModels(kind, baseURL, apiKey string) ([]string, error) {
 	return llm.FetchModels(context.Background(), kind, baseURL, apiKey)
 }
 
-// Connection 给前端展示扩展该怎么配
 func (d *DataService) Connection() map[string]string {
 	return map[string]string{
 		"baseUrl": "http://127.0.0.1:" + strconv.Itoa(d.cfg.Port),
@@ -440,7 +420,6 @@ func main() {
 
 	var appRef atomic.Pointer[application.App]
 
-	// 扩展用的本机 API：和窗口共用同一个 store
 	srv := &http.Server{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
 		Handler: api.New(st, providers, greetFunc(st, providers),
@@ -594,7 +573,6 @@ func main() {
 	_ = srv.Shutdown(ctx)
 }
 
-// bundledRuntimeDir 找随 app 打包的运行时：优先环境变量，其次 exe 同级/上一级
 func bundledRuntimeDir() string {
 	if dir := os.Getenv("JOBDESK_RUNTIME_DIR"); dir != "" {
 		return dir
@@ -625,7 +603,6 @@ func runtimeDir(appData, bundled string) string {
 	return bundled
 }
 
-// ensureRuntime 首次启动把 bundle 里的运行时复制到 app data，供增量更新复用
 func ensureRuntime(appData, bundled string) error {
 	installed := filepath.Join(appData, "runtime")
 	if _, err := os.Stat(filepath.Join(installed, ".ready")); err == nil {
@@ -692,7 +669,6 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// runUpdateLoop 按用户设置定时检查；开了自动下载就直接装并重启。
 func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
 	if service == nil {
 		return

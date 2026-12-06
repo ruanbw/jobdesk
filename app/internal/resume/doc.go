@@ -38,7 +38,6 @@ func DocToResume(doc store.TemplateDoc) store.Resume {
 	}
 }
 
-// SectionText 把一个分区拍平成纯文本（字段按「标签：值」逐行，条目按标题 / 时间 / 要点逐行）。
 func SectionText(sec store.TemplateSection) string {
 	switch sec.Kind {
 	case store.TemplateKindFields:
@@ -82,7 +81,6 @@ func SectionText(sec store.TemplateSection) string {
 	}
 }
 
-// DocToPlainText 生成整份简历的纯文本，用于复制全文与 AI 上下文。
 func DocToPlainText(doc store.TemplateDoc) string {
 	parts := make([]string, 0, len(doc.Sections)+2)
 	contact := make([]string, 0, 3)

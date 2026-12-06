@@ -35,7 +35,6 @@ function formatTime(ts?: number) {
   return new Date(ts).toLocaleString()
 }
 
-/** 岗位求职进度：阶段切换、保留、备注与阶段时间线。 */
 export default function JobProgress({
   job,
   onJobUpdated,

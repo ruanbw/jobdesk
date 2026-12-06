@@ -14,13 +14,11 @@ const (
 	TemplateKindText    = "text"
 )
 
-// TemplateField 是「求职期望」这类标签 + 取值的分区条目。
 type TemplateField struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
 }
 
-// TemplateEntry 是一段经历条目的结构化表示（一条工作 / 项目 / 教育经历）。
 type TemplateEntry struct {
 	Title    string   `json:"title"`
 	Subtitle string   `json:"subtitle"`
@@ -28,7 +26,6 @@ type TemplateEntry struct {
 	Bullets  []string `json:"bullets"`
 }
 
-// TemplateSection 是简历模板中的一个分区；Kind 决定编辑器与 PDF 的呈现方式。
 type TemplateSection struct {
 	Key     string          `json:"key"`
 	Label   string          `json:"label"`
@@ -39,7 +36,6 @@ type TemplateSection struct {
 	Text    string          `json:"text"`
 }
 
-// TemplateDoc 是一份可编辑、可导出 PDF 的结构化简历内容。
 type TemplateDoc struct {
 	Name     string            `json:"name"`
 	Phone    string            `json:"phone"`
@@ -48,7 +44,6 @@ type TemplateDoc struct {
 	Sections []TemplateSection `json:"sections"`
 }
 
-// ResumeTemplate 是可复用的简历模板：标题 + 结构化内容。
 type ResumeTemplate struct {
 	ID        int64       `json:"id"`
 	Title     string      `json:"title"`
@@ -137,7 +132,6 @@ func normalizeTags(in []string) []string {
 	return out
 }
 
-// HasContent 判断模板内容是否为空（决定是否还允许导出）。
 func (d TemplateDoc) HasContent() bool {
 	if d.Name != "" || d.Label != "" {
 		return true
@@ -165,7 +159,6 @@ func recordToTemplate(rec resumeTemplateRecord) ResumeTemplate {
 	}
 }
 
-// ListResumeTemplates 按最近编辑时间倒序返回全部模板。
 func (s *Store) ListResumeTemplates() ([]ResumeTemplate, error) {
 	var recs []resumeTemplateRecord
 	if err := s.db.Order("updated_at DESC, id DESC").Find(&recs).Error; err != nil {
@@ -178,7 +171,6 @@ func (s *Store) ListResumeTemplates() ([]ResumeTemplate, error) {
 	return out, nil
 }
 
-// SaveResumeTemplate 新建（ID 为空）或更新模板，返回落库后的完整记录。
 func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) {
 	title := strings.TrimSpace(tpl.Title)
 	tpl.Doc.Normalize()
@@ -227,7 +219,6 @@ func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) 
 	return &saved, nil
 }
 
-// DeleteResumeTemplate 删除指定模板。
 func (s *Store) DeleteResumeTemplate(id int64) error {
 	if id <= 0 {
 		return errors.New("无效的模板 ID")

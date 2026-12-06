@@ -121,7 +121,6 @@ export default function JobsView({
   const [copiedId, setCopiedId] = useState('')
   const [copyError, setCopyError] = useState('')
 
-  // 打招呼语偏好与按岗位缓存的多版本结果
   const [tone, setTone] = useState<GreetTone>('')
   const [multiVariant, setMultiVariant] = useState(false)
   const [variantTouched, setVariantTouched] = useState(false)

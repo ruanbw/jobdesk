@@ -194,7 +194,6 @@ func TestFindAssertionsFlagsClaims(t *testing.T) {
 		t.Errorf("期望抓到 2 个，得到 %v", got)
 	}
 
-	// 词边界校验：Go 不应误匹配 MongoDB，Qt 不应误匹配 MQTT
 	boundaryGaps := []string{"无 Go 开发经验", "无 Qt 框架经验"}
 	if got := FindAssertions("我熟悉 MongoDB 和 MQTT 协议开发", boundaryGaps); len(got) != 0 {
 		t.Errorf("子串误判: %v", got)
@@ -202,7 +201,6 @@ func TestFindAssertionsFlagsClaims(t *testing.T) {
 }
 
 func TestEnforceRewritesOnce(t *testing.T) {
-	// enforce 只负责「重写那一发」，所以服务端收到的就是改写请求，直接返回诚实版本
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -246,14 +244,12 @@ func TestResolveGreetPrefsOptions(t *testing.T) {
 		DefaultVariants: 3,
 	}
 
-	// 零值选项全部回退到持久化偏好
 	got := ResolveOptions(Options{}, prefs)
 	if got.Tone != "story" || got.MaxChars != 180 || got.ExtraNote != prefs.ExtraNote ||
 		got.CustomPrompt != prefs.CustomPrompt || got.Variants != 3 {
 		t.Fatalf("fallback resolved = %+v", got)
 	}
 
-	// 显式传参覆盖偏好，且做上下界归一化
 	overridden := ResolveOptions(Options{
 		Tone:         "concise",
 		MaxChars:     40, // clamp to 60
@@ -267,7 +263,6 @@ func TestResolveGreetPrefsOptions(t *testing.T) {
 		t.Fatalf("overridden resolved = %+v", overridden)
 	}
 
-	// 非法语气回退到偏好语气
 	invalidTone := ResolveOptions(Options{Tone: "unknown", MaxChars: 999}, prefs)
 	if invalidTone.Tone != "story" || invalidTone.MaxChars != 240 {
 		t.Fatalf("invalid tone / upper clamp = %+v", invalidTone)
@@ -332,7 +327,6 @@ func TestBuildGreetSystemPromptLowMatchAndVariants(t *testing.T) {
 }
 
 func TestParseVariantsJSONAndFallbacks(t *testing.T) {
-	// 1. 严格 JSON
 	strict := `{"variants":["看到贵司 Go 后端岗，我有 4 年高并发经验。","此前主导订单重构将 P99 降了 60%，想了解贵司核心挑战。","关注到贵司在做金融交易系统，方便聊聊团队当前方向吗？"]}`
 	got, err := parseVariants(strict, 3)
 	if err != nil {
@@ -342,7 +336,6 @@ func TestParseVariantsJSONAndFallbacks(t *testing.T) {
 		t.Fatalf("unexpected strict variants: %#v", got)
 	}
 
-	// 2. Markdown 代码块 + 前后说明 + 去重 + 截断
 	fenced := "好的，以下是三个角度：\n```json\n{\"variants\":[\"版本1：「打招呼语：版本一正文。」\",\"版本一正文。\",\"版本2：版本二正文。\",\"版本3：版本三正文。\",\"版本4：超出上限\"]}\n```\n祝求职顺利！"
 	got, err = parseVariants(fenced, 3)
 	if err != nil {
@@ -352,7 +345,6 @@ func TestParseVariantsJSONAndFallbacks(t *testing.T) {
 		t.Fatalf("unexpected fenced variants: %#v", got)
 	}
 
-	// 3. 直接数组 JSON
 	bareArr := `["角度1（技术栈）：技术栈切入内容。","角度2（成果）：成果切入内容。"]`
 	got, err = parseVariants(bareArr, 3)
 	if err != nil {
@@ -362,7 +354,6 @@ func TestParseVariantsJSONAndFallbacks(t *testing.T) {
 		t.Fatalf("unexpected array variants: %#v", got)
 	}
 
-	// 4. 非 JSON 列表回退
 	lines := "1. 第一条打招呼语。\n2. 第二条打招呼语。\n3. 第三条打招呼语。"
 	got, err = parseVariants(lines, 2)
 	if err != nil {
@@ -372,7 +363,6 @@ func TestParseVariantsJSONAndFallbacks(t *testing.T) {
 		t.Fatalf("unexpected fallback variants: %#v", got)
 	}
 
-	// 5. 空内容应报错
 	if _, err := parseVariants("   ", 3); err == nil {
 		t.Fatal("empty raw should fail")
 	}
@@ -394,13 +384,10 @@ func TestGenerateGreetPersistsMatchAndGreeting(t *testing.T) {
 		var content string
 		switch callNum {
 		case 1:
-			// Assess 响应
 			content = `{"level":"high","gaps":["缺 K8s 经验"],"transferable":["高并发治理","性能调优"]}`
 		case 2:
-			// 单版本生成响应
 			content = "看到贵司在招 Go 架构师，我有 5 年高并发与性能调优实战经验，方便聊聊团队当前核心挑战吗？"
 		case 3:
-			// 多版本生成响应（Assess 命中缓存，直接走生成）
 			content = `{"variants":["版本一：我有 5 年高并发架构经验，想了解贵司核心方向。","版本二：此前主导系统 P99 降幅 60%，方便聊聊技术难点吗？"]}`
 		default:
 			content = "默认回复"
@@ -452,7 +439,6 @@ func TestGenerateGreetPersistsMatchAndGreeting(t *testing.T) {
 		Description: "负责高并发分布式网关研发",
 	}
 
-	// 1. 单版本生成自动落库
 	res, err := GenerateWithOptions(context.Background(), st, providers, brief, Options{Variants: 1})
 	if err != nil {
 		t.Fatalf("GenerateWithOptions single: %v", err)
@@ -470,7 +456,6 @@ func TestGenerateGreetPersistsMatchAndGreeting(t *testing.T) {
 		t.Fatalf("job not persisted properly after single generate: %+v", saved)
 	}
 
-	// 2. 多版本生成也应将首选版本落库
 	resMulti, err := GenerateWithOptions(context.Background(), st, providers, brief, Options{Variants: 2})
 	if err != nil {
 		t.Fatalf("GenerateWithOptions multi: %v", err)

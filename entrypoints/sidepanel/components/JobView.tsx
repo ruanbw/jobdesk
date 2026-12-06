@@ -47,7 +47,6 @@ interface Props {
   savedJob?: Job | null
   onRefresh: () => void
   onGenerated?: () => void
-  /** app 里是否已有可用的模型（没有就禁用生成） */
   modelReady: boolean
 }
 
@@ -94,7 +93,6 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
     }
   }, [])
 
-  // 切换岗位时重置状态；历史记录异步加载完成时自动回显上次已落库的匹配度与打招呼语
   useEffect(() => {
     const urlChanged = lastJobUrlRef.current !== job.url
     if (urlChanged) {
@@ -199,7 +197,6 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
     }
   }
 
-  /** 把生成结果填进页面上打开的沟通窗口 */
   const fillIntoChat = async () => {
     if (!activeGreeting) return
     setError('')

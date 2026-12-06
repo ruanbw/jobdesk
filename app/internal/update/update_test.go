@@ -1,6 +1,7 @@
 package update
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -11,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -26,13 +29,17 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	if err := os.WriteFile(artifact, payload, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	runtimeZip := filepath.Join(dir, "runtime_0.2.0_darwin_arm64.zip")
+	if err := os.WriteFile(runtimeZip, []byte("fake runtime"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	raw, err := BuildManifest(ManifestOptions{
-		Version:        "0.2.0",
-		Notes:          "测试",
-		BaseURL:        "https://example.test/download",
-		RuntimeVersion: "bun1.4.5+pi1.8.0",
-		Mirrors:        []string{"https://ghfast.top/"},
+		Version:          "0.2.0",
+		Notes:            "测试",
+		BaseURL:          "https://example.test/download",
+		RuntimeVersion:   "bun1.4.5+pi1.8.0",
+		RuntimeArtifacts: []Artifact{{Platform: "darwin", Arch: "arm64", File: runtimeZip}},
 	}, []Artifact{
 		{Platform: "darwin", Arch: "amd64", File: artifact},
 		{Platform: "windows", Arch: "amd64", File: artifact},
@@ -48,8 +55,13 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	if parsed.Version != "0.2.0" || len(parsed.Artifacts) != 2 {
 		t.Fatalf("清单结构不对: %+v", parsed)
 	}
-	if parsed.RuntimeVersion != "bun1.4.5+pi1.8.0" {
-		t.Errorf("runtimeVersion = %q", parsed.RuntimeVersion)
+
+	// 运行时段：版本标识 + 每平台每架构一份，与应用产物同一套签名
+	if parsed.Runtime == nil || parsed.Runtime.Version != "bun1.4.5+pi1.8.0" {
+		t.Fatalf("运行时段不对: %+v", parsed.Runtime)
+	}
+	if len(parsed.Runtime.Artifacts) != 1 || parsed.Runtime.Artifacts[0].Arch != "arm64" {
+		t.Fatalf("运行时产物不对: %+v", parsed.Runtime.Artifacts)
 	}
 
 	art := parsed.Artifacts[0]
@@ -58,9 +70,6 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	}
 	if art.Size != int64(len(payload)) {
 		t.Errorf("size = %d", art.Size)
-	}
-	if len(art.Mirrors) != 1 || art.Mirrors[0] != "https://ghfast.top/" {
-		t.Errorf("mirrors = %v", art.Mirrors)
 	}
 	if parsed.Artifacts[1].Platform != "windows" {
 		t.Errorf("Windows 产物没进清单: %+v", parsed.Artifacts[1])
@@ -139,5 +148,321 @@ func TestCheckAgainstManifest(t *testing.T) {
 	}
 	if same.Available {
 		t.Errorf("同版本不该提示更新: %+v", same)
+	}
+}
+
+// ── 以下为运行时代码的测试，原 internal/update/runtime_test.go ──
+
+// bunName 是运行时里 bun 可执行文件的名字（与 runtime.go 的约定一致）。
+func bunName() string {
+	if runtime.GOOS == "windows" {
+		return "bun.exe"
+	}
+	return "bun"
+}
+
+// makeRuntimeZip 造一份 runtime/<bun> + runtime/pi/package.json 的 zip。
+func makeRuntimeZip(t *testing.T, dir, bunContent string, extra map[string]string) string {
+	t.Helper()
+	p := filepath.Join(dir, "runtime.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	add := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("runtime/"+bunName(), bunContent)
+	add("runtime/pi/package.json", `{"version":"1.8.0"}`)
+	for name, body := range extra {
+		add(name, body)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// runtimeManifest 生成一份只含 runtime 段的清单，并对 digest 签名。
+func runtimeManifest(t *testing.T, version, url, file string, key ed25519.PrivateKey) []byte {
+	t.Helper()
+	size, digest, err := hashFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := manifest{
+		SchemaVersion: 1,
+		Version:       "0.2.0",
+		Runtime: &manifestRuntime{
+			Version: version,
+			Artifacts: []manifestArtifact{{
+				URL:           url,
+				Filename:      filepath.Base(file),
+				Filetype:      "zip",
+				Size:          size,
+				Platform:      runtime.GOOS,
+				Arch:          runtime.GOARCH,
+				DigestAlgo:    "sha256",
+				Digest:        base64.StdEncoding.EncodeToString(digest[:]),
+				SignatureAlgo: "ed25519",
+				Signature:     base64.StdEncoding.EncodeToString(ed25519.Sign(key, digest[:])),
+			}},
+		},
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// seedRuntime 造一个“已装好”的运行时目录。
+func seedRuntime(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "runtime")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, bunName()), []byte("old bun"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, runtimeVersionFile), []byte("bun0.0.1+pi0.0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestEnsureRuntimeSkipsSameVersion(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := seedRuntime(t)
+	const version = "bun1.4.5+pi1.8.0"
+	if err := os.WriteFile(filepath.Join(dir, runtimeVersionFile), []byte(version+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	downloads := 0
+	archive := makeRuntimeZip(t, t.TempDir(), "same bun", nil)
+	var base string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/runtime.zip") {
+			downloads++
+		}
+		w.Write(runtimeManifest(t, version, base+"/runtime.zip", archive, priv))
+	}))
+	defer server.Close()
+	base = server.URL
+
+	got, err := EnsureRuntime(context.Background(), server.URL, pub, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != version {
+		t.Errorf("返回版本 = %q，想要 %q", got, version)
+	}
+	if downloads != 0 {
+		t.Errorf("版本一致时不该下载，实际下载了 %d 次", downloads)
+	}
+}
+
+func TestEnsureRuntimeInstalls(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := seedRuntime(t)
+	const version = "bun1.4.5+pi1.8.0"
+
+	archive := makeRuntimeZip(t, t.TempDir(), "new bun", nil)
+	var base string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/latest.json"):
+			w.Write(runtimeManifest(t, version, base+"/runtime.zip", archive, priv))
+		case strings.HasSuffix(r.URL.Path, "/runtime.zip"):
+			http.ServeFile(w, r, archive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	base = server.URL
+
+	got, err := EnsureRuntime(context.Background(), server.URL+"/latest.json", pub, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != version {
+		t.Errorf("版本 = %q，想要 %q", got, version)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, bunName()))
+	if err != nil {
+		t.Fatalf("新运行时里没有 bun: %v", err)
+	}
+	if string(raw) != "new bun" {
+		t.Errorf("bun 内容 = %q，想要 new bun", raw)
+	}
+	if v := RuntimeVersionIn(dir); v != version {
+		t.Errorf("VERSION = %q，想要 %q", v, version)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pi", "package.json")); err != nil {
+		t.Errorf("pi 没解出来: %v", err)
+	}
+	// 临时目录不应残留
+	if _, err := os.Stat(dir + ".old"); !os.IsNotExist(err) {
+		t.Error("旧的运行时目录应当被清掉")
+	}
+}
+
+func TestEnsureRuntimeRejectsBadDigest(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := seedRuntime(t)
+
+	archive := makeRuntimeZip(t, t.TempDir(), "new bun", nil)
+	var base string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/latest.json"):
+			// 清单按“另一个文件”签的摘要：与下载到的字节不符
+			other := makeRuntimeZip(t, t.TempDir(), "something else", nil)
+			w.Write(runtimeManifest(t, "bun9.9.9+pi9.9.9", base+"/runtime.zip", other, priv))
+		case strings.HasSuffix(r.URL.Path, "/runtime.zip"):
+			http.ServeFile(w, r, archive)
+		}
+	}))
+	defer server.Close()
+	base = server.URL
+
+	if _, err := EnsureRuntime(context.Background(), server.URL+"/latest.json", pub, dir); err == nil {
+		t.Fatal("摘要不符时应当报错")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, bunName()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "old bun" {
+		t.Errorf("失败后不该动旧运行时，得到 %q", raw)
+	}
+}
+
+func TestEnsureRuntimeRejectsBadSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := seedRuntime(t)
+
+	archive := makeRuntimeZip(t, t.TempDir(), "new bun", nil)
+	var base string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/latest.json"):
+			raw := runtimeManifest(t, "bun1.4.5+pi1.8.0", base+"/runtime.zip", archive, priv)
+			var doc manifest
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			// 换掉签名（长度合法但不是这把钥匙签的）
+			doc.Runtime.Artifacts[0].Signature = base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+			out, _ := json.Marshal(doc)
+			w.Write(out)
+		case strings.HasSuffix(r.URL.Path, "/runtime.zip"):
+			http.ServeFile(w, r, archive)
+		}
+	}))
+	defer server.Close()
+	base = server.URL
+
+	if _, err := EnsureRuntime(context.Background(), server.URL+"/latest.json", pub, dir); err == nil {
+		t.Fatal("签名无效时应当报错")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, bunName())); string(raw) != "old bun" {
+		t.Error("失败后不该动旧运行时")
+	}
+}
+
+func TestUnzipRuntimeRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	archive := makeRuntimeZip(t, dir, "bun", map[string]string{"runtime/../evil.txt": "x"})
+	if err := unzipRuntime(archive, filepath.Join(dir, "out")); err == nil {
+		t.Fatal("越界路径应当被拒绝")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil.txt")); !os.IsNotExist(err) {
+		t.Error("越界文件被写出来了")
+	}
+}
+
+func TestEnsureRuntimeNeedsInstalledRuntime(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 目录里没有 bun：内置那份还没复制过来，交给 ensureRuntime，不在这里下载
+	dir := filepath.Join(t.TempDir(), "runtime")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := EnsureRuntime(context.Background(), "https://example.test/latest.json", pub, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("没有已装运行时时应当什么都不做，得到 %q", got)
+	}
+}
+
+func TestRuntimeVersionIn(t *testing.T) {
+	dir := t.TempDir()
+	if v := RuntimeVersionIn(dir); v != "" {
+		t.Errorf("没有文件时应当返回空，得到 %q", v)
+	}
+	if err := os.WriteFile(filepath.Join(dir, runtimeVersionFile), []byte(" bun1.0.0+pi1.0.0 \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if v := RuntimeVersionIn(dir); v != "bun1.0.0+pi1.0.0" {
+		t.Errorf("版本 = %q", v)
+	}
+}
+
+func TestVerifyArtifact(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("runtime bytes")
+	sum := sha256.Sum256(body)
+	a := manifestArtifact{
+		DigestAlgo:    "sha256",
+		Digest:        base64.StdEncoding.EncodeToString(sum[:]),
+		SignatureAlgo: "ed25519",
+		Signature:     base64.StdEncoding.EncodeToString(ed25519.Sign(priv, sum[:])),
+	}
+	if err := verifyArtifact(a, sum, pub); err != nil {
+		t.Fatalf("合法摘要+签名应当通过: %v", err)
+	}
+	other := sha256.Sum256([]byte("other"))
+	if err := verifyArtifact(a, other, pub); err == nil {
+		t.Error("摘要不符应当失败")
+	}
+	bad := a
+	bad.SignatureAlgo = "rsa"
+	if err := verifyArtifact(bad, sum, pub); err == nil {
+		t.Error("不认识的签名算法应当失败")
 	}
 }

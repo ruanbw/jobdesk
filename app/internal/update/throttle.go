@@ -21,7 +21,8 @@ import (
 	"jobdesk/internal/atomicfile"
 	"jobdesk/internal/config"
 
-	"golang.org/x/mod/semver")
+	"golang.org/x/mod/semver"
+)
 
 // FetchEvery 是两次"没人点击的自动下载"之间的最短间隔。
 const FetchEvery = 24 * time.Hour

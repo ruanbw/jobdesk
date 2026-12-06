@@ -35,9 +35,7 @@ func main() {
 	notes := flag.String("notes", "", "更新说明")
 	baseURL := flag.String("base-url", "", "产物下载地址前缀")
 	out := flag.String("out", "latest.json", "清单输出路径")
-	runtimeVersion := flag.String("runtime-version", "", "内置运行时标识（bun+pi），可选")
-	var mirrors stringList
-	flag.Var(&mirrors, "mirror", "下载镜像前缀（如 https://ghfast.top/），可重复；镜像只搬字节，可信性靠 digest/签名")
+	runtimeVersion := flag.String("runtime-version", "", "内置运行时标识（bun+pi），有运行时产物时必填")
 	flag.Parse()
 
 	if *genkey != "" {
@@ -49,7 +47,7 @@ func main() {
 	}
 
 	if *keyPath == "" || *version == "" || flag.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, "用法: sign-release -key <pem> -version <ver> [-base-url URL] [-notes 文本] [-runtime-version 文本] [-mirror 前缀]... -out latest.json platform/arch/file...")
+		fmt.Fprintln(os.Stderr, "用法: sign-release -key <pem> -version <ver> [-base-url URL] [-notes 文本] [-runtime-version 文本] -out latest.json platform/arch/file... [runtime/platform/arch/file...]")
 		os.Exit(2)
 	}
 
@@ -59,8 +57,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	artifacts := make([]update.Artifact, 0, flag.NArg())
+	var artifacts, runtimeArtifacts []update.Artifact
 	for _, arg := range flag.Args() {
+		// runtime 产物写成 runtime/<platform>/<arch>/<file>：
+		// 与应用包同一套字段，但另立一段（更新包只换程序，运行时靠它自己拉）
+		if rest, ok := strings.CutPrefix(arg, "runtime/"); ok {
+			parts := strings.SplitN(rest, "/", 3)
+			if len(parts) != 3 {
+				fmt.Fprintf(os.Stderr, "运行时产物应为 runtime/platform/arch/file，收到 %q\n", arg)
+				os.Exit(2)
+			}
+			runtimeArtifacts = append(runtimeArtifacts, update.Artifact{Platform: parts[0], Arch: parts[1], File: parts[2]})
+			continue
+		}
 		parts := strings.SplitN(arg, "/", 3)
 		if len(parts) != 3 {
 			fmt.Fprintf(os.Stderr, "产物参数应为 platform/arch/file，收到 %q\n", arg)
@@ -68,13 +77,17 @@ func main() {
 		}
 		artifacts = append(artifacts, update.Artifact{Platform: parts[0], Arch: parts[1], File: parts[2]})
 	}
+	if len(runtimeArtifacts) > 0 && *runtimeVersion == "" {
+		fmt.Fprintln(os.Stderr, "给了运行时产物却没给 -runtime-version：客户端靠它判断要不要重装运行时")
+		os.Exit(2)
+	}
 
 	manifest, err := update.BuildManifest(update.ManifestOptions{
-		Version:        *version,
-		Notes:          *notes,
-		BaseURL:        *baseURL,
-		RuntimeVersion: *runtimeVersion,
-		Mirrors:        mirrors,
+		Version:          *version,
+		Notes:            *notes,
+		BaseURL:          *baseURL,
+		RuntimeVersion:   *runtimeVersion,
+		RuntimeArtifacts: runtimeArtifacts,
 	}, artifacts, key)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "生成清单失败:", err)
@@ -84,10 +97,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "写入清单失败:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("已写入 %s（%d 个产物）\n", *out, len(artifacts))
+	fmt.Printf("已写入 %s（%d 个产物，%d 个运行时）\n", *out, len(artifacts), len(runtimeArtifacts))
 }
 
-// stringList 是可重复的字符串 flag（-mirror a -mirror b）。
+// stringList 是可重复的字符串 flag（-runtime-version 之外的扩展位）。
 type stringList []string
 
 func (s *stringList) String() string { return strings.Join(*s, ",") }

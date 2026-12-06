@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -570,6 +571,7 @@ func main() {
 	}
 
 	go runUpdateLoop(loopCtx, updateService, providers, chatService, app)
+	go keepRuntimeCurrent(loopCtx, filepath.Join(cfg.Dir, "runtime"))
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "JobDesk · 求职台",
@@ -860,6 +862,42 @@ func restartWhenIdle(ctx context.Context, service *update.Service, chatSvc *chat
 			return
 		}
 	}
+}
+
+// updatePublicKeyBytes 是编译期注入的 ed25519 公钥；没有或格式不对时返回 nil。
+func updatePublicKeyBytes() ed25519.PublicKey {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(updatePublicKey))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil
+	}
+	return ed25519.PublicKey(raw)
+}
+
+// keepRuntimeCurrent 在后台把内置运行时（bun + pi）升到清单声明的版本。
+//
+// 应用更新包不带 runtime：Windows 的更新包只能是单个 exe（Wails 只认唯一顶层
+// 条目），macOS 的 thin 包也不含 runtime。所以 bun/pi 升级只能由应用自己拉一次。
+// 失败只记日志：聊天继续用旧运行时，不影响启动。
+func keepRuntimeCurrent(ctx context.Context, dir string) {
+	key := updatePublicKeyBytes()
+	if len(key) == 0 {
+		return // 没有公钥的构建不装任何东西（与 UpdateAPI.Install 同一口径）
+	}
+	// 别和首屏抢带宽
+	if !sleepContext(ctx, 30*time.Second) {
+		return
+	}
+	old := update.RuntimeVersionIn(dir)
+	version, err := update.EnsureRuntime(ctx, updateManifest, key, dir)
+	if err != nil {
+		log.Printf("更新运行时失败（继续用 %q）: %v", old, err)
+		return
+	}
+	if version == "" || version == old {
+		return
+	}
+	// 已有的 pi 子进程继续跑旧的 bun，新会话用新的
+	log.Printf("运行时已更新到 %s（新会话生效）", version)
 }
 
 func sleepContext(ctx context.Context, d time.Duration) bool {

@@ -76,13 +76,22 @@ VERSION=0.0.0-smoke ./scripts/build-win.sh      # 不签名、只验证能打包
 
 ## 4. 运行时版本（bun + pi）
 
-- `runtime/pi` 是平台无关的 JS 包，`runtime/bun*` 每平台、每架构各一份。
-- 首次启动时 `ensureRuntime` 把内置 runtime 复制到 `~/.jobdesk/runtime`，
-  用 `.ready` 里的标记判断是否需要刷新；标记 = `版本|bun 大小|pi 版本`。
-- thin 更新包不含 runtime，所以**只要 bun/pi 变了，就必须把它随一个 full 包发出去**，
-  并且版本号要往前走——老用户这次拿到的是 thin，runtime 不会变。
-- 清单里的 `runtimeVersion`（`bun1.4.5+pi1.8.0`）就是给客户端做这个判断用的字段。
-  目前客户端还不消费它（见 §6），发布时已经写入，避免以后改口径。
+运行时**独立于应用包下发**。原因：Windows 的更新包必须是单个可执行文件（Wails 只把
+zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime——把 bun/pi 跟着应用包
+走，已经装过的用户永远拿不到新的。
+
+机制：
+
+- `fetch-runtime.sh` 在 `runtime/VERSION` 写一行 `bun<ver>+pi<ver>`；
+- `release.sh` 把每个平台/架构的运行时打成 `runtime_<v>_<os>_<arch>.zip`（内含 `runtime/`
+  目录），并把版本标识写进清单的 `runtime` 段；
+- 应用启动 30 秒后在后台调 `update.EnsureRuntime`：比对 `<配置目录>/runtime/VERSION`
+  与清单，不同就下载 → 验 sha256 + ed25519 → 解包到临时目录 → 整目录替换。
+  失败只记日志，聊天继续用旧运行时；成功后新会话用新 bun（已在跑的子进程不受影响）。
+
+所以**升级 bun/pi 不需要发 full 包**，也不用动应用版本号以外的东西：
+改 `BUN_VERSION`/`PI_VERSION` → `fetch-runtime.sh` → `release.sh` 就会把新的 runtime zip
+和新的 `runtime.version` 一起发出去。
 
 ## 5. 更新清单（`updates/latest.json`）
 
@@ -92,7 +101,6 @@ VERSION=0.0.0-smoke ./scripts/build-win.sh      # 不签名、只验证能打包
   "version": "0.2.0",
   "notes": "…",
   "publishedAt": "2026-12-07T02:00:00Z",
-  "runtimeVersion": "bun1.4.5+pi1.8.0",
   "artifacts": [
     {
       "url": "https://github.com/ruanbw/jobdesk/releases/download/v0.2.0/jobdesk_0.2.0_windows_amd64.zip",
@@ -104,18 +112,34 @@ VERSION=0.0.0-smoke ./scripts/build-win.sh      # 不签名、只验证能打包
       "digestAlgo": "sha256",
       "digest": "…",
       "signatureAlgo": "ed25519",
-      "signature": "…",
-      "mirrors": ["https://ghfast.top/"]
+      "signature": "…"
     }
-  ]
+  ],
+  "runtime": {
+    "version": "bun1.4.5+pi1.8.0",
+    "artifacts": [
+      {
+        "url": "https://github.com/ruanbw/jobdesk/releases/download/v0.2.0/runtime_0.2.0_windows_amd64.zip",
+        "filename": "runtime_0.2.0_windows_amd64.zip",
+        "filetype": "zip",
+        "size": 90211328,
+        "platform": "windows",
+        "arch": "amd64",
+        "digestAlgo": "sha256",
+        "digest": "…",
+        "signatureAlgo": "ed25519",
+        "signature": "…"
+      }
+    ]
+  }
 }
 ```
 
 - 客户端按 `platform` + `arch` 选条目；`arch` 用 Go 的 `GOARCH`（`amd64`/`arm64`）。
 - 签名对象是 **sha256 digest**，不是整个文件；公钥在构建时通过
   `-X main.updatePublicKey=` 注入，缺公钥的构建会**拒绝安装**（`UpdateAPI.Install`）。
-- `mirrors` 是前缀（拼在 `url` 前）。镜像不可信也没关系：digest 与签名都来自清单本身。
-  （客户端 M2 才使用这个字段。）
+- `runtime` 段可选：没有它就不做运行时更新（旧清单/旧发布都能正常解析）。
+- 下载源只有 GitHub（`releases/download`）；不设镜像，也不依赖第三方 CDN。
 
 ## 6. 自动更新的节奏（M2 已落地）
 
@@ -146,10 +170,11 @@ VERSION=0.0.0-smoke ./scripts/build-win.sh      # 不签名、只验证能打包
    可能直接拒绝运行（表现为“装完打不开”，会被记成 blocked 不再重试）。
 3. **更新后崩溃无回滚**：updater 只在换包当下验证“新版本能启动”，成功即删备份。
    新版能启动但随后崩溃（例如数据库迁移 bug）需要人工装回旧版。
-4. **feed 与产物都在 GitHub**：`raw.githubusercontent.com` 在部分网络下不可达；
-   `mirrors` 字段已经写进清单，客户端还没实现降级（M2 的下一项）。
-5. **运行时升级不自动**：`runtimeVersion` 已进清单但客户端还没消费，
-   bun/pi 升级必须靠 full 包。
+4. **下载源只有 GitHub**：`raw.githubusercontent.com`（清单）与 `releases/download`（产物）
+   在部分网络下不可达，这是有意的取舍——不设镜像，也就没有镜像可信性问题。
+5. **运行时替换不做回滚**：新运行时解包/验签失败不会动旧的那份（`swapDir` 两段改名），
+   但换上去之后新 bun 自己跑不起来（上游废包）不会自动退回——需人工删掉
+   `<配置目录>/runtime` 让下次启动从内置副本重建。
 6. **helper 模式的启动成本**：`main()` 首行已处理（`WAILS_UPDATER_HELPER`），
    但更新助手仍然是“再跑一遍同一个二进制”，启动越重、替换越慢。
 

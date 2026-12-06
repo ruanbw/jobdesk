@@ -23,10 +23,10 @@ SIGNING_KEY="${SIGNING_KEY:?需要 ed25519 私钥路径（go run ./cmd/sign-rele
 NOTES="${NOTES:-}"
 PLATFORMS="${PLATFORMS:-darwin windows}"
 ARCHS="${ARCHS:-x86_64 arm64}"
-MIRRORS="${MIRRORS:-}"
 BUN_VERSION="${BUN_VERSION:-1.4.5}"
 PI_VERSION="${PI_VERSION:-1.8.0}"
-# 清单里的运行时标识：客户端据此判断要不要为了运行时去下 full 包。
+# 清单里的运行时标识：客户端拿它与已装的 runtime/VERSION 逐字比较，
+# 不同就自己拉一次运行时（应用更新包里不带 runtime）。
 RUNTIME_VERSION="bun${BUN_VERSION}+pi${PI_VERSION}"
 
 UPDATE_PUBKEY="${UPDATE_PUBKEY:-$(cat dist/keys/signing.pub 2>/dev/null || true)}"
@@ -44,6 +44,36 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 
 MANIFEST_ARGS=""
+RUNTIME_ARGS=""
+
+# pack_runtime <os> <arch-local> <goarch>：把当前 runtime/ 打成一份独立产物。
+#
+# 为什么要单独下发：Windows 的更新包必须是单个 exe（Wails 只把 zip 里唯一的
+# 顶层条目当 payload），macOS 的 thin 包也不含 runtime。所以 bun/pi 升级如果
+# 跟着应用包走，老用户永远拿不到；改成应用启动时按清单比较版本、自己拉。
+pack_runtime() {
+  os=$1 arch=$2 goarch=$3
+  case "$os" in
+    darwin) src="runtime/bun-$arch"; name="bun" ;;
+    windows) src="runtime/bun-windows-x64.exe"; name="bun.exe" ;;
+    *) echo "不认识的运行时平台: $os"; exit 1 ;;
+  esac
+  if [ ! -f "$src" ]; then
+    echo "缺少 $src：先跑 OS=$os ARCH=$arch ./scripts/fetch-runtime.sh"
+    exit 1
+  fi
+  stage="dist/runtime-$os-$arch"
+  rm -rf "$stage"
+  mkdir -p "$stage/runtime"
+  cp "$src" "$stage/runtime/$name"
+  cp -R runtime/pi "$stage/runtime/pi"
+  printf 'bun%s+pi%s\n' "$BUN_VERSION" "$PI_VERSION" > "$stage/runtime/VERSION"
+  zipfile="$OUT/runtime_${VERSION}_${os}_${goarch}.zip"
+  (cd "$stage" && zip -q -r "$ROOT/$zipfile" runtime)
+  rm -rf "$stage"
+  RUNTIME_ARGS="$RUNTIME_ARGS runtime/$os/$goarch/$zipfile"
+  echo "    运行时包：$zipfile"
+}
 
 for PLATFORM in $PLATFORMS; do
   case "$PLATFORM" in
@@ -68,6 +98,7 @@ for PLATFORM in $PLATFORMS; do
           *) echo "不认识的 macOS 架构: $ARCH"; exit 1 ;;
         esac
         MANIFEST_ARGS="$MANIFEST_ARGS darwin/$GOARCH/$OUT/jobdesk_${VERSION}_darwin_${ARCH}.zip"
+        pack_runtime darwin "$ARCH" "$GOARCH"
       done
       ;;
     windows)
@@ -79,6 +110,7 @@ for PLATFORM in $PLATFORMS; do
       # thin：更新包，只有一个顶层条目 JobDesk.exe
       (cd dist/win && zip -q "$ROOT/$OUT/jobdesk_${VERSION}_windows_amd64.zip" JobDesk.exe)
       MANIFEST_ARGS="$MANIFEST_ARGS windows/amd64/$OUT/jobdesk_${VERSION}_windows_amd64.zip"
+      pack_runtime windows x86_64 amd64
       ;;
     *)
       echo "不认识的平台: $PLATFORM（只支持 darwin / windows）"
@@ -88,16 +120,12 @@ for PLATFORM in $PLATFORMS; do
 done
 
 echo "==> 生成更新清单"
-MIRROR_ARGS=""
-for M in $MIRRORS; do
-  MIRROR_ARGS="$MIRROR_ARGS -mirror $M"
-done
 
 # shellcheck disable=SC2086
 go run ./cmd/sign-release -key "$SIGNING_KEY" -version "$VERSION" -notes "$NOTES" \
-  -runtime-version "$RUNTIME_VERSION" $MIRROR_ARGS \
+  -runtime-version "$RUNTIME_VERSION" \
   -base-url "https://github.com/ruanbw/jobdesk/releases/download/v${VERSION}" \
-  -out "$OUT/latest.json" $MANIFEST_ARGS
+  -out "$OUT/latest.json" $MANIFEST_ARGS $RUNTIME_ARGS
 
 (cd "$OUT" && shasum -a 256 ./*.zip > checksums.txt)
 

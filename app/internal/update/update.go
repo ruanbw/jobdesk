@@ -1,6 +1,7 @@
 package update
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -15,8 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"encoding/hex"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
+	"net/http"
+	"runtime"
 )
 
 type Info struct {
@@ -221,10 +225,16 @@ type manifestArtifact struct {
 	Digest        string `json:"digest"`
 	SignatureAlgo string `json:"signatureAlgo"`
 	Signature     string `json:"signature"`
-	// Mirrors 是下载镜像前缀（如 https://ghfast.top/），拼在 url 前面；
-	// 镜像只负责搬运字节，可信性仍来自 digest/signature，所以镜像列表
-	// 可以随手加。Wails 的 endpoint provider 会忽略这个字段。
-	Mirrors []string `json:"mirrors,omitempty"`
+}
+
+// manifestRuntime 是这次发布附带的内置运行时（bun + pi）。
+//
+// 它和应用包分开下发：Windows 的更新包只能是单个 exe，macOS 的 thin 包不含 runtime，
+// 所以升级运行时只能在版本变化时由应用自己拉一次（见 runtime.go）。
+// Version 与包内的 runtime/VERSION 逐字比较（由 fetch-runtime.sh 写入）。
+type manifestRuntime struct {
+	Version   string             `json:"version"`
+	Artifacts []manifestArtifact `json:"artifacts"`
 }
 
 type manifest struct {
@@ -232,21 +242,20 @@ type manifest struct {
 	Version       string `json:"version"`
 	Notes         string `json:"notes,omitempty"`
 	PublishedAt   string `json:"publishedAt"`
-	// RuntimeVersion 标识这次发布附带的内置运行时（bun + pi）。
-	// 客户端用它判断自己 app data 里的运行时副本要不要换：
-	// 薄包（thin）不含 runtime，所以只有 "本次需要升运行时" 时才该去下 full 包。
-	// 目前客户端不消费这个字段（M2），但先落到清单里，避免两端口径不一致。
-	RuntimeVersion string             `json:"runtimeVersion,omitempty"`
-	Artifacts      []manifestArtifact `json:"artifacts"`
+
+	Artifacts []manifestArtifact `json:"artifacts"`
+	Runtime   *manifestRuntime   `json:"runtime,omitempty"`
 }
 
 // ManifestOptions 是 BuildManifest 的元信息。
 type ManifestOptions struct {
-	Version        string
-	Notes          string
-	BaseURL        string   // 产物下载地址前缀（GitHub Release 地址）
-	RuntimeVersion string   // 可选，见 manifest.RuntimeVersion
-	Mirrors        []string // 可选，下载镜像前缀，写进每个产物
+	Version string
+	Notes   string
+	BaseURL string // 产物下载地址前缀（GitHub Release 地址）
+
+	// 运行时那一条：两样都给才会写进清单。
+	RuntimeVersion   string
+	RuntimeArtifacts []Artifact
 }
 
 // 与 Wails updater 的 ed25519 校验约定一致（签名对象是 digest，不是整文件）。
@@ -255,14 +264,32 @@ func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.Priva
 		return nil, fmt.Errorf("没有产物")
 	}
 
+	built, err := buildArtifacts(opts, artifacts, key)
+	if err != nil {
+		return nil, err
+	}
 	out := manifest{
-		SchemaVersion:  1,
-		Version:        opts.Version,
-		Notes:          opts.Notes,
-		PublishedAt:    time.Now().UTC().Format(time.RFC3339),
-		RuntimeVersion: opts.RuntimeVersion,
+		SchemaVersion: 1,
+		Version:       opts.Version,
+		Notes:         opts.Notes,
+		PublishedAt:   time.Now().UTC().Format(time.RFC3339),
+		Artifacts:     built,
 	}
 
+	if opts.RuntimeVersion != "" && len(opts.RuntimeArtifacts) > 0 {
+		runtimes, err := buildArtifacts(opts, opts.RuntimeArtifacts, key)
+		if err != nil {
+			return nil, err
+		}
+		out.Runtime = &manifestRuntime{Version: opts.RuntimeVersion, Artifacts: runtimes}
+	}
+
+	return json.MarshalIndent(out, "", "  ")
+}
+
+// buildArtifacts 把一个 Artifact 列表算成带 sha256 + ed25519 签名的清单条目。
+func buildArtifacts(opts ManifestOptions, artifacts []Artifact, key ed25519.PrivateKey) ([]manifestArtifact, error) {
+	out := make([]manifestArtifact, 0, len(artifacts))
 	for _, artifact := range artifacts {
 		size, digest, err := hashFile(artifact.File)
 		if err != nil {
@@ -277,7 +304,7 @@ func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.Priva
 			url = strings.TrimRight(opts.BaseURL, "/") + "/" + strings.TrimLeft(url, "/")
 		}
 
-		out.Artifacts = append(out.Artifacts, manifestArtifact{
+		out = append(out, manifestArtifact{
 			URL:           url,
 			Filename:      filepath.Base(artifact.File),
 			Filetype:      filetypeOf(artifact.File),
@@ -288,11 +315,9 @@ func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.Priva
 			Digest:        base64.StdEncoding.EncodeToString(digest[:]),
 			SignatureAlgo: "ed25519",
 			Signature:     base64.StdEncoding.EncodeToString(ed25519.Sign(key, digest[:])),
-			Mirrors:       opts.Mirrors,
 		})
 	}
-
-	return json.MarshalIndent(out, "", "  ")
+	return out, nil
 }
 
 func hashFile(path string) (int64, [sha256.Size]byte, error) {
@@ -323,4 +348,298 @@ func filetypeOf(name string) string {
 		return "gz"
 	}
 	return ""
+}
+
+// ── 以下为内置运行时（bun + pi）的自我更新，原 internal/update/runtime.go ──
+
+// runtimeVersionFile 记着运行时来自哪个构建（bun<ver>+pi<ver>，由 fetch-runtime.sh 写入）。
+const runtimeVersionFile = "VERSION"
+
+// RuntimeVersionIn 读运行时目录里的版本标识，"" 表示没有（源码拷贝、旧版本、
+// 或者目录还不存在）。空值会让 EnsureRuntime 认为需要更新一次。
+func RuntimeVersionIn(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, runtimeVersionFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// EnsureRuntime 在 dir 里的运行时与清单声明的不一致时更新它，返回更新后的版本。
+// 清单没有 runtime 段、目录里没有已装的运行时、或版本已一致时，原样返回。
+//
+// 调用点只在启动阶段的后台 goroutine 里：它可能下载 ~90MB。
+func EnsureRuntime(ctx context.Context, manifestURL string, publicKey ed25519.PublicKey, dir string) (string, error) {
+	if manifestURL == "" || len(publicKey) != ed25519.PublicKeySize {
+		// 没有公钥的构建本来就不该装任何东西（与 UpdateAPI.Install 的口径一致）
+		return "", nil
+	}
+	if !hasRuntimeBin(dir) {
+		// 还没有已安装的运行时：内置的那份由 ensureRuntime 负责复制
+		return "", nil
+	}
+
+	doc, err := fetchManifest(ctx, manifestURL)
+	if err != nil {
+		return "", err
+	}
+	if doc.Runtime == nil || doc.Runtime.Version == "" {
+		return "", nil
+	}
+	want := doc.Runtime.Version
+	if RuntimeVersionIn(dir) == want {
+		return want, nil
+	}
+
+	artifact, ok := pickArtifact(doc.Runtime.Artifacts, runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		// 这个平台这次没发运行时包：不算错误，保持现状
+		return "", nil
+	}
+	if err := installRuntime(ctx, artifact, want, dir, publicKey); err != nil {
+		return "", err
+	}
+	return want, nil
+}
+
+// hasRuntimeBin 报告 dir 里有没有 bun 可执行文件（名字按平台不同）。
+func hasRuntimeBin(dir string) bool {
+	name := "bun"
+	if runtime.GOOS == "windows" {
+		name = "bun.exe"
+	}
+	info, err := os.Stat(filepath.Join(dir, name))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// manifestDoc 只取清单里运行时需要的部分；其余字段（应用产物、notes）不关心。
+type manifestDoc struct {
+	SchemaVersion int              `json:"schemaVersion"`
+	Runtime       *manifestRuntime `json:"runtime"`
+}
+
+func fetchManifest(ctx context.Context, url string) (*manifestDoc, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("更新清单: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("更新清单: %s", res.Status)
+	}
+	var doc manifestDoc
+	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&doc); err != nil {
+		return nil, fmt.Errorf("更新清单: %w", err)
+	}
+	if doc.SchemaVersion > 1 {
+		return nil, fmt.Errorf("更新清单的 schemaVersion %d 比客户端新", doc.SchemaVersion)
+	}
+	return &doc, nil
+}
+
+func pickArtifact(list []manifestArtifact, goos, goarch string) (manifestArtifact, bool) {
+	for _, a := range list {
+		if a.Platform == goos && a.Arch == goarch {
+			return a, true
+		}
+	}
+	return manifestArtifact{}, false
+}
+
+// installRuntime 下载、验签、解包并整目录替换 dir。
+//
+// 顺序是刻意的：先在新目录里解好，再改名换上去——解包到一半失败时，
+// 用户手上的运行时仍然是完整的那一份。
+func installRuntime(ctx context.Context, a manifestArtifact, version, dir string, publicKey ed25519.PublicKey) error {
+	if a.URL == "" {
+		return errors.New("运行时产物没有下载地址")
+	}
+
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	// 下载到同卷的临时文件：后面的解包与替换都在同一块盘上完成
+	blob, err := os.CreateTemp(parent, ".runtime-download-*")
+	if err != nil {
+		return err
+	}
+	blobPath := blob.Name()
+	defer os.Remove(blobPath)
+
+	sum, err := downloadTo(ctx, a.URL, blob)
+	closeErr := blob.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := verifyArtifact(a, sum, publicKey); err != nil {
+		return err
+	}
+
+	staging := filepath.Join(parent, ".runtime-staging")
+	if err := os.RemoveAll(staging); err != nil {
+		return err
+	}
+	if err := unzipRuntime(blobPath, staging); err != nil {
+		os.RemoveAll(staging)
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(staging, runtimeVersionFile), []byte(version+"\n"), 0o644); err != nil {
+		os.RemoveAll(staging)
+		return err
+	}
+	if !hasRuntimeBin(staging) {
+		os.RemoveAll(staging)
+		return errors.New("运行时包里没有 bun 可执行文件")
+	}
+	return swapDir(staging, dir)
+}
+
+// downloadTo 把 url 的内容写进 f，返回 sha256。
+func downloadTo(ctx context.Context, url string, f *os.File) ([sha256.Size]byte, error) {
+	var zero [sha256.Size]byte
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return zero, err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return zero, fmt.Errorf("下载运行时: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return zero, fmt.Errorf("下载运行时: %s", res.Status)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(f, h), res.Body); err != nil {
+		return zero, fmt.Errorf("下载运行时: %w", err)
+	}
+	var sum [sha256.Size]byte
+	copy(sum[:], h.Sum(nil))
+	return sum, nil
+}
+
+// verifyArtifact 检查摘要与签名（签名对象就是 digest，与应用包同一约定）。
+func verifyArtifact(a manifestArtifact, sum [sha256.Size]byte, publicKey ed25519.PublicKey) error {
+	if !strings.EqualFold(a.DigestAlgo, "sha256") || !strings.EqualFold(a.SignatureAlgo, "ed25519") {
+		return fmt.Errorf("运行时的摘要/签名算法不认识（%s/%s）", a.DigestAlgo, a.SignatureAlgo)
+	}
+	want, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Digest))
+	if err != nil || len(want) != sha256.Size {
+		return errors.New("运行时的摘要不是合法的 sha256")
+	}
+	if !strings.EqualFold(hex.EncodeToString(sum[:]), hex.EncodeToString(want)) {
+		return errors.New("运行时包与清单里的摘要不符")
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Signature))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("运行时的签名格式不对")
+	}
+	if !ed25519.Verify(publicKey, want, sig) {
+		return errors.New("运行时的签名校验失败")
+	}
+	return nil
+}
+
+// unzipRuntime 把 zip 里的 runtime/ 目录展开到 dst（dst 就是解出来的 runtime 根）。
+// 任何越界路径（".."、绝对路径、符号链接）都拒绝：这是从网上下来的包。
+func unzipRuntime(archivePath, dst string) error {
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return fmt.Errorf("运行时包不是有效的 zip: %w", err)
+	}
+	defer zr.Close()
+
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	for _, f := range zr.File {
+		name := filepath.ToSlash(f.Name)
+		if !strings.HasPrefix(name, "runtime/") {
+			continue // 只认 runtime/ 下的一切
+		}
+		rel := strings.TrimPrefix(name, "runtime/")
+		if rel == "" {
+			continue
+		}
+		if strings.Contains(rel, "..") || strings.HasPrefix(rel, "/") || filepath.IsAbs(rel) {
+			return fmt.Errorf("运行时包里有越界路径: %s", f.Name)
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("运行时包里不接受符号链接: %s", f.Name)
+		}
+		target := filepath.Join(dst, filepath.FromSlash(rel))
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := writeZipEntry(f, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeZipEntry(f *zip.File, target string) error {
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	mode := f.Mode().Perm()
+	if mode == 0 {
+		mode = 0o644
+	}
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, io.LimitReader(rc, 1<<30)); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// swapDir 用 staging 换掉 dir：先把旧的挪开（Windows 上目录不能直接覆盖），
+// 换不上就把旧的放回去。任何时刻 dir 都是完整的——要么旧的，要么新的。
+func swapDir(staging, dir string) error {
+	old := dir + ".old"
+	if err := os.RemoveAll(old); err != nil {
+		return err
+	}
+	hadOld := false
+	if _, err := os.Stat(dir); err == nil {
+		if err := os.Rename(dir, old); err != nil {
+			return fmt.Errorf("腾出运行时目录失败: %w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(staging, dir); err != nil {
+		if hadOld {
+			_ = os.Rename(old, dir)
+		}
+		return fmt.Errorf("换上新的运行时失败: %w", err)
+	}
+	if hadOld {
+		_ = os.RemoveAll(old)
+	}
+	return nil
 }

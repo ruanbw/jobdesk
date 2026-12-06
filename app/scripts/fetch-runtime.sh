@@ -14,6 +14,8 @@ DIR="$ROOT/runtime"
 PI_VERSION="${PI_VERSION:-1.8.0}"
 BUN_VERSION="${BUN_VERSION:-1.4.5}"
 CHECKSUMS="$ROOT/scripts/runtime-checksums.txt"
+# 与 internal/update/runtime.go 里的 runtimeVersionFile 一致
+runtimeVersionFile="VERSION"
 mkdir -p "$DIR"
 
 OS_NAME="${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
@@ -80,5 +82,9 @@ if [ ! -f "$DIR/pi/dist/bundle/cli.js" ]; then
   rm -rf "$DIR/pi" && mkdir -p "$DIR/pi"
   (cd "$DIR/pi" && npm pack "@earendil-works/pi-coding-agent@$PI_VERSION" --silent >/dev/null && tar xzf ./*.tgz --strip-components=1 && rm -f ./*.tgz)
 fi
+
+# 运行时版本标识：客户端拿它与清单里的 runtime.version 逐字比较，
+# 不同就说明该换运行时了（应用更新包里不带 runtime）。
+printf 'bun%s+pi%s\n' "$BUN_VERSION" "$PI_VERSION" > "$DIR/$runtimeVersionFile"
 
 echo "runtime ready: $DIR ($(du -sh "$DIR" | cut -f1))"

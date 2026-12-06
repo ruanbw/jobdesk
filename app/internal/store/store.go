@@ -296,14 +296,47 @@ func (s *Store) AddVisit(jobID string, at int64) error {
 	})
 }
 
+// ListJobs 返回岗位列表。置顶与已进入流程的岗位不受 maxJobs 上限约束：
+// 它们若被更新的浏览记录挤出列表，看板列、漏斗统计与聊天焦点岗位都会对不上。
 func (s *Store) ListJobs(limit int) ([]Job, error) {
 	if limit <= 0 || limit > maxJobs {
 		limit = maxJobs
 	}
-	jobs := make([]Job, 0, limit)
-	if err := s.db.Order("last_seen DESC").Limit(limit).Find(&jobs).Error; err != nil {
+
+	protected := make([]Job, 0, 16)
+	if err := s.db.
+		Where("pinned = ? OR (stage <> '' AND stage <> ?)", true, StageIgnored).
+		Order("pinned DESC, last_seen DESC").
+		Find(&protected).Error; err != nil {
 		return nil, err
 	}
+
+	jobs := make([]Job, 0, limit)
+	seen := make(map[string]struct{}, len(protected))
+	for _, job := range protected {
+		seen[job.ID] = struct{}{}
+		jobs = append(jobs, job)
+	}
+
+	if remaining := limit - len(jobs); remaining > 0 {
+		recent := make([]Job, 0, remaining)
+		query := s.db.Order("last_seen DESC").Limit(remaining)
+		if len(seen) > 0 {
+			ids := make([]string, 0, len(seen))
+			for id := range seen {
+				ids = append(ids, id)
+			}
+			query = query.Where("id NOT IN ?", ids)
+		}
+		if err := query.Find(&recent).Error; err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, recent...)
+	}
+	if len(jobs) > limit {
+		jobs = jobs[:limit]
+	}
+
 	for i := range jobs {
 		jobs[i].Meta = orEmpty(jobs[i].Meta)
 		jobs[i].Tags = orEmpty(jobs[i].Tags)

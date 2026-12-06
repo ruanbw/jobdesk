@@ -1,0 +1,13 @@
+ok  	jobdesk/internal/api	(cached)
+ok  	jobdesk/internal/appcfg	(cached)
+ok  	jobdesk/internal/chat	(cached)
+ok  	jobdesk/internal/config	(cached)
+ok  	jobdesk/internal/greet	(cached)
+ok  	jobdesk/internal/llm	(cached)
+?   	jobdesk/internal/piagent	[no test files]
+ok  	jobdesk/internal/resume	(cached)
+ok  	jobdesk/internal/store	(cached)
+ok  	jobdesk/internal/update	(cached)
+?   	jobdesk/cmd/jobdesk-app	[no test files]
+?   	jobdesk/cmd/sign-release	[no test files]
+?   	jobdesk/cmd/sync-providers	[no test files]

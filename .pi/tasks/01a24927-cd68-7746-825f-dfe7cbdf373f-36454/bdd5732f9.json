@@ -1,0 +1,28 @@
+{
+  "id": "bdd5732f9",
+  "name": "TS 基线类型检查",
+  "command": "cd /Users/ruanbw/projects/boss && pnpm compile 2>&1 | tail -20; echo \"=== frontend tsc\"; cd app/frontend && npx tsc --noEmit 2>&1 | tail -20",
+  "status": "completed",
+  "outputPath": ".pi/tasks/01a24927-cd68-7746-825f-dfe7cbdf373f-36454/bdd5732f9.output",
+  "cwd": "/Users/ruanbw/projects/boss",
+  "startTime": 1796524496615,
+  "endTime": 1796524535281,
+  "exitCode": 0,
+  "signal": null,
+  "pid": 81187,
+  "bytesWritten": 267,
+  "isAgent": false,
+  "surviveReload": false,
+  "notified": true,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 600,
+  "shellPolicy": {
+    "policy": "inherit",
+    "executable": "/bin/zsh",
+    "argvPrefix": [
+      "-c"
+    ],
+    "dialect": "posix"
+  }
+}

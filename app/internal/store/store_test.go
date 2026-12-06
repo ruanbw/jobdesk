@@ -406,3 +406,55 @@ func TestSaveJobGreetingAndUpsertPreservesMatch(t *testing.T) {
 		t.Errorf("SaveJobGreeting on missing job should ignore rows affected=0, got: %v", err)
 	}
 }
+
+func TestListJobsKeepsProtectedBeyondCap(t *testing.T) {
+	st := openTemp(t)
+
+	// 205 条普通浏览记录，last_seen 递增
+	for i := 0; i < 205; i++ {
+		if err := st.UpsertJob(Job{
+			ID:        fmt.Sprintf("viewed-%03d", i),
+			Title:     fmt.Sprintf("岗位 %d", i),
+			FirstSeen: int64(1000 + i),
+			LastSeen:  int64(1000 + i),
+		}); err != nil {
+			t.Fatalf("upsert viewed %d: %v", i, err)
+		}
+	}
+	// 两条老岗位：一条置顶、一条已投递，都远早于上面 205 条
+	for _, job := range []Job{
+		{ID: "pinned-old", Title: "置顶岗位", FirstSeen: 1, LastSeen: 1},
+		{ID: "applied-old", Title: "已投递岗位", FirstSeen: 2, LastSeen: 2},
+	} {
+		if err := st.UpsertJob(job); err != nil {
+			t.Fatalf("upsert %s: %v", job.ID, err)
+		}
+	}
+	if err := st.SetJobPinned("pinned-old", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateJobStage("applied-old", StageApplied, 3000); err != nil {
+		t.Fatal(err)
+	}
+
+	jobs, err := st.ListJobs(maxJobs)
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+	if len(jobs) != maxJobs {
+		t.Fatalf("len = %d, want %d", len(jobs), maxJobs)
+	}
+
+	found := map[string]bool{}
+	for _, job := range jobs {
+		found[job.ID] = true
+	}
+	for _, id := range []string{"pinned-old", "applied-old"} {
+		if !found[id] {
+			t.Errorf("protected job %q was cut off by the %d cap", id, maxJobs)
+		}
+	}
+	if !found["viewed-204"] {
+		t.Error("newest viewed job should still be listed")
+	}
+}

@@ -1,0 +1,5 @@
+$ tsc --noEmit
+=== frontend tsc
+npm warn Unknown project config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm notice run jobdesk-frontend@0.0.0 npx
+npm notice run 'tsc' --noEmit

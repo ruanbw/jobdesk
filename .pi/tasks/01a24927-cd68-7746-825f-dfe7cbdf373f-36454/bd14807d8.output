@@ -1,0 +1,22 @@
+# jobdesk/build/ios
+runtime.main_main·f: function main is undeclared in the main package
+# jobdesk
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/go.o) was built for newer 'macOS' version (13.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000027.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000028.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000029.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000030.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000031.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000032.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000033.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000034.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000035.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000036.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000037.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000038.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000039.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000040.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000041.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000042.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000043.o) was built for newer 'macOS' version (26.0) than being linked (10.13)
+ld: warning: object file (/private/var/folders/03/2lmjwb8j6td_y2kz4fbxgjgr0000gn/T/go-link-3191677253/000044.o) was built for newer 'macOS' version (26.0) than being linked (10.13)

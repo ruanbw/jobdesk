@@ -243,14 +243,16 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'chat' && (
+        {/* 聊天页常驻挂载：切走再跳回来要保留草稿与当前会话；
+            卸载会注销 chat:event，流式期间的 delta 会直接丢掉 */}
+        <div className={cn('min-h-0 flex-1', tab === 'chat' ? 'flex' : 'hidden')}>
           <Chat
             onOpenModelSettings={openModelSettings}
             onOpenResume={() => setTab('resume')}
             pendingJobChat={pendingJobChat}
             onPendingJobChatConsumed={handlePendingJobChatConsumed}
           />
-        )}
+        </div>
 
         {tab === 'jobs' && (
           <JobsView

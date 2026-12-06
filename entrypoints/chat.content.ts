@@ -862,12 +862,37 @@ function openReplyPopover(anchor: HTMLButtonElement) {
     positionPopover(host, anchor);
   };
 
-  const renderError = (reason: string) => {
+  // 把接口层的技术字符串翻译成能照做的提示：超时、连不上、上游 5xx 各自不同
+  const describeReplyError = (raw?: string): string => {
+    if (!raw) return '没有生成可用的候选回复，请重试。';
+    if (/TimeoutError|timed out|Timeout/i.test(raw)) {
+      return '生成超时（超过 120 秒）。可以换一个更快的模型，或点「重试」。';
+    }
+    if (/Failed to fetch|NetworkError|Load failed|ERR_|fetch failed/i.test(raw)) {
+      return '连接不到桌面端：请确认 JobDesk 桌面端正在运行且端口配置一致。';
+    }
+    if (/HTTP 5\d\d/.test(raw)) return '桌面端处理失败（上游模型异常），请稍后重试。';
+    if (/HTTP 4\d\d/.test(raw)) return `请求被拒绝：${raw}`;
+    return raw;
+  };
+
+  const renderError = (reason: string, onRetry?: () => void) => {
     body.replaceChildren();
     const errBox = document.createElement('div');
     errBox.className = 'error-box';
     errBox.textContent = reason;
     body.appendChild(errBox);
+
+    // 失败后往往是一时超时或桌面端刚起来，给一个同场景重试入口，
+    // 否则用户只能关掉浮层再点一次按钮
+    if (onRetry) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'scenario-btn';
+      retry.textContent = '重试';
+      retry.addEventListener('click', onRetry);
+      body.appendChild(retry);
+    }
     positionPopover(host, anchor);
   };
 
@@ -973,11 +998,12 @@ function openReplyPopover(anchor: HTMLButtonElement) {
           strategy: response.strategy ?? '',
         });
       } else {
-        renderError(response?.error || '没有生成可用的候选回复，请重试。');
+        renderError(describeReplyError(response?.error), () => void triggerGenerate(scenario));
       }
     } catch (err) {
       if (seq !== state.requestSeq || activePopover !== state) return;
-      renderError(err instanceof Error ? err.message : String(err));
+      const raw = err instanceof Error ? err.message : String(err);
+      renderError(describeReplyError(raw), () => void triggerGenerate(scenario));
     } finally {
       if (seq === state.requestSeq && activePopover === state) {
         setBusy(false);

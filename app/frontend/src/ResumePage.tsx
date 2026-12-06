@@ -112,6 +112,19 @@ function sourceMeta(source?: string): { tag: string; className: string } {
   }
 }
 
+// 行级 diff 前缀：+ 新增 / - 删除 / 空白行对齐
+function diffSign(kind: DiffKind): string {
+  if (kind === 'add') return '+'
+  if (kind === 'remove') return '-'
+  return ' '
+}
+
+function saveButtonLabel(saving: boolean, target: 'template' | 'resume'): string {
+  if (saving) return '保存中…'
+  if (target === 'template') return '保存模板'
+  return '保存为新版本'
+}
+
 function resumeDisplayTitle(r: ResumeModel): string {
   const label = r.label?.trim()
   if (label) return label
@@ -755,15 +768,15 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
   const toggleCompareMode = () => {
     if (resumes.length < 2) return
-    if (!compareMode) {
-      const tId = current?.id ?? resumes[0].id
-      const bId = resumes.find((r) => r.id !== tId)?.id ?? resumes[1].id
-      setTargetId(tId)
-      setBaseId(bId)
-      setCompareMode(true)
-    } else {
+    if (compareMode) {
       setCompareMode(false)
+      return
     }
+    const tId = current?.id ?? resumes[0].id
+    const bId = resumes.find((r) => r.id !== tId)?.id ?? resumes[1].id
+    setTargetId(tId)
+    setBaseId(bId)
+    setCompareMode(true)
   }
 
   const swapCompareVersions = () => {
@@ -874,30 +887,20 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
             return (
               <li key={item.id} className="group/ver relative">
-                <div
-                  role="button"
-                  tabIndex={0}
+                <button
+                  type="button"
                   onClick={() => {
                     setSelectedId(item.id)
                     if (compareMode) setCompareMode(false)
                   }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      setSelectedId(item.id)
-                      if (compareMode) setCompareMode(false)
-                    }
-                  }}
                   className={cn(
                     'flex w-full cursor-pointer flex-col gap-1.5 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150',
-                    selected
-                      ? 'bg-canvas shadow-[var(--shadow-xs)]'
-                      : inCompare
-                        ? 'bg-accent-soft/60'
-                        : 'hover:bg-chrome-subtle',
+                    selected && 'bg-canvas shadow-[var(--shadow-xs)]',
+                    !selected && inCompare && 'bg-accent-soft/60',
+                    !selected && !inCompare && 'hover:bg-chrome-subtle',
                   )}
                 >
-                  <div className="flex items-center gap-1.5 pr-6">
+                  <span className="flex items-center gap-1.5 pr-6">
                     <span
                       className={cn(
                         'shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tracking-tight',
@@ -915,9 +918,9 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                     >
                       {title}
                     </span>
-                  </div>
+                  </span>
 
-                  <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted">
+                  <span className="flex items-center justify-between gap-2 text-[11.5px] text-muted">
                     <span className="truncate tabular-nums">
                       {showSubtitleName ? `${item.name} · ` : ''}
                       {formatRelative(item.syncedAt)}
@@ -938,8 +941,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                         目标 B
                       </span>
                     )}
-                  </div>
-                </div>
+                  </span>
+                </button>
 
                 {/* 二次确认删除按钮 */}
                 <div className="absolute right-2 top-2 opacity-0 transition-opacity group-hover/ver:opacity-100 group-focus-within/ver:opacity-100">
@@ -1059,34 +1062,38 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 </Button>
                 <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveEditor()}>
                   <IconCheck size={13} />
-                  {saving ? '保存中…' : editor.target === 'template' ? '保存模板' : '保存为新版本'}
+                  {saveButtonLabel(saving, editor.target)}
                 </Button>
               </div>
             </>
           ) : (
             <>
           <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-muted tabular-nums">
-            {compareMode ? (
-              <span className="truncate">
-                版本对比
-                {baseResume && targetResume && (
-                  <>
-                    {' · '}
-                    {diffSummary.added === 0 && diffSummary.removed === 0 && metaChanges.length === 0
-                      ? '两个版本无差异'
-                      : `${diffSummary.changedSections} 个分区有变动（+${diffSummary.added} / -${diffSummary.removed} 行）`}
-                  </>
-                )}
-              </span>
-            ) : mode === 'versions' && current ? (
-              <>
-                <span className="truncate">
-                  {isItemActive(current) ? '当前使用简历' : '历史版本预览'} · 更新于 {formatTime(current.syncedAt)}
-                </span>
-              </>
-            ) : (
-              <span>{mode === 'templates' ? '简历模板' : '简历工作区'}</span>
-            )}
+            {(() => {
+              if (compareMode) {
+                return (
+                  <span className="truncate">
+                    版本对比
+                    {baseResume && targetResume && (
+                      <>
+                        {' · '}
+                        {diffSummary.added === 0 && diffSummary.removed === 0 && metaChanges.length === 0
+                          ? '两个版本无差异'
+                          : `${diffSummary.changedSections} 个分区有变动（+${diffSummary.added} / -${diffSummary.removed} 行）`}
+                      </>
+                    )}
+                  </span>
+                )
+              }
+              if (mode === 'versions' && current) {
+                return (
+                  <span className="truncate">
+                    {isItemActive(current) ? '当前使用简历' : '历史版本预览'} · 更新于 {formatTime(current.syncedAt)}
+                  </span>
+                )
+              }
+              return <span>{mode === 'templates' ? '简历模板' : '简历工作区'}</span>
+            })()}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 [--wails-draggable:no-drag]">
@@ -1344,7 +1351,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                                 line.kind === 'equal' && 'text-muted/45',
                               )}
                             >
-                              {line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' '}
+                              {diffSign(line.kind)}
                             </span>
                             <span
                               className={cn(

@@ -131,9 +131,8 @@ export default function JobBoard({
           const list = grouped.get(column.stage) ?? []
           const active = dragOver === column.stage
           return (
-            <div
+            <fieldset
               key={column.label}
-              role="group"
               aria-label={column.label}
               onDragOver={(event) => {
                 event.preventDefault()
@@ -221,13 +220,12 @@ export default function JobBoard({
                   )
                 })}
               </ul>
-            </div>
+            </fieldset>
           )
         })}
 
         {/* 未进入流程的岗位：也接受拖放，否则一旦进了流程就再也拖不回来 */}
-        <div
-          role="group"
+        <fieldset
           aria-label="未进入流程"
           onDragOver={(event) => {
             event.preventDefault()
@@ -276,7 +274,7 @@ export default function JobBoard({
               </li>
             ))}
           </ul>
-        </div>
+        </fieldset>
       </div>
 
       {jobs.length === 0 && (

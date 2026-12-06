@@ -1,9 +1,13 @@
 import {
+  cloneElement,
+  isValidElement,
   useEffect,
+  useId,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
+  type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -47,12 +51,24 @@ export function Button({ variant = 'ghost', size = 'md', className, type = 'butt
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  // 用 span + aria-labelledby 而不是 <label>：children 可能是自定义控件（SelectMenu 等
+  // 渲染成按钮），<label> 关联不到，靠 aria-labelledby 才能把标题传给内部输入框。
+  const labelId = useId()
+  const control =
+    isValidElement(children) && !Array.isArray(children)
+      ? cloneElement(children as ReactElement<{ 'aria-labelledby'?: string }>, {
+          'aria-labelledby': labelId,
+        })
+      : children
+
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-[13px] font-medium text-body2">{label}</span>
-      {children}
+    <div className="flex flex-col gap-1.5">
+      <span id={labelId} className="text-[13px] font-medium text-body2">
+        {label}
+      </span>
+      {control}
       {hint && <span className="text-[12px] text-muted">{hint}</span>}
-    </label>
+    </div>
   )
 }
 
@@ -178,7 +194,7 @@ export function SegmentedControl<T extends string>({
 }) {
   return (
     <div
-      role="radiogroup"
+      role="group"
       className={cn(
         'inline-flex items-center gap-1 rounded-xl bg-surface2/80 p-1',
         disabled && 'pointer-events-none opacity-50',
@@ -191,8 +207,7 @@ export function SegmentedControl<T extends string>({
           <button
             key={opt.value}
             type="button"
-            role="radio"
-            aria-checked={active}
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
               'flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] transition-all duration-150',

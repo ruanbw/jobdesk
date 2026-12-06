@@ -287,3 +287,64 @@ func TestResolveMigratesLegacyHome(t *testing.T) {
 		t.Errorf("旧目录应已搬走，仍存在: %v", err)
 	}
 }
+
+func TestLoadSettingsBacksUpBrokenJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	paths, err := Resolve()
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	broken := `{"theme":"dark",,}`
+	if err := os.WriteFile(paths.Settings, []byte(broken), 0o600); err != nil {
+		t.Fatalf("写入损坏配置: %v", err)
+	}
+
+	store := NewProviderStore(paths)
+	if got := store.LoadSettings().Theme; got != defaultSettings().Theme {
+		t.Errorf("解析失败应回退默认设置，实际 theme=%q", got)
+	}
+
+	backup, err := os.ReadFile(paths.Settings + ".bak")
+	if err != nil {
+		t.Fatalf("应保留 .bak 备份: %v", err)
+	}
+	if string(backup) != broken {
+		t.Errorf("备份内容 = %q, 期望原文 %q", backup, broken)
+	}
+}
+
+func TestResolveKeepsUserSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	if _, err := Resolve(); err != nil {
+		t.Fatalf("首次 Resolve: %v", err)
+	}
+	paths, err := Resolve()
+	if err != nil {
+		t.Fatalf("二次 Resolve: %v", err)
+	}
+
+	custom := defaultSettings()
+	custom.Theme = "light"
+	custom.ChatPrompt = "用户自己写的提示词"
+	store := NewProviderStore(paths)
+	if err := store.SaveSettings(custom); err != nil {
+		t.Fatalf("保存设置: %v", err)
+	}
+
+	// 再启动一次不应把它覆盖掉（原先每次启动都回写 LoadSettings 的结果）
+	if _, err := Resolve(); err != nil {
+		t.Fatalf("三次 Resolve: %v", err)
+	}
+	got := NewProviderStore(paths).LoadSettings()
+	if got.ChatPrompt != "用户自己写的提示词" {
+		t.Errorf("用户设置被覆盖：chatPrompt = %q", got.ChatPrompt)
+	}
+	if got.Theme != "light" {
+		t.Errorf("用户主题被覆盖：theme = %q", got.Theme)
+	}
+}

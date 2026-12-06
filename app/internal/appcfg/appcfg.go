@@ -6,6 +6,7 @@ package appcfg
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,15 +69,13 @@ func Resolve() (Paths, error) {
 		}
 	}
 
-	// 首次启动把默认设置落到 settings.json，方便用户直接编辑；
-	// 老文件缺少新字段时补齐（例如 theme）
+	// 只在文件不存在时把默认设置落盘，方便用户直接编辑。
+	// 原先每次启动都 SaveSettings(LoadSettings())：用户手改 JSON 多一个逗号 →
+	// Unmarshal 失败 → LoadSettings 回默认值 → 立刻被回写，
+	// chatPrompt / filterRules / theme / greetPrefs 全部静默消失。
 	store := NewProviderStore(paths)
 	if _, err := os.Stat(paths.Settings); os.IsNotExist(err) {
 		if err := store.SaveSettings(defaultSettings()); err != nil {
-			return Paths{}, err
-		}
-	} else {
-		if err := store.SaveSettings(store.LoadSettings()); err != nil {
 			return Paths{}, err
 		}
 	}
@@ -433,6 +432,13 @@ func (p *ProviderStore) LoadSettings() Settings {
 	}
 	settings := defaultSettings()
 	if err := json.Unmarshal(raw, &settings); err != nil {
+		// 解析失败不能静默吞掉：留一份 .bak，用户还能手工救回自己写的配置
+		backup := p.paths.Settings + ".bak"
+		if backupErr := os.WriteFile(backup, raw, 0o600); backupErr != nil {
+			log.Printf("settings.json 解析失败且备份失败: %v（解析错误: %v）", backupErr, err)
+		} else {
+			log.Printf("settings.json 解析失败，已备份到 %s（解析错误: %v）", backup, err)
+		}
 		return defaultSettings()
 	}
 	return normalizeSettings(settings)

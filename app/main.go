@@ -44,7 +44,7 @@ const (
 // 编译期注入：-X main.version=... -X main.updatePublicKey=...
 var (
 	version         = "0.1.0"
-	updatePublicKey = "" // ed25519 公钥（base64），为空时只校验 sha256
+	updatePublicKey = "" // ed25519 公钥（base64）；为空时不校验签名，只适用于本地调试构建，发布构建必须注入
 	updateManifest  = "https://raw.githubusercontent.com/ruanbw/boss/main/updates/latest.json"
 )
 
@@ -281,6 +281,12 @@ func (u *UpdateAPI) Check() (update.Info, error) {
 func (u *UpdateAPI) Install() error {
 	if u.service == nil {
 		return errors.New("更新功能未启用")
+	}
+	// 没有公钥时，带签名的清单会 100% 安装失败（verify.go 要求公钥），
+	// 而不带 digest/signature 的清单则一个字节都不校验就装上并重启——
+	// 两种结果都不该静默发生，所以直接拒绝并说清原因。
+	if strings.TrimSpace(updatePublicKey) == "" {
+		return errors.New("未配置更新公钥（UPDATE_PUBKEY），无法校验更新包来源，已停用更新安装")
 	}
 	return u.service.Install(context.Background())
 }
@@ -680,6 +686,10 @@ func envOr(key, fallback string) string {
 func runUpdateLoop(ctx context.Context, service *update.Service, providers *appcfg.ProviderStore, app *application.App) {
 	if service == nil {
 		return
+	}
+	if strings.TrimSpace(updatePublicKey) == "" {
+		// 这类构建只能本地调试：带签名的清单装不上，不带签名的清单又不验签
+		log.Printf("警告：本次构建未注入 UPDATE_PUBKEY，更新安装已停用（仅适合本地调试）")
 	}
 	// 启动后缓一下，别和首屏加载抢资源
 	if !sleepContext(ctx, 20*time.Second) {

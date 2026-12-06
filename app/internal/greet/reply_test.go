@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 func TestBuildReplyPromptAllScenarios(t *testing.T) {

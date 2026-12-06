@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/store"
 )
 
 func TestBuildIncludesJobAndResume(t *testing.T) {

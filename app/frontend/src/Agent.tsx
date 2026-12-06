@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { AgentInfo, ChatPrompt, OpenDir, RestartAgent, SaveChatPrompt, SaveMCP } from '../bindings/bossapp/chatapi'
-import type { AgentInfo as AgentInfoModel } from '../bindings/bossapp/internal/chat/models'
+import { AgentInfo, ChatPrompt, OpenDir, RestartAgent, SaveChatPrompt, SaveMCP } from '../bindings/jobdesk/chatapi'
+import type { AgentInfo as AgentInfoModel } from '../bindings/jobdesk/internal/chat/models'
 import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, TextArea } from './ui'
 import { IconFolderOpen, IconRefresh } from './ui/icons'
 

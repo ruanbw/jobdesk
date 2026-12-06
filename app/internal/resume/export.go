@@ -22,7 +22,7 @@ import (
 	"github.com/johnfercher/maroto/v2/pkg/fontrepository"
 	"github.com/johnfercher/maroto/v2/pkg/props"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 // 中文字体随二进制内嵌：导出 PDF 不依赖用户机器上装了什么字体。
@@ -69,7 +69,7 @@ func ExportPDF(doc store.TemplateDoc) ([]byte, error) {
 		WithDefaultFont(&props.Font{Family: fontFamily, Style: fontstyle.Normal, Size: 9.2}).
 		WithTitle(resumeFileName(doc), true).
 		WithAuthor(doc.Name, true).
-		WithCreator("boss-app", false).
+		WithCreator("jobdesk-app", false).
 		Build()
 
 	m := maroto.New(cfg)

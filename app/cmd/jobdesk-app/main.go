@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"bossapp/internal/api"
-	"bossapp/internal/appcfg"
-	"bossapp/internal/config"
-	"bossapp/internal/greet"
-	"bossapp/internal/store"
+	"jobdesk/internal/api"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/config"
+	"jobdesk/internal/greet"
+	"jobdesk/internal/store"
 )
 
 func main() {
@@ -64,7 +64,7 @@ func main() {
 		}
 	}()
 
-	log.Printf("boss-app 已启动")
+	log.Printf("JobDesk 已启动")
 	log.Printf("  API:   http://%s", addr)
 	log.Printf("  DB:    %s", cfg.DBPath)
 

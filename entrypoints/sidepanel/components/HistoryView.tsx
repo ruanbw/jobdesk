@@ -114,8 +114,8 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
         <p className="font-medium text-body">桌面端未运行，暂无法读取历史记录</p>
         <p className="text-[13px] leading-relaxed">
           {pending > 0
-            ? `有 ${pending} 条记录仍在待同步队列中，启动 boss 桌面端后会自动补传。`
-            : '启动 boss 桌面端后，所有浏览过的岗位记录会显示在这里。'}
+            ? `有 ${pending} 条记录仍在待同步队列中，启动 JobDesk 桌面端后会自动补传。`
+            : '启动 JobDesk 桌面端后，所有浏览过的岗位记录会显示在这里。'}
         </p>
       </div>
     )

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { Catalog, DeleteProvider, FetchModels, Providers, SaveProvider } from '../bindings/bossapp/dataservice'
-import { Provider } from '../bindings/bossapp/internal/store/models'
+import { Catalog, DeleteProvider, FetchModels, Providers, SaveProvider } from '../bindings/jobdesk/dataservice'
+import { Provider } from '../bindings/jobdesk/internal/store/models'
 import {
   Badge,
   Button,

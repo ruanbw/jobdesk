@@ -10,8 +10,8 @@ import (
 
 	"github.com/hashicorp/golang-lru/v2/expirable"
 
-	"bossapp/internal/llm"
-	"bossapp/internal/store"
+	"jobdesk/internal/llm"
+	"jobdesk/internal/store"
 )
 
 // Assessment 是一次「岗位 × 简历」匹配度判断的结果。

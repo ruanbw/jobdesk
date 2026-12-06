@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { SaveSettings, Settings } from '../bindings/bossapp/updateapi'
-import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
+import { SaveSettings, Settings } from '../bindings/jobdesk/updateapi'
+import type { Settings as UpdateSettings } from '../bindings/jobdesk/internal/appcfg/models'
 import { applyTheme, normalizeTheme, readCachedTheme, type Theme } from './theme'
 import { Notice, PageHeader, SettingGroup, SettingRow, cn } from './ui'
 import { IconCheck, IconMonitor, IconMoon, IconSun } from './ui/icons'
@@ -101,7 +101,7 @@ export default function Appearance() {
         const msg = err instanceof Error ? err.message : String(err ?? '')
         setStatus({ text: `读取设置失败：${msg || '无法连接本地服务'}`, error: true })
       })
-    const off = Events.On('boss:settings:theme', (payload: any) => {
+    const off = Events.On('jobdesk:settings:theme', (payload: any) => {
       const next = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
       if (!next) return
       const normalized = normalizeTheme(next)
@@ -192,7 +192,7 @@ export default function Appearance() {
         />
         <SettingRow
           title="双端主题同步"
-          description="切换后自动写入 ~/.boss/settings.json，扩展通过本机接口读取同一主题。"
+          description="切换后自动写入 ~/.jobdesk/settings.json，扩展通过本机接口读取同一主题。"
           control={<span className="rounded-full bg-success-soft px-2.5 py-0.5 text-[12px] font-medium text-success">已启用</span>}
         />
       </SettingGroup>

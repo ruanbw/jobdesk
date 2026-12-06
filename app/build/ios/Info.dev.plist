@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>bossapp</string>
+    <string>JobDesk</string>
     <key>CFBundleIdentifier</key>
-    <string>com.example.bossapp.dev</string>
+    <string>com.ruanbw.jobdesk.dev</string>
     <key>CFBundleName</key>
     <string>My Product (Dev)</string>
     <key>CFBundleDisplayName</key>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { SaveSettings, Settings } from '../bindings/bossapp/updateapi'
-import type { GreetPrefs, Settings as AppSettings } from '../bindings/bossapp/internal/appcfg/models'
+import { SaveSettings, Settings } from '../bindings/jobdesk/updateapi'
+import type { GreetPrefs, Settings as AppSettings } from '../bindings/jobdesk/internal/appcfg/models'
 import { Button, Notice, PageHeader, SegmentedControl, SettingGroup, SettingRow, TextArea, TextInput, cn } from './ui'
 import { IconCheck, IconRefresh } from './ui/icons'
 
@@ -148,20 +148,25 @@ export default function GreetSettings() {
           {TONE_OPTIONS.map((option) => {
             const active = prefs.tone === option.value
             return (
-              <button
+              <label
                 key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                onClick={() => setPrefs((prev) => ({ ...prev, tone: option.value }))}
                 className={cn(
-                  'group flex flex-col gap-2 rounded-2xl p-3.5 text-left transition-all duration-150 active:scale-[0.99]',
+                  'group flex cursor-pointer flex-col gap-2 rounded-2xl p-3.5 text-left transition-all duration-150 focus-within:ring-2 focus-within:ring-accent active:scale-[0.99]',
                   active
                     ? 'bg-accent-soft/55 ring-2 ring-accent'
                     : 'bg-surface hover:bg-surface2/80',
+                  busy && 'opacity-60',
                 )}
               >
+                <input
+                  type="radio"
+                  name="greet-tone"
+                  value={option.value}
+                  checked={active}
+                  disabled={busy}
+                  onChange={() => setPrefs((prev) => ({ ...prev, tone: option.value }))}
+                  className="sr-only"
+                />
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span className="text-[14px] font-semibold text-body">{option.label}</span>
@@ -179,7 +184,7 @@ export default function GreetSettings() {
                 <p className="rounded-xl bg-canvas/85 px-2.5 py-2 text-[12px] leading-relaxed text-body2">
                   “{option.sample}”
                 </p>
-              </button>
+              </label>
             )
           })}
         </div>

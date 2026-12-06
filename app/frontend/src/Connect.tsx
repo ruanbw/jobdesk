@@ -61,17 +61,17 @@ export default function Connect({ connection }: Props) {
         <SettingRow
           title="应用配置"
           description="提供商与偏好设置文件（providers.json / settings.json）"
-          control={<code className="font-mono text-[12px] text-muted">~/.boss</code>}
+          control={<code className="font-mono text-[12px] text-muted">~/.jobdesk</code>}
         />
         <SettingRow
           title="Agent 配置"
           description="pi 运行配置、MCP 服务与已装 Skills"
-          control={<code className="font-mono text-[12px] text-muted">~/.boss/.pi</code>}
+          control={<code className="font-mono text-[12px] text-muted">~/.jobdesk/.pi</code>}
         />
         <SettingRow
           title="会话记录"
           description="聊天会话与历史消息目录"
-          control={<code className="font-mono text-[12px] text-muted">~/.boss/conversations</code>}
+          control={<code className="font-mono text-[12px] text-muted">~/.jobdesk/conversations</code>}
         />
       </SettingGroup>
     </>

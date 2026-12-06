@@ -24,33 +24,42 @@ function IconBase({ size = 16, className, children, ...rest }: IconProps) {
 
 export function BrandMark({ size = 24, className }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 1024 1024" fill="none" className={className} aria-hidden="true">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 1024 1024"
+      fill="none"
+      className={className}
+      aria-hidden="true"
+    >
       <defs>
-        <linearGradient id="ext-boss-bg" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
+        <linearGradient id="jd-bg" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#102329" />
           <stop offset="100%" stopColor="#081317" />
         </linearGradient>
-        <linearGradient id="ext-boss-bowl" x1="390" y1="386" x2="740" y2="810" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#5EEAD4" />
-          <stop offset="55%" stopColor="#2DD4BF" />
+        <linearGradient id="jd-j" x1="500" y1="194" x2="500" y2="830" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="42%" stopColor="#EAFBF7" />
+          <stop offset="70%" stopColor="#5EEAD4" />
           <stop offset="100%" stopColor="#0D9488" />
         </linearGradient>
-        <linearGradient id="ext-boss-stem" x1="328" y1="206" x2="328" y2="834" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="100%" stopColor="#DCF6F2" />
+        <linearGradient id="jd-spark" x1="775" y1="193" x2="881" y2="299" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#A7F3E8" />
+          <stop offset="100%" stopColor="#2DD4BF" />
         </linearGradient>
       </defs>
-      <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#ext-boss-bg)" />
+      <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#jd-bg)" />
       <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M332 386H540C663.712 386 764 486.288 764 610C764 733.712 663.712 834 540 834H332V386ZM540 504H392V716H540C598.542 716 646 668.542 646 610C646 551.458 598.542 504 540 504Z"
-        fill="url(#ext-boss-bowl)"
+        d="M656 260V578C656 690 582 764 486 764C400 764 348 712 348 644"
+        stroke="url(#jd-j)"
+        strokeWidth="132"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <rect x="264" y="206" width="128" height="628" rx="64" fill="url(#ext-boss-stem)" />
       <path
         d="M666 208C672 256 690 274 740 282C690 290 672 308 666 356C660 308 642 290 592 282C642 274 660 256 666 208Z"
-        fill="#5EEAD4"
+        fill="url(#jd-spark)"
+        transform="translate(828 246) scale(0.72) translate(-666 -282)"
       />
     </svg>
   )

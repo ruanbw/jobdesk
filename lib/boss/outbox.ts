@@ -1,3 +1,5 @@
+import { browser } from 'wxt/browser';
+
 import { api, type JobInput, type Resume } from '../api.ts';
 
 export type OutboxOp =
@@ -17,9 +19,9 @@ export interface SyncState extends FlushResult {
   ok: boolean;
 }
 
-export const SYNC_KEY = 'boss:sync';
+export const SYNC_KEY = 'jobdesk:sync';
 
-const KEY = 'boss:outbox';
+const KEY = 'jobdesk:outbox';
 const MAX_OPS = 300;
 
 // 同一时间只允许一个 flush 在跑，避免重复上报

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { SaveSettings, Settings } from '../bindings/bossapp/updateapi'
+import { SaveSettings, Settings } from '../bindings/jobdesk/updateapi'
 import type {
   FilterRules as BindingFilterRules,
   Settings as UpdateSettings,
-} from '../bindings/bossapp/internal/appcfg/models'
+} from '../bindings/jobdesk/internal/appcfg/models'
 import { Button, Notice, PageHeader, SettingGroup, SettingRow, Switch, TextInput, cn } from './ui'
 import { IconX } from './ui/icons'
 
@@ -181,7 +181,7 @@ export default function FilterSettings() {
         setStatus({ text: `读取排雷规则失败：${msg || '无法连接本地服务'}`, kind: 'error' })
       })
 
-    const off = Events.On('boss:settings:filterRules', (payload: any) => {
+    const off = Events.On('jobdesk:settings:filterRules', (payload: any) => {
       const incoming = payload?.data ?? payload
       if (!incoming || typeof incoming !== 'object') return
       const normalized = normalizeRules(incoming as BindingFilterRules)
@@ -242,7 +242,7 @@ export default function FilterSettings() {
     <>
       <PageHeader
         title="列表排雷"
-        description="统一管理 BOSS 搜索与推荐列表页的已看标记与排雷规则，与浏览器扩展共用 ~/.boss/settings.json。"
+        description="统一管理 BOSS 搜索与推荐列表页的已看标记与排雷规则，与浏览器扩展共用 ~/.jobdesk/settings.json。"
       />
 
       <SettingGroup title="开关与展示">

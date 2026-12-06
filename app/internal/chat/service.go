@@ -18,9 +18,9 @@ import (
 	"github.com/pkg/browser"
 	"golang.org/x/sync/singleflight"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/piagent"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/piagent"
+	"jobdesk/internal/store"
 )
 
 // DefaultChatPrompt 是聊天默认的人设：岗位/简历助手，而不是 pi 自带的编程助手。
@@ -79,7 +79,7 @@ func validSessionID(id string) bool {
 	return true
 }
 
-// ConversationDir 是某个会话的工作目录：~/.boss/conversations/<id>
+// ConversationDir 是某个会话的工作目录：~/.jobdesk/conversations/<id>
 func (s *Service) ConversationDir(id string) string {
 	return filepath.Join(s.paths.Conversations, id)
 }
@@ -108,7 +108,7 @@ type Session struct {
 	Messages  int    `json:"messages"`
 }
 
-// Sessions 扫 ~/.boss/.pi/sessions 下的 JSONL，标题取第一条用户消息。
+// Sessions 扫 ~/.jobdesk/.pi/sessions 下的 JSONL，标题取第一条用户消息。
 func (s *Service) Sessions() ([]Session, error) {
 	root := s.paths.SessionsDir
 	sessions := make([]Session, 0, 16)
@@ -314,7 +314,7 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 	if err := s.SyncContext(conversationDir, s.focusedJob(id)); err != nil {
 		log.Printf("同步聊天上下文失败: %v", err)
 	}
-	// 会话记录统一放 ~/.boss/.pi/sessions（Sessions() 从这里扫），
+	// 会话记录统一放 ~/.jobdesk/.pi/sessions（Sessions() 从这里扫），
 	// 工作目录只放工具产生的文件
 	sessionDir := s.paths.SessionsDir
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
@@ -330,7 +330,7 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 		SessionDir: sessionDir,
 		SessionID:  id,
 		Cwd:        conversationDir,
-		Provider:   "boss",
+		Provider:   "jobdesk",
 		Model:      s.defaultModel(),
 		System:     prompt,
 		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
@@ -449,7 +449,7 @@ func (s *Service) SaveMCP(text string) error {
 	return renameio.WriteFile(s.mcpPath(), []byte(text), 0o600)
 }
 
-// OpenDir 用系统文件管理器打开目录（跨平台）；仅允许打开 ~/.boss 下已存在的目录。
+// OpenDir 用系统文件管理器打开目录（跨平台）；仅允许打开 ~/.jobdesk 下已存在的目录。
 func (s *Service) OpenDir(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("路径为空")

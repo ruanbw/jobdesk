@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/greet"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/greet"
+	"jobdesk/internal/store"
 )
 
 func newTestServer(t *testing.T, onTheme func(string)) http.Handler {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/store"
 )
 
 func TestJobStageAndNoteEndpoints(t *testing.T) {

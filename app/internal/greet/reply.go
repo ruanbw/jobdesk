@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/llm"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/llm"
+	"jobdesk/internal/store"
 )
 
 // 支持的多轮回复沟通场景。

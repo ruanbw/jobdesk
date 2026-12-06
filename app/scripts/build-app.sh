@@ -1,5 +1,5 @@
 #!/bin/sh
-# 组装 boss.app：Go 二进制 + 内嵌前端 + 打包的 bun/pi 运行时
+# 组装 JobDesk.app：Go 二进制 + 内嵌前端 + 打包的 bun/pi 运行时
 #   ./scripts/build-app.sh                 # 本机架构
 #   ARCH=arm64 ./scripts/build-app.sh      # 指定架构（bun 也按该架构下载）
 set -eu
@@ -14,7 +14,7 @@ case "$ARCH" in
   *) echo "unsupported arch: $ARCH"; exit 1 ;;
 esac
 
-APP_NAME="boss"
+APP_NAME="JobDesk"
 VERSION="${VERSION:-0.1.0}"
 UPDATE_PUBKEY="${UPDATE_PUBKEY:-}"
 LDFLAGS="-w -s -X main.version=${VERSION}"
@@ -32,16 +32,16 @@ echo "==> 2/4 前端"
 echo "==> 3/4 Go 二进制 (${GOARCH})"
 # wails 的 macOS 后端需要 cgo；跨架构时用 clang 指定目标架构
 if [ "${GOARCH}" = "$(go env GOHOSTARCH)" ]; then
-  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/boss-bin .
+  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/jobdesk-bin .
 else
   CGO_ENABLED=1 GOARCH="${GOARCH}" CC="clang -arch ${ARCH}" \
-    go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/boss-bin .
+    go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/jobdesk-bin .
 fi
 
 echo "==> 4/4 组装 .app"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-cp /tmp/boss-bin "$OUT/Contents/MacOS/$APP_NAME"
+cp /tmp/jobdesk-bin "$OUT/Contents/MacOS/$APP_NAME"
 # 图标：macOS 只认 .icns（Finder/Dock 不读 png）；appicon.png 更新过就先重新生成
 if [ -f build/darwin/icons.icns ] && [ build/appicon.png -nt build/darwin/icons.icns ] && command -v wails3 >/dev/null 2>&1; then
   (cd build && wails3 generate icons -input appicon.png -macfilename darwin/icons.icns) >/dev/null 2>&1 || true
@@ -67,8 +67,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>$APP_NAME</string>
-  <key>CFBundleDisplayName</key><string>boss</string>
-  <key>CFBundleIdentifier</key><string>com.ruanbw.boss</string>
+  <key>CFBundleDisplayName</key><string>JobDesk</string>
+  <key>CFBundleIdentifier</key><string>com.ruanbw.jobdesk</string>
   <key>CFBundleExecutable</key><string>$APP_NAME</string>
   <key>CFBundleIconFile</key><string>$ICON_FILE</string>
   <key>CFBundlePackageType</key><string>APPL</string>

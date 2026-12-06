@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { Funnel as FetchFunnel, UpdateJobStage } from '../bindings/bossapp/dataservice'
-import type { Funnel, Job } from '../bindings/bossapp/internal/store/models'
+import { Funnel as FetchFunnel, UpdateJobStage } from '../bindings/jobdesk/dataservice'
+import type { Funnel, Job } from '../bindings/jobdesk/internal/store/models'
 import { Badge, EmptyState, cn } from './ui'
 import { IconCheck, IconJobs, IconSparkles } from './ui/icons'
 import { STAGE_OPTIONS, stageMeta, type StageValue } from './JobProgress'

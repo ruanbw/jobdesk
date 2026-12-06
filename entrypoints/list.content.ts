@@ -833,7 +833,7 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'pill';
-      pill.title = '展开 boss 排雷控制条';
+      pill.title = '展开 JobDesk 排雷控制条';
       pill.addEventListener('click', handlers.onToggleCollapse);
 
       const dot = document.createElement('span');
@@ -937,7 +937,7 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
     settingsBtn.type = 'button';
     settingsBtn.className = 'link-btn';
     settingsBtn.textContent = '规则设置 →';
-    settingsBtn.title = '打开 boss 扩展设置页';
+    settingsBtn.title = '打开 JobDesk 扩展设置页';
     settingsBtn.addEventListener('click', handlers.onOpenSettings);
 
     footer.appendChild(hint);

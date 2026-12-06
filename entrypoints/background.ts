@@ -61,9 +61,9 @@ export default defineBackground(() => {
 
   // app 后起来时自动补传（没拿到 alarms 权限时跳过，不让 background 起动失败）
   if (typeof browser.alarms?.create === 'function') {
-    browser.alarms.create('boss:flush', { periodInMinutes: 1 });
+    browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
     browser.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === 'boss:flush') void flushAndReport();
+      if (alarm.name === 'jobdesk:flush') void flushAndReport();
     });
   }
 

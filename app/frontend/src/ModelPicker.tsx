@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 
-import type { ModelOption } from '../bindings/bossapp/internal/chat/models'
+import type { ModelOption } from '../bindings/jobdesk/internal/chat/models'
 import { cn } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import { IconArrowRight, IconBrain, IconCpu } from './ui/icons'
@@ -44,7 +44,7 @@ export default function ModelPicker({
       models.map((model) => ({
         value: `${model.provider}/${model.id}`,
         label: model.id,
-        group: model.provider === 'boss' && providerLabel ? providerLabel : model.provider || '默认平台',
+        group: model.provider === 'jobdesk' && providerLabel ? providerLabel : model.provider || '默认平台',
         searchText: `${providerLabel ?? ''} ${model.provider} ${model.id}`,
       })),
     [models, providerLabel],

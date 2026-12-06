@@ -12,7 +12,7 @@ interface Props {
 const hint = (error?: string) => {
   if (!error) return ''
   if (/Failed to fetch|NetworkError|Load failed|ERR_/i.test(error)) {
-    return '连接不到桌面端：请确认 boss app 正在运行且端口配置一致。'
+    return '连接不到桌面端：请确认 JobDesk 桌面端正在运行且端口配置一致。'
   }
   if (/\b403\b/.test(error)) return '请求来源被拒绝：请检查是否有其他页面在访问本机接口。'
   return ''

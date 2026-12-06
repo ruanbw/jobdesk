@@ -19,8 +19,8 @@
     {
       "layers" : [
         {
-          "image-name" : "boss_icon_vector.svg",
-          "name" : "boss_icon_vector",
+          "image-name" : "jobdesk_icon_vector.svg",
+          "name" : "jobdesk_icon_vector",
           "position" : {
             "scale" : 0.92,
             "translation-in-points" : [

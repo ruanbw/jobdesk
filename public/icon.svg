@@ -14,16 +14,14 @@
       <stop offset="45%" stop-color="#2DD4BF" stop-opacity="0.10" />
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04" />
     </linearGradient>
-    <linearGradient id="stem-grad" x1="328" y1="206" x2="328" y2="834" gradientUnits="userSpaceOnUse">
+    <!-- 一笔连成的 J：顶端冷白，落到钩底转成品牌青色 -->
+    <linearGradient id="j-grad" x1="500" y1="194" x2="500" y2="830" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="100%" stop-color="#DCF6F2" />
-    </linearGradient>
-    <linearGradient id="bowl-grad" x1="390" y1="386" x2="740" y2="810" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5EEAD4" />
-      <stop offset="55%" stop-color="#2DD4BF" />
+      <stop offset="42%" stop-color="#EAFBF7" />
+      <stop offset="70%" stop-color="#5EEAD4" />
       <stop offset="100%" stop-color="#0D9488" />
     </linearGradient>
-    <linearGradient id="spark-grad" x1="650" y1="208" x2="730" y2="356" gradientUnits="userSpaceOnUse">
+    <linearGradient id="spark-grad" x1="775" y1="193" x2="881" y2="299" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#A7F3E8" />
       <stop offset="100%" stop-color="#2DD4BF" />
     </linearGradient>
@@ -34,14 +32,15 @@
   <rect x="68" y="68" width="888" height="888" rx="204" stroke="url(#rim-grad)" stroke-width="5" />
 
   <path
-    fill-rule="evenodd"
-    clip-rule="evenodd"
-    d="M332 386H540C663.712 386 764 486.288 764 610C764 733.712 663.712 834 540 834H332V386ZM540 504H392V716H540C598.542 716 646 668.542 646 610C646 551.458 598.542 504 540 504Z"
-    fill="url(#bowl-grad)"
+    d="M656 260V578C656 690 582 764 486 764C400 764 348 712 348 644"
+    stroke="url(#j-grad)"
+    stroke-width="132"
+    stroke-linecap="round"
+    stroke-linejoin="round"
   />
-  <rect x="264" y="206" width="128" height="628" rx="64" fill="url(#stem-grad)" />
   <path
     d="M666 208C672 256 690 274 740 282C690 290 672 308 666 356C660 308 642 290 592 282C642 274 660 256 666 208Z"
     fill="url(#spark-grad)"
+    transform="translate(828 246) scale(0.72) translate(-666 -282)"
   />
 </svg>

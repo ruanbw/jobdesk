@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 func testPaths(t *testing.T) Paths {
@@ -75,12 +75,12 @@ func TestWriteModelsMapsProtocolAndIncludesDefault(t *testing.T) {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			t.Fatalf("parse models.json: %v", err)
 		}
-		boss := cfg.Providers["boss"]
-		if boss.API != tc.wantAPI {
-			t.Errorf("kind=%s: api=%q, want %q", tc.kind, boss.API, tc.wantAPI)
+		provider := cfg.Providers["jobdesk"]
+		if provider.API != tc.wantAPI {
+			t.Errorf("kind=%s: api=%q, want %q", tc.kind, provider.API, tc.wantAPI)
 		}
-		if len(boss.Models) != 2 || boss.Models[0]["id"] != "default-model" {
-			t.Errorf("kind=%s: default model should be included, got %+v", tc.kind, boss.Models)
+		if len(provider.Models) != 2 || provider.Models[0]["id"] != "default-model" {
+			t.Errorf("kind=%s: default model should be included, got %+v", tc.kind, provider.Models)
 		}
 	}
 
@@ -263,5 +263,35 @@ func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 	}
 	if len(got.FilterRules.ExcludeCompanies) != 2 || got.FilterRules.ExcludeCompanies[0] != "外包A" || got.FilterRules.ExcludeCompanies[1] != "黑名单B" {
 		t.Errorf("excludeCompanies not trimmed/deduped: %#v", got.FilterRules.ExcludeCompanies)
+	}
+}
+
+// 品牌改名后，~/.provider 里的配置与会话要自动搬到 ~/.jobdesk。
+func TestResolveMigratesLegacyHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	legacy := filepath.Join(home, legacyHomeDirName)
+	if err := os.MkdirAll(filepath.Join(legacy, ".pi", "sessions"), 0o755); err != nil {
+		t.Fatalf("准备旧目录失败: %v", err)
+	}
+	marker := filepath.Join(legacy, "providers.json")
+	if err := os.WriteFile(marker, []byte("[]"), 0o644); err != nil {
+		t.Fatalf("准备旧 providers.json 失败: %v", err)
+	}
+
+	paths, err := Resolve()
+	if err != nil {
+		t.Fatalf("Resolve 失败: %v", err)
+	}
+
+	if want := filepath.Join(home, homeDirName); paths.Root != want {
+		t.Errorf("Root = %q, 期望 %q", paths.Root, want)
+	}
+	if _, err := os.Stat(filepath.Join(paths.Root, "providers.json")); err != nil {
+		t.Errorf("providers.json 未迁移过来: %v", err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Errorf("旧目录应已搬走，仍存在: %v", err)
 	}
 }

@@ -22,15 +22,15 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	"bossapp/internal/api"
-	"bossapp/internal/appcfg"
-	"bossapp/internal/chat"
-	"bossapp/internal/config"
-	"bossapp/internal/greet"
-	"bossapp/internal/llm"
-	"bossapp/internal/resume"
-	"bossapp/internal/store"
-	"bossapp/internal/update"
+	"jobdesk/internal/api"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/chat"
+	"jobdesk/internal/config"
+	"jobdesk/internal/greet"
+	"jobdesk/internal/llm"
+	"jobdesk/internal/resume"
+	"jobdesk/internal/store"
+	"jobdesk/internal/update"
 )
 
 // 编译期注入：-X main.version=... -X main.updatePublicKey=...
@@ -432,7 +432,7 @@ func main() {
 
 	paths, err := appcfg.Resolve()
 	if err != nil {
-		log.Fatalf("准备 ~/.boss 配置目录失败: %v", err)
+		log.Fatalf("准备 ~/.jobdesk 配置目录失败: %v", err)
 	}
 	providers := appcfg.NewProviderStore(paths)
 	providers.MigrateFromDB(st)
@@ -481,7 +481,7 @@ func main() {
 	chatService := chat.New(providers, runtime, nil)
 	chatService.SetStore(st)
 
-	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
+	updateService, err := update.New(version, envOr("JOBDESK_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {
 			if a := appRef.Load(); a != nil {
 				a.Event.Emit(name, payload)
@@ -497,7 +497,7 @@ func main() {
 	}
 
 	app := application.New(application.Options{
-		Name:        "boss",
+		Name:        "JobDesk",
 		Description: "BOSS 岗位与简历本地库",
 		Services: []application.Service{
 			application.NewService(&DataService{
@@ -526,8 +526,8 @@ func main() {
 	loopCtx, stopLoop := context.WithCancel(context.Background())
 	defer stopLoop()
 
-	// 本地验证/调试用：BOSS_UPDATE_AUTOCHECK=1 时启动即检查并安装
-	if os.Getenv("BOSS_UPDATE_AUTOCHECK") == "1" && updateService != nil {
+	// 本地验证/调试用：JOBDESK_UPDATE_AUTOCHECK=1 时启动即检查并安装
+	if os.Getenv("JOBDESK_UPDATE_AUTOCHECK") == "1" && updateService != nil {
 		go func() {
 			info, err := updateService.Check(loopCtx)
 			if err != nil {
@@ -553,7 +553,7 @@ func main() {
 	go runUpdateLoop(loopCtx, updateService, providers, app)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "boss",
+		Title:            "JobDesk · 求职台",
 		Width:            1100,
 		Height:           780,
 		BackgroundColour: application.NewRGB(22, 24, 29),
@@ -572,7 +572,7 @@ func main() {
 
 	tray := app.SystemTray.New()
 	tray.SetIcon(appIcon)
-	tray.SetTooltip("boss")
+	tray.SetTooltip("JobDesk · 求职台")
 	trayMenu := application.NewMenu()
 	trayMenu.Add("显示窗口").OnClick(func(*application.Context) {
 		window.Show()
@@ -596,7 +596,7 @@ func main() {
 
 // bundledRuntimeDir 找随 app 打包的运行时：优先环境变量，其次 exe 同级/上一级
 func bundledRuntimeDir() string {
-	if dir := os.Getenv("BOSS_RUNTIME_DIR"); dir != "" {
+	if dir := os.Getenv("JOBDESK_RUNTIME_DIR"); dir != "" {
 		return dir
 	}
 	exe, err := os.Executable()

@@ -2,7 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './tailwind.css'
 import App from './App'
-import { ClientLog } from '../bindings/bossapp/dataservice'
+import { ClientLog } from '../bindings/jobdesk/dataservice'
 
 const report = (text: string) => {
   void ClientLog(text).catch(() => {})

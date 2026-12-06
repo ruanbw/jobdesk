@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/renameio/v2"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 const (

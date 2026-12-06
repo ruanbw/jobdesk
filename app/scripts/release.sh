@@ -25,11 +25,11 @@ for ARCH in $ARCHS; do
   # --norsrc：不加这个，zip 里会有 ._* AppleDouble 条目，解压后破坏 codesign 封印，
   # updater 会判定 "bundle failed signature verification" 并回滚
   # 首次安装包（含 runtime）
-  (cd dist && ditto -c -k --norsrc --keepParent boss.app "$ROOT/$OUT/boss_${VERSION}_darwin_${ARCH}_full.zip")
+  (cd dist && ditto -c -k --norsrc --keepParent JobDesk.app "$ROOT/$OUT/jobdesk_${VERSION}_darwin_${ARCH}_full.zip")
 
   # 增量包（不含 runtime）：单独构建，签名覆盖最终内容
   THIN=1 ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh >/dev/null
-  (cd dist && ditto -c -k --norsrc --keepParent boss.app "$ROOT/$OUT/boss_${VERSION}_darwin_${ARCH}.zip")
+  (cd dist && ditto -c -k --norsrc --keepParent JobDesk.app "$ROOT/$OUT/jobdesk_${VERSION}_darwin_${ARCH}.zip")
 done
 
 echo "==> 生成更新清单"
@@ -39,7 +39,7 @@ for ARCH in $ARCHS; do
     x86_64) GOARCH=amd64 ;;
     arm64) GOARCH=arm64 ;;
   esac
-  ARGS="$ARGS darwin/$GOARCH/$OUT/boss_${VERSION}_darwin_${ARCH}.zip"
+  ARGS="$ARGS darwin/$GOARCH/$OUT/jobdesk_${VERSION}_darwin_${ARCH}.zip"
 done
 
 # shellcheck disable=SC2086

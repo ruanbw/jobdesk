@@ -1,8 +1,12 @@
+import { browser } from 'wxt/browser'
+
 import { api } from './api.ts'
+import { migrateKey } from './storage.ts'
 
 export type Theme = 'auto' | 'light' | 'dark'
 
-const KEY = 'boss:theme'
+const KEY = 'jobdesk:theme'
+const LEGACY_KEY = 'boss:theme'
 const THEMES: Theme[] = ['auto', 'light', 'dark']
 
 export function normalizeTheme(value?: string | null): Theme {
@@ -19,11 +23,12 @@ export function applyTheme(theme: Theme) {
 }
 
 export async function loadTheme(): Promise<Theme> {
+  await migrateKey(KEY, LEGACY_KEY)
   const stored = await browser.storage.local.get(KEY)
   return normalizeTheme(stored[KEY] as string | undefined)
 }
 
-/** 先立即套用本地缓存，再尝试从 boss app 拉取统一主题 */
+/** 先立即套用本地缓存，再尝试从 JobDesk 桌面端拉取统一主题 */
 export async function syncThemeFromApp(): Promise<Theme> {
   const local = await loadTheme()
   applyTheme(local)

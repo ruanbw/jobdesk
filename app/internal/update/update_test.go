@@ -21,7 +21,7 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	artifact := filepath.Join(dir, "boss_0.2.0_darwin_x86_64.zip")
+	artifact := filepath.Join(dir, "jobdesk_0.2.0_darwin_x86_64.zip")
 	payload := []byte("fake zip payload")
 	if err := os.WriteFile(artifact, payload, 0o644); err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	}
 
 	art := parsed.Artifacts[0]
-	if art.URL != "https://example.test/download/boss_0.2.0_darwin_x86_64.zip" {
+	if art.URL != "https://example.test/download/jobdesk_0.2.0_darwin_x86_64.zip" {
 		t.Errorf("url = %q", art.URL)
 	}
 	if art.Size != int64(len(payload)) {
@@ -81,7 +81,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	artifact := filepath.Join(dir, "boss_0.2.0_darwin_amd64.zip")
+	artifact := filepath.Join(dir, "jobdesk_0.2.0_darwin_amd64.zip")
 	if err := os.WriteFile(artifact, []byte("payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}

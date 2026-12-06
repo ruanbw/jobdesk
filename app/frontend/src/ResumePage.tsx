@@ -20,12 +20,12 @@ import {
   SaveResumeTemplate,
   SaveResumeVersion,
   SetActiveResume,
-} from '../bindings/bossapp/dataservice'
+} from '../bindings/jobdesk/dataservice'
 import type {
   Resume as ResumeModel,
   ResumeTemplate,
   Section,
-} from '../bindings/bossapp/internal/store/models'
+} from '../bindings/jobdesk/internal/store/models'
 import { Badge, Button, ConfirmButton, EmptyState, Notice, SegmentedControl, cn } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import ResumeEditor from './resume/ResumeEditor'

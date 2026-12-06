@@ -34,7 +34,7 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
 
   return (
     <>
-      {offline && <Notice kind="muted">桌面端未运行，启动 boss app 后可同步并查看本地简历。</Notice>}
+      {offline && <Notice kind="muted">桌面端未运行，启动 JobDesk 桌面端后可同步并查看本地简历。</Notice>}
 
       {resume ? (
         <>

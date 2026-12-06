@@ -1750,7 +1750,7 @@ func scoreExtractedText(text string) float64 {
 
 // extractPDFTextFallbacks 当纯 Go 解析结果不足或含乱码时，尝试系统工具（pdftotext / macOS Quartz / JXA PDFKit / strings）。
 func extractPDFTextFallbacks(data []byte) []string {
-	tmp, err := os.CreateTemp("", "boss-resume-*.pdf")
+	tmp, err := os.CreateTemp("", "jobdesk-resume-*.pdf")
 	if err != nil {
 		return nil
 	}

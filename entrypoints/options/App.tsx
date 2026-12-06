@@ -251,12 +251,12 @@ export default function App() {
     setStatus({ text: '正在测试连接…', kind: 'muted' })
     try {
       await api.health(normalized)
-      setStatus({ text: 'boss 桌面端在线，数据同步正常', kind: 'ok' })
+      setStatus({ text: 'JobDesk 桌面端在线，数据同步正常', kind: 'ok' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       setStatus({
         text: /Failed to fetch|NetworkError|Load failed/i.test(message)
-          ? '连接失败：请确认 boss 桌面端正在运行'
+          ? '连接失败：请确认 JobDesk 桌面端正在运行'
           : `连接失败：${message}`,
         kind: 'error',
       })
@@ -268,7 +268,7 @@ export default function App() {
   const onPickTheme = async (next: Theme) => {
     setTheme(next)
     const synced = await saveTheme(next)
-    setThemeNotice(synced ? '主题已更新并同步至 boss 桌面端' : '主题已保存在本扩展（桌面端未运行，下次启动可同步）')
+    setThemeNotice(synced ? '主题已更新并同步至 JobDesk 桌面端' : '主题已保存在本扩展（桌面端未运行，下次启动可同步）')
   }
 
   const onSaveFilterRules = async () => {
@@ -286,7 +286,7 @@ export default function App() {
       setFilterRules(rules)
       setFilterStatus({
         text: synced
-          ? '排雷规则已保存并同步至 boss 桌面端'
+          ? '排雷规则已保存并同步至 JobDesk 桌面端'
           : '排雷规则已保存在本扩展（桌面端未运行，下次启动可同步）',
         kind: synced ? 'ok' : 'muted',
       })
@@ -323,7 +323,7 @@ export default function App() {
       <header className="flex items-center gap-3.5 border-b border-line pb-5">
         <BrandMark size={40} className="shrink-0" />
         <div className="flex flex-col gap-0.5">
-          <h1 className="text-[18px] font-semibold tracking-[-0.02em] text-body">boss 扩展设置</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.02em] text-body">JobDesk 扩展设置</h1>
           <p className="text-[14px] text-muted">外观主题与桌面端保持统一，默认字号 14px。</p>
         </div>
       </header>
@@ -504,7 +504,7 @@ export default function App() {
         <div className="flex flex-col gap-0.5 px-0.5">
           <h2 className="text-[13px] font-semibold text-body2">本机桌面端连接</h2>
           <p className="text-[13px] text-muted">
-            扩展不将岗位和简历留在浏览器里，统一通过本机接口写入 boss app 的 SQLite 数据库。
+            扩展不将岗位和简历留在浏览器里，统一通过本机接口写入 JobDesk 桌面端的 SQLite 数据库。
           </p>
         </div>
 

@@ -11,9 +11,9 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/greet"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/greet"
+	"jobdesk/internal/store"
 )
 
 func init() {

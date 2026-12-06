@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 var (

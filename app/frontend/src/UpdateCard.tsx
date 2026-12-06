@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/bossapp/updateapi'
-import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
+import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/jobdesk/updateapi'
+import type { Settings as UpdateSettings } from '../bindings/jobdesk/internal/appcfg/models'
 import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, Switch } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import { BrandMark, IconRefresh } from './ui/icons'
@@ -52,7 +52,7 @@ export default function UpdateCard() {
         setBusy(false)
         setStatus({ text: `更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`, kind: 'error' })
       }),
-      Events.On('boss:update:available', (payload: any) => {
+      Events.On('jobdesk:update:available', (payload: any) => {
         const info = payload?.data ?? payload
         if (info?.latest) {
           setLatest(info.latest)
@@ -118,7 +118,7 @@ export default function UpdateCard() {
 
   return (
     <>
-      <PageHeader title="版本与更新" description="管理 boss 桌面端的版本检查与自动更新策略。" />
+      <PageHeader title="版本与更新" description="管理 JobDesk 桌面端的版本检查与自动更新策略。" />
 
       <div className="flex flex-col gap-4 rounded-2xl bg-surface p-5">
         <div className="flex items-center justify-between gap-4">
@@ -126,7 +126,7 @@ export default function UpdateCard() {
             <BrandMark size={44} className="shrink-0" />
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-2">
-                <span className="text-[16px] font-semibold text-body">boss</span>
+                <span className="text-[16px] font-semibold text-body">JobDesk</span>
                 <Badge tone="neutral" className="font-mono">
                   v{current || '…'}
                 </Badge>

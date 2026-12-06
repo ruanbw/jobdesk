@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import { JobEvents, SetJobPinned, UpdateJobNote, UpdateJobStage } from '../bindings/bossapp/dataservice'
-import type { Job, JobEvent } from '../bindings/bossapp/internal/store/models'
+import { JobEvents, SetJobPinned, UpdateJobNote, UpdateJobStage } from '../bindings/jobdesk/dataservice'
+import type { Job, JobEvent } from '../bindings/jobdesk/internal/store/models'
 import { Button, Notice, cn } from './ui'
 import { IconCheck, IconSparkles } from './ui/icons'
 

@@ -1,4 +1,4 @@
-// Package appcfg 把 app 的配置集中到 ~/.boss 下的文件里：
+// Package appcfg 把 app 的配置集中到 ~/.jobdesk 下的文件里：
 // 提供商、设置、以及交给 pi 的 .pi/ 目录（models.json / mcp.json / skills / sessions）。
 // SQLite 只放数据（岗位、简历、会话元信息）。
 package appcfg
@@ -15,10 +15,15 @@ import (
 	"github.com/google/renameio/v2"
 	"github.com/google/uuid"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
-// Paths 是 ~/.boss 下的全部位置。
+const (
+	homeDirName       = ".jobdesk"
+	legacyHomeDirName = ".boss"
+)
+
+// Paths 是 ~/.jobdesk 下的全部位置。
 type Paths struct {
 	Root          string
 	Providers     string
@@ -31,13 +36,20 @@ type Paths struct {
 	Conversations string
 }
 
-// Resolve 返回 ~/.boss 的布局，并把目录建好。
+// Resolve 返回 ~/.jobdesk 的布局，并把目录建好。
 func Resolve() (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Paths{}, err
 	}
-	root := filepath.Join(home, ".boss")
+	root := filepath.Join(home, homeDirName)
+	// 品牌改名（boss → JobDesk）：旧目录整体搬过来，providers/settings/会话都不丢
+	if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
+		legacy := filepath.Join(home, legacyHomeDirName)
+		if _, legacyErr := os.Stat(legacy); legacyErr == nil {
+			_ = os.Rename(legacy, root)
+		}
+	}
 	piDir := filepath.Join(root, ".pi")
 
 	paths := Paths{
@@ -204,7 +216,7 @@ func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 	return store.Provider{}, false
 }
 
-// WriteModels 生成 pi 的 ~/.boss/.pi/models.json。
+// WriteModels 生成 pi 的 ~/.jobdesk/.pi/models.json。
 func (p *ProviderStore) WriteModels(list []store.Provider) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -256,7 +268,7 @@ func (p *ProviderStore) writeModelsLocked(list []store.Provider) error {
 	config := map[string]any{
 		"$schema": "https://pi.dev/schemas/models.schema.json",
 		"providers": map[string]any{
-			"boss": map[string]any{
+			"jobdesk": map[string]any{
 				"baseUrl": provider.BaseURL,
 				"api":     piAPIForKind(provider.Kind),
 				"apiKey":  apiKeyOrPlaceholder(provider.APIKey),
@@ -342,7 +354,7 @@ type FilterRules struct {
 	AutoHideFlagged  bool     `json:"autoHideFlagged"`
 }
 
-// Settings 是 ~/.boss/settings.json 的内容。
+// Settings 是 ~/.jobdesk/settings.json 的内容。
 type Settings struct {
 	AutoCheck     bool        `json:"autoCheck"`
 	AutoDownload  bool        `json:"autoDownload"`

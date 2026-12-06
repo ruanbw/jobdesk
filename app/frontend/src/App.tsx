@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
-import type { Job, Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
-import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
+import { Connection, Jobs, Resume } from '../bindings/jobdesk/dataservice'
+import type { Job, Resume as ResumeModel } from '../bindings/jobdesk/internal/store/models'
+import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
 import Chat, { type PendingJobChat } from './Chat'
 import JobsView from './JobsView'
 import ResumePage from './ResumePage'
@@ -126,7 +126,7 @@ export default function App() {
     void fetchSettings()
       .then((settings) => applyTheme(normalizeTheme(settings.theme)))
       .catch(() => {})
-    const off = Events.On('boss:settings:theme', (payload: any) => {
+    const off = Events.On('jobdesk:settings:theme', (payload: any) => {
       const theme = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
       if (theme) applyTheme(normalizeTheme(theme))
     })

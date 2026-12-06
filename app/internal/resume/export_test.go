@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 func sampleDoc() store.TemplateDoc {

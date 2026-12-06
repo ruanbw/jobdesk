@@ -8,7 +8,7 @@ import type {
   Resume as ResumeBinding,
   TemplateDoc,
   TemplateSection,
-} from '../../bindings/bossapp/internal/store/models'
+} from '../../bindings/jobdesk/internal/store/models'
 
 export type SectionKind = 'fields' | 'entries' | 'tags' | 'text'
 

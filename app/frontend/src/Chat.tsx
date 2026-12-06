@@ -14,10 +14,10 @@ import {
   SetThinking,
   Stop,
   Thinking,
-} from '../bindings/bossapp/chatapi'
-import { Providers } from '../bindings/bossapp/dataservice'
-import type { ContextSummary, ModelOption, Session } from '../bindings/bossapp/internal/chat/models'
-import type { Provider } from '../bindings/bossapp/internal/store/models'
+} from '../bindings/jobdesk/chatapi'
+import { Providers } from '../bindings/jobdesk/dataservice'
+import type { ContextSummary, ModelOption, Session } from '../bindings/jobdesk/internal/chat/models'
+import type { Provider } from '../bindings/jobdesk/internal/store/models'
 import ModelPicker from './ModelPicker'
 import { Button, ConfirmButton, EmptyState, Notice, cn } from './ui'
 import Markdown from './ui/Markdown'
@@ -129,7 +129,7 @@ function modelsFromProviders(providers: Provider[]): {
     }
   }
   return {
-    options: ids.map((id) => ({ provider: 'boss', id, name: id })),
+    options: ids.map((id) => ({ provider: 'jobdesk', id, name: id })),
     defaultKey: primary ? `boss/${primary}` : '',
     providerLabel: active.name?.trim() || active.kind || '默认平台',
   }
@@ -604,7 +604,7 @@ export default function Chat({
                 <EmptyState
                   bareIcon
                   icon={<BrandMark size={44} className="drop-shadow-[0_4px_12px_rgba(13,148,136,0.18)]" />}
-                  title="boss 求职助手"
+                  title="JobDesk 求职助手"
                   className="py-4"
                 >
                   内置 pi agent 驱动，支持分析岗位、优化简历与模拟面试（只读工具安全模式）。

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 func openTestStore(t *testing.T) *store.Store {

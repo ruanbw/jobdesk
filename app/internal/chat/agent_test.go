@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"bossapp/internal/appcfg"
-	"bossapp/internal/store"
+	"jobdesk/internal/appcfg"
+	"jobdesk/internal/store"
 )
 
 func newTestProviderStore(t *testing.T) *appcfg.ProviderStore {
@@ -138,15 +138,15 @@ func TestWriteModelsFillsApiKeyPlaceholder(t *testing.T) {
 		t.Fatalf("models.json 不是合法 JSON: %v", err)
 	}
 
-	boss, ok := config.Providers["boss"]
+	provider, ok := config.Providers["jobdesk"]
 	if !ok {
-		t.Fatal("缺少 boss provider")
+		t.Fatal("缺少 jobdesk provider")
 	}
-	if boss.APIKey == "" {
+	if provider.APIKey == "" {
 		t.Error("apiKey 为空会让 pi 拒绝加载（must not have fewer than 1 characters）")
 	}
-	if boss.API != "openai-completions" || boss.BaseURL == "" || len(boss.Models) == 0 {
-		t.Errorf("models.json 内容不对: %+v", boss)
+	if provider.API != "openai-completions" || provider.BaseURL == "" || len(provider.Models) == 0 {
+		t.Errorf("models.json 内容不对: %+v", provider)
 	}
 }
 

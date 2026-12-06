@@ -1129,13 +1129,13 @@ function ensureButton() {
         const reason = result?.error ?? '没有返回内容';
         greetButton.textContent = '生成失败（悬停看原因）';
         greetButton.title = reason;
-        console.warn('[boss] 生成打招呼语失败:', reason);
+        console.warn('[jobdesk] 生成打招呼语失败:', reason);
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       greetButton.textContent = '生成失败（悬停看原因）';
       greetButton.title = reason;
-      console.warn('[boss] 生成打招呼语失败:', reason);
+      console.warn('[jobdesk] 生成打招呼语失败:', reason);
     } finally {
       resetTimer = setTimeout(() => {
         greetButton.dataset.busy = '';

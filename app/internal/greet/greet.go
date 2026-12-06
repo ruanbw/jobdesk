@@ -2,7 +2,7 @@
 package greet
 
 import (
-	"bossapp/internal/appcfg"
+	"jobdesk/internal/appcfg"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"bossapp/internal/llm"
-	"bossapp/internal/store"
+	"jobdesk/internal/llm"
+	"jobdesk/internal/store"
 )
 
 // System 是生成打招呼语的角色设定与硬约束。

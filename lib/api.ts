@@ -3,6 +3,8 @@ import {
   normalizeFilterRules,
   type FilterRules,
 } from '@/lib/boss/filter.ts';
+import { migrateKey } from '@/lib/storage.ts';
+import { browser } from 'wxt/browser';
 
 export { DEFAULT_FILTER_RULES, normalizeFilterRules, type FilterRules };
 
@@ -152,10 +154,13 @@ export interface Settings {
 }
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:7382';
-const SETTINGS_KEY = 'boss:settings';
-const FILTER_RULES_KEY = 'boss:filterRules';
+const SETTINGS_KEY = 'jobdesk:settings';
+const LEGACY_SETTINGS_KEY = 'boss:settings';
+const FILTER_RULES_KEY = 'jobdesk:filterRules';
+const LEGACY_FILTER_RULES_KEY = 'boss:filterRules';
 
 export async function getSettings(): Promise<Settings> {
+  await migrateKey(SETTINGS_KEY, LEGACY_SETTINGS_KEY);
   const stored = await browser.storage.local.get(SETTINGS_KEY);
   const value = (stored[SETTINGS_KEY] as Partial<Settings> | undefined) ?? {};
   return { baseUrl: value.baseUrl || DEFAULT_BASE_URL };
@@ -166,6 +171,7 @@ export async function saveSettings(settings: Settings): Promise<void> {
 }
 
 export async function loadCachedFilterRules(): Promise<FilterRules> {
+  await migrateKey(FILTER_RULES_KEY, LEGACY_FILTER_RULES_KEY);
   const stored = await browser.storage.local.get(FILTER_RULES_KEY);
   const value = stored[FILTER_RULES_KEY] as Partial<FilterRules> | undefined;
   return normalizeFilterRules(value);
@@ -177,7 +183,7 @@ export async function saveCachedFilterRules(rules: Partial<FilterRules>): Promis
   return normalized;
 }
 
-/** 优先从 boss 桌面端拉取最新排雷规则并写入本地缓存；桌面端离线时优雅降级到本地缓存 */
+/** 优先从 JobDesk 桌面端拉取最新排雷规则并写入本地缓存；桌面端离线时优雅降级到本地缓存 */
 export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; online: boolean }> {
   try {
     const remote = await api.getSettings();
@@ -193,7 +199,7 @@ export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; on
   }
 }
 
-/** 保存排雷规则：先写本地缓存兜底，再尝试同步至 boss 桌面端 */
+/** 保存排雷规则：先写本地缓存兜底，再尝试同步至 JobDesk 桌面端 */
 export async function saveFilterRules(rules: FilterRules): Promise<{ rules: FilterRules; synced: boolean }> {
   const normalized = await saveCachedFilterRules(rules);
   try {

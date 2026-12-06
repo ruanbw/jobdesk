@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 // DocToResume 把结构化简历内容转成一条简历版本快照：

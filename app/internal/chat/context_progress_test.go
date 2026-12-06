@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"bossapp/internal/store"
+	"jobdesk/internal/store"
 )
 
 func TestSyncContextExportsStageAndNote(t *testing.T) {

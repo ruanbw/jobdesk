@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { GenerateGreetingWithOptions } from '../bindings/bossapp/dataservice'
-import type { Assessment, Options as GreetOptions } from '../bindings/bossapp/internal/greet/models'
-import type { Job } from '../bindings/bossapp/internal/store/models'
-import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
+import { GenerateGreetingWithOptions } from '../bindings/jobdesk/dataservice'
+import type { Assessment, Options as GreetOptions } from '../bindings/jobdesk/internal/greet/models'
+import type { Job } from '../bindings/jobdesk/internal/store/models'
+import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
 import { Badge, Button, EmptyState, Notice, cn } from './ui'
 import JobBoard from './JobBoard'
 import JobProgress, { STAGE_OPTIONS, stageMeta } from './JobProgress'

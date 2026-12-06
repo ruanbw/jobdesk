@@ -189,12 +189,22 @@ function EntryEditor({ entry, index, total, onChange, onMove, onDelete }: EntryE
         value={entry.bullets.join('\n')}
         placeholder="一行一条要点"
         aria-label="条目要点"
-        onChange={(event) =>
-          set({ bullets: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })
-        }
+        // 不能过滤空行：Enter 产生的空串被滤掉后受控 textarea 会立刻回写，
+        // 换行消失、光标继续拼在同一行（只有两侧都非空的中间行能留下）。
+        // 首尾空行留到失焦时再清理。
+        onChange={(event) => set({ bullets: event.target.value.split('\n').map((line) => line.trim()) })}
+        onBlur={() => set({ bullets: trimBulletLines(entry.bullets) })}
       />
     </div>
   )
+}
+
+function trimBulletLines(bullets: string[]): string[] {
+  let start = 0
+  let end = bullets.length
+  while (start < end && !bullets[start].trim()) start += 1
+  while (end > start && !bullets[end - 1].trim()) end -= 1
+  return bullets.slice(start, end)
 }
 
 function EntriesBody({ section, onChange }: SectionBodyProps) {

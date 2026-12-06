@@ -12,6 +12,14 @@ VERSION="${VERSION:?用法: VERSION=0.2.0 SIGNING_KEY=<pem> [NOTES=...] ./script
 SIGNING_KEY="${SIGNING_KEY:?需要 ed25519 私钥路径（go run ./cmd/sign-release -genkey dist/keys）}"
 NOTES="${NOTES:-}"
 UPDATE_PUBKEY="${UPDATE_PUBKEY:-$(cat dist/keys/signing.pub 2>/dev/null || true)}"
+# 公钥为空时 main.go 会把 updatePublicKey 留成空串，安装端只校 sha256、不验
+# ed25519 签名——签名清单形同虚设。发布构建必须显式带上公钥。
+if [ -z "$UPDATE_PUBKEY" ]; then
+  echo "错误：没有 updatePublicKey。"
+  echo "缺少 dist/keys/signing.pub 时 build-app.sh 会把公钥留空，安装端就不验签名。"
+  echo "请用 UPDATE_PUBKEY=<base64 公钥> 显式指定，或先跑 sign-release -genkey。"
+  exit 1
+fi
 OUT="dist/release"
 
 rm -rf "$OUT"
@@ -20,7 +28,8 @@ mkdir -p "$OUT"
 ARCHS="${ARCHS:-x86_64 arm64}"
 for ARCH in $ARCHS; do
   echo "==> 构建 darwin/$ARCH"
-  ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh >/dev/null
+  # 不要把构建输出栗掉：codesign / 图标 / 运行时校验的失败与警告都在这里
+  ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh
 
   # --norsrc：不加这个，zip 里会有 ._* AppleDouble 条目，解压后破坏 codesign 封印，
   # updater 会判定 "bundle failed signature verification" 并回滚
@@ -28,7 +37,7 @@ for ARCH in $ARCHS; do
   (cd dist && ditto -c -k --norsrc --keepParent JobDesk.app "$ROOT/$OUT/jobdesk_${VERSION}_darwin_${ARCH}_full.zip")
 
   # 增量包（不含 runtime）：单独构建，签名覆盖最终内容
-  THIN=1 ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh >/dev/null
+  THIN=1 ARCH="$ARCH" VERSION="$VERSION" UPDATE_PUBKEY="$UPDATE_PUBKEY" ./scripts/build-app.sh
   (cd dist && ditto -c -k --norsrc --keepParent JobDesk.app "$ROOT/$OUT/jobdesk_${VERSION}_darwin_${ARCH}.zip")
 done
 

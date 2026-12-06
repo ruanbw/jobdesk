@@ -50,18 +50,84 @@ type Service struct {
 	store       *store.Store
 	focusedJobs map[string]string
 	clients     map[string]*piagent.Client
-	startGroup  singleflight.Group
+	// 每个会话最近一次活动时间（发消息、收事件），用于回收闲置的 pi 子进程。
+	// 每「看一眼」的会话都会拉起一个常驻子进程，不回收的话托盘应用会持续累积。
+	lastActive map[string]time.Time
+	startGroup singleflight.Group
+	stopSweep  chan struct{}
+	stopOnce   sync.Once
 }
 
+const (
+	// 闲置超过这个时长且没有事件活动的会话会被关掉（下次使用会自动重启）
+	clientIdleTTL = 20 * time.Minute
+	// 回收巡检间隔
+	clientSweepInterval = 2 * time.Minute
+)
+
 func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
-	return &Service{
+	s := &Service{
 		providers:   providers,
 		paths:       providers.Paths(),
 		runtime:     runtimeDir,
 		emit:        emit,
 		focusedJobs: map[string]string{},
 		clients:     map[string]*piagent.Client{},
+		lastActive:  map[string]time.Time{},
+		stopSweep:   make(chan struct{}),
 	}
+	go s.sweepIdleClients()
+	return s
+}
+
+// touchClient 记录会话活动时间；事件流也会调用，避免把正在生成的会话回收掉。
+func (s *Service) touchClient(id string) {
+	s.mu.Lock()
+	s.lastActive[id] = time.Now()
+	s.mu.Unlock()
+}
+
+func (s *Service) sweepIdleClients() {
+	ticker := time.NewTicker(clientSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopSweep:
+			return
+		case <-ticker.C:
+			s.closeIdleClients()
+		}
+	}
+}
+
+func (s *Service) closeIdleClients() {
+	cutoff := time.Now().Add(-clientIdleTTL)
+
+	s.mu.Lock()
+	closing := make([]*piagent.Client, 0, len(s.clients))
+	for id, client := range s.clients {
+		last, tracked := s.lastActive[id]
+		if tracked && last.After(cutoff) {
+			continue
+		}
+		closing = append(closing, client)
+		delete(s.clients, id)
+		delete(s.lastActive, id)
+	}
+	s.mu.Unlock()
+
+	// 关闭放在锁外：Close 要等 stdout 读取与进程退出
+	for _, client := range closing {
+		if client != nil {
+			_ = client.Close()
+		}
+	}
+}
+
+// Close 停掉回收巡检并关闭所有子进程（应用退出时调用）。
+func (s *Service) Close() error {
+	s.stopOnce.Do(func() { close(s.stopSweep) })
+	return s.Restart()
 }
 
 func validSessionID(id string) bool {
@@ -211,6 +277,7 @@ func (s *Service) Send(id, text string) error {
 	if err := client.Prompt(text); err != nil {
 		return err
 	}
+	s.touchClient(id)
 
 	s.notify("chat:sessions", nil)
 	return nil
@@ -245,6 +312,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 
 	s.mu.Lock()
 	if client, ok := s.clients[id]; ok {
+		s.lastActive[id] = time.Now()
 		s.mu.Unlock()
 		return client, nil
 	}
@@ -323,6 +391,7 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 		System:     prompt,
 		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
 		OnEvent: func(event piagent.Event) {
+			s.touchClient(id)
 			s.notify("chat:event", map[string]any{"conversationId": id, "type": event.Type, "raw": json.RawMessage(event.Raw)})
 		},
 		OnExit: func(err error) {
@@ -462,6 +531,7 @@ func (s *Service) Restart() error {
 	for id, client := range s.clients {
 		clients = append(clients, client)
 		delete(s.clients, id)
+		delete(s.lastActive, id)
 	}
 	s.mu.Unlock()
 

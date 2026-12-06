@@ -580,7 +580,8 @@ func main() {
 	}
 
 	stopLoop()
-	_ = chatService.Restart()
+	// 关闭回收巡检并收尾所有 pi 子进程
+	_ = chatService.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

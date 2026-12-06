@@ -163,3 +163,29 @@ func TestRejectsUnsafeSessionIDAndOpenDir(t *testing.T) {
 		t.Error("OpenDir 不应允许打开配置目录以外的路径")
 	}
 }
+
+func TestServiceCloseIsIdempotent(t *testing.T) {
+	svc := newTestService(t)
+
+	if err := svc.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	// 退出路径可能重复调用；关两次不应 panic（stopSweep 只能 close 一次）
+	if err := svc.Close(); err != nil {
+		t.Fatalf("second close: %v", err)
+	}
+}
+
+func TestCloseIdleClientsSkipsActiveSessions(t *testing.T) {
+	svc := newTestService(t)
+	// 记录一个刚活动过的会话：不该被回收（clients 为空，这里验证 lastActive 语义）
+	svc.touchClient("recent")
+	svc.closeIdleClients()
+
+	svc.mu.Lock()
+	_, tracked := svc.lastActive["recent"]
+	svc.mu.Unlock()
+	if !tracked {
+		t.Error("活跃会话不应被巡检清掉")
+	}
+}

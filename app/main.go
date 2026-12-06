@@ -618,21 +618,54 @@ func runtimeDir(appData, bundled string) string {
 	return bundled
 }
 
+// runtimeMarker 记录副本来自哪个构建：应用版本 + 内置 bun 大小 + 内置 pi 版本。
+// 只判断 .ready 是否存在时，新 .app 里升级过的 bun/pi 对已装过 full 包的用户
+// 永远不生效（runtimeDir 总是优先返回 app data 里的旧副本）。
+func runtimeMarker(bundled string) string {
+	marker := version
+	if info, err := os.Stat(filepath.Join(bundled, "bun")); err == nil {
+		marker += fmt.Sprintf("|%d", info.Size())
+	}
+	if raw, err := os.ReadFile(filepath.Join(bundled, "pi", "package.json")); err == nil {
+		var pkg struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(raw, &pkg) == nil && pkg.Version != "" {
+			marker += "|" + pkg.Version
+		}
+	}
+	return marker
+}
+
 func ensureRuntime(appData, bundled string) error {
 	installed := filepath.Join(appData, "runtime")
-	if _, err := os.Stat(filepath.Join(installed, ".ready")); err == nil {
-		return nil
-	}
 	if _, err := os.Stat(filepath.Join(bundled, "bun")); err != nil {
 		return nil // 薄包里没有运行时，等更新流程补齐
+	}
+
+	want := runtimeMarker(bundled)
+	if raw, err := os.ReadFile(filepath.Join(installed, ".ready")); err == nil {
+		if strings.TrimSpace(string(raw)) == want {
+			return nil
+		}
+	}
+
+	// 先写到临时目录再原子替换：旧逻辑先 RemoveAll 再拷贝，两个实例同时启动时
+	// 一个会把另一个正在拷贝（甚至正在使用）的 runtime 毁掉
+	tmp := installed + ".tmp"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := copyTree(bundled, tmp); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ".ready"), []byte(want), 0o644); err != nil {
+		return err
 	}
 	if err := os.RemoveAll(installed); err != nil {
 		return err
 	}
-	if err := copyTree(bundled, installed); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(installed, ".ready"), []byte(version), 0o644)
+	return os.Rename(tmp, installed)
 }
 
 func copyTree(src, dst string) error {

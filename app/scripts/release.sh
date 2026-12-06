@@ -53,7 +53,7 @@ done
 
 # shellcheck disable=SC2086
 go run ./cmd/sign-release -key "$SIGNING_KEY" -version "$VERSION" -notes "$NOTES" \
-  -base-url "https://github.com/ruanbw/boss/releases/download/v${VERSION}" \
+  -base-url "https://github.com/ruanbw/jobdesk/releases/download/v${VERSION}" \
   -out "$OUT/latest.json" $ARGS
 
 (cd "$OUT" && shasum -a 256 ./*.zip > checksums.txt)

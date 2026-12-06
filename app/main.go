@@ -45,7 +45,7 @@ const (
 var (
 	version         = "0.1.0"
 	updatePublicKey = "" // ed25519 公钥（base64）；为空时不校验签名，只适用于本地调试构建，发布构建必须注入
-	updateManifest  = "https://raw.githubusercontent.com/ruanbw/boss/main/updates/latest.json"
+	updateManifest  = "https://raw.githubusercontent.com/ruanbw/jobdesk/main/updates/latest.json"
 )
 
 //go:embed all:frontend/dist

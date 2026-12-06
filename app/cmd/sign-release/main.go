@@ -7,7 +7,7 @@
 // 生成清单：
 //
 //	go run ./cmd/sign-release -key dist/keys/signing.key -version 0.2.0 \
-//	  -base-url https://github.com/ruanbw/boss/releases/download/v0.2.0 \
+//	  -base-url https://github.com/ruanbw/jobdesk/releases/download/v0.2.0 \
 //	  -out dist/release/latest.json \
 //	  darwin/amd64/dist/release/jobdesk_0.2.0_darwin_x86_64.zip \
 //	  darwin/arm64/dist/release/jobdesk_0.2.0_darwin_arm64.zip

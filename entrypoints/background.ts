@@ -16,6 +16,7 @@ import {
 import type { JobInfo } from '@/lib/boss/messages.ts';
 import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
 import { jobId } from '@/lib/boss/url.ts';
+import { pushPendingTheme } from '@/lib/theme.ts';
 
 type Message =
   | { type: 'RECORD_JOB'; job: JobInfo; visit: boolean }
@@ -65,13 +66,15 @@ export default defineBackground(() => {
     browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
     browser.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === 'jobdesk:flush') {
+        void pushPendingTheme();
         void pushPendingFilterRules();
         void flushAndReport();
       }
     });
   }
 
-  // 桌面端上次没起来时改的排雷规则，现在补推
+  // 桌面端上次没起来时改的主题与排雷规则，现在补推
+  void pushPendingTheme();
   void pushPendingFilterRules();
   void flushAndReport();
 });

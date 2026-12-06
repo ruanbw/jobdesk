@@ -1,0 +1,12 @@
+# 内置运行时校验值（bun 1.4.5 的解压后二进制）
+#
+# 运行时会被 main.go 直接执行（用来跑 pi agent），所以它既是发布产物的一部分，
+# 也是供应链入口：必须固定版本 + 校验内容，否则同一个 VERSION 隔周重跑会打出
+# 不同字节的包，上游资产被替换就等于在所有用户机上执行任意代码。
+#
+# 更新步骤：
+#   1. 改 fetch-runtime.sh 里的 BUN_VERSION
+#   2. ARCH=arm64 ./scripts/fetch-runtime.sh && ARCH=x86_64 ./scripts/fetch-runtime.sh
+#   3. 用新二进制的 shasum -a 256 结果更新下面的行
+88f97645b270aef20f9f9442f1658461cab3e7128e658af4615144e3396f084a  bun-x86_64
+e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f  bun-arm64

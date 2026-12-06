@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -48,8 +48,7 @@ var (
 	updateManifest  = "https://raw.githubusercontent.com/ruanbw/jobdesk/main/updates/latest.json"
 )
 
-//go:embed all:frontend/dist
-var assets embed.FS
+// 前端产物在 assets_prod.go 里内嵌（仅 production tag）。
 
 //go:embed build/appicon.png
 var appIcon []byte

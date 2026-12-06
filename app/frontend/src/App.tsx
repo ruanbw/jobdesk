@@ -268,7 +268,11 @@ export default function App() {
           />
         )}
 
-        {tab === 'resume' && <ResumePage activeResume={resume} onActiveChange={setResume} />}
+        {/* 简历页常驻挂载：编辑器草稿与「未保存」标记都在组件内部，
+            切 Tab 卸载会直接丢掉未保存的编辑（页内已有拦截，Tab 切换没有） */}
+        <div className={cn('min-h-0 flex-1', tab === 'resume' ? 'flex' : 'hidden')}>
+          <ResumePage activeResume={resume} onActiveChange={setResume} />
+        </div>
 
         {tab === 'settings' && (
           <Settings

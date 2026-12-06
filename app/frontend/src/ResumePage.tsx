@@ -491,6 +491,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   }
 
   const closeEditor = () => {
+    // 关闭也要拦截：右下角 ✕ 与其它入口对称，否则一处有确认、一处直接丢
+    if (editorDirty) {
+      showNotice('error', '当前编辑还未保存，请先保存后再关闭')
+      return
+    }
     setEditor(null)
     setEditorDirty(false)
     setExportedPath('')
@@ -560,6 +565,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   }
 
   const handleDeleteTemplate = async (tpl: ResumeTemplate) => {
+    // 正在编辑这个模板（或有任何未保存编辑）时先别删：删完会连带丢掉草稿
+    if (editor?.target === 'template' && editor.id === tpl.id && editorDirty) {
+      showNotice('error', '这个模板正在编辑且还未保存，请先保存或关闭编辑器再删除')
+      return
+    }
     try {
       await DeleteResumeTemplate(tpl.id)
       if (editor?.target === 'template' && editor.id === tpl.id) {

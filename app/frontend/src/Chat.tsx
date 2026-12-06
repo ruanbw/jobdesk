@@ -726,7 +726,7 @@ export default function Chat({
           {contextSummary && (
             <div className="mx-auto mb-2 flex w-full max-w-[720px] items-center justify-between gap-2 px-1">
               <div
-                title="Agent 可自动读取本地简历与最近浏览岗位（context/resume.md、context/jobs.md）"
+                title="简历与最近浏览的岗位会作为上下文提供给助手"
                 className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[12px] text-muted"
               >
                 <span

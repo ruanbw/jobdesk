@@ -69,10 +69,7 @@ export default function Agent() {
 
   return (
     <>
-      <PageHeader
-        title="Agent"
-        description="聊天由内置的 pi 运行，配置、技能与 MCP 都保存在下方目录中。"
-      />
+      <PageHeader title="Agent" />
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
@@ -112,7 +109,7 @@ export default function Agent() {
             </ul>
           ) : (
             <p className="text-[13px] leading-relaxed text-muted">
-              将包含 <code className="font-mono text-body2">SKILL.md</code> 的技能文件夹放入上方的 Skills 目录，再点击下方「保存并重启」即可自动加载。
+              把技能文件夹放进上方的 Skills 目录，保存后即可使用。
             </p>
           )}
         </div>
@@ -120,7 +117,7 @@ export default function Agent() {
 
       <SettingGroup
         title="聊天系统提示词"
-        description="仅作用于桌面端「聊天」页；扩展的「打招呼语」使用独立的求职者人设提示词。"
+        description="只影响桌面端的聊天，不影响扩展里的打招呼语。"
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea

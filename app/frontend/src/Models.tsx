@@ -345,7 +345,7 @@ export default function Models() {
                     <span>
                       默认模型：<span className="font-mono text-body2">{provider.defaultModel || '未选择'}</span>
                     </span>
-                    <span className="tabular-nums">缓存 {provider.models?.length ?? 0} 个模型</span>
+                    <span className="tabular-nums">{provider.models?.length ?? 0} 个模型</span>
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">

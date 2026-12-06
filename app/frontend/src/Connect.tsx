@@ -65,12 +65,12 @@ export default function Connect({ connection }: Props) {
         />
         <SettingRow
           title="Agent 配置"
-          description="Agent 运行配置、MCP 与已装技能"
+          description="Agent 配置与已装技能"
           control={<code className="font-mono text-[12px] text-muted">~/.jobdesk/.pi</code>}
         />
         <SettingRow
           title="会话记录"
-          description="聊天会话与历史消息目录"
+          description="聊天会话与历史消息"
           control={<code className="font-mono text-[12px] text-muted">~/.jobdesk/conversations</code>}
         />
       </SettingGroup>

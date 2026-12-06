@@ -4,6 +4,7 @@
   "private": true,
   "description": "JobDesk · 求职台：BOSS 直聘求职工作台",
   "type": "module",
+  "packageManager": "pnpm@12.16.1",
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
@@ -12,7 +13,7 @@
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
     "compile": "tsc --noEmit",
-    "test": "node --test \"lib/**/*.test.ts\"",
+    "test": "node --import ./scripts/test-hooks.mjs --test \"lib/**/*.test.ts\"",
     "icons": "sh scripts/gen-icons.sh",
     "postinstall": "wxt prepare"
   },
@@ -25,6 +26,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@wxt-dev/module-react": "^1.1.5",
+    "linkedom": "^0.18.15",
     "tailwindcss": "4.3.5",
     "typescript": "^5.9.3",
     "web-ext": "^10.5.0",

@@ -471,3 +471,55 @@ func TestGenerateGreetPersistsMatchAndGreeting(t *testing.T) {
 		t.Fatalf("job not persisted properly after multi generate: %+v", saved2)
 	}
 }
+
+func TestFindAssertionsScopesNegationToClause(t *testing.T) {
+	gaps := []string{"无 C++ 开发经验", "无 Qt 框架使用经验"}
+
+	cases := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{
+			// 句首的「没有」不能跨逗号把后半句的 Qt 一起否掉
+			name: "混排否定与自荐",
+			text: "我虽然没有 C++ 经验，但熟悉 Qt 开发",
+			want: []string{"Qt"},
+		},
+		{
+			// 前半句的「做过」不能泄漏到后半句，把「只是了解」判成违规
+			name: "断言词不跨子句泄漏",
+			text: "我做过 3 年 Java，C++ 只是了解",
+			want: []string{"C++"},
+		},
+		{
+			name: "两句都否定",
+			text: "没有 C++ 经验，也没有 Qt 经验。",
+			want: nil,
+		},
+		{
+			name: "明确否定词",
+			text: "我不熟悉 C++，也没接触过 Qt。",
+			want: nil,
+		},
+		{
+			name: "同一子句内混合",
+			text: "无 C++ 经验但熟悉 Qt。",
+			want: []string{"Qt"},
+		},
+	}
+
+	for _, tc := range cases {
+		got := FindAssertions(tc.text, gaps)
+		if len(got) != len(tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+			continue
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+				break
+			}
+		}
+	}
+}

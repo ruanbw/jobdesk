@@ -574,11 +574,15 @@ func enforce(text string, assessment Assessment, provider *store.Provider, syste
 // 纯中文的差距（如"无音视频经验"）无法可靠做字符串校验，交给模型自己遵守。
 var techToken = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+#./-]{1,}`)
 
-var assertVerb = regexp.MustCompile(`熟悉|精通|擅长|掌握|多年|\d+\s*年|负责|做过|使用过|开发过|写过|上手过`)
+var assertVerb = regexp.MustCompile(`熟悉|精通|擅长|掌握|了解|接触过|多年|\d+\s*年|负责|做过|使用过|开发过|写过|上手过`)
 
-var negation = regexp.MustCompile(`无|没有|未|不具备|不算|并非|零`)
+var negation = regexp.MustCompile(`无|没有|未|不具备|不算|并非|零|不熟悉|不精通|不擅长|未接触|没接触|没做过|未做过`)
 
-const window = 16 // 以命中词为中心检查的字符数
+// 子句分隔符：否定只对同一条子句里的技术词生效，不能跨逗号/分号/句末。
+var clauseSep = regexp.MustCompile(`[，。；！？,;!?\n]`)
+
+// negationLookback 是技术词前可接受的否定词距离（rune）。
+const negationLookback = 6
 
 func FindAssertions(text string, gaps []string) []string {
 	if text == "" || len(gaps) == 0 {
@@ -626,21 +630,48 @@ func asserts(lower string, runes []rune, key string) bool {
 		afterAlphaNum := end < len(lower) && isASCIIAlphaNum(lower[end])
 		if !beforeAlphaNum && !afterAlphaNum {
 			runeStart := utf8.RuneCountInString(lower[:start])
-			from := runeStart - window
-			if from < 0 {
-				from = 0
-			}
-			to := runeStart + keyRunes + window
-			if to > len(runes) {
-				to = len(runes)
-			}
-			context := string(runes[from:to])
+			from, to := clauseBounds(runes, runeStart, keyRunes)
+			clause := runes[from:to]
 
-			if !negation.MatchString(context) && assertVerb.MatchString(context) {
+			// 断言词必须在同一条子句里，否则「我做过 3 年 Java，C++ 只是了解」会被误判
+			if assertVerb.MatchString(string(clause)) && !negatedBefore(clause, runeStart-from) {
 				return true
 			}
 		}
 		offset = end
 	}
 	return false
+}
+
+// clauseBounds 返回 runes 中包住 [start, start+length) 这条子句的边界（左闭右开）。
+func clauseBounds(runes []rune, start, length int) (int, int) {
+	from := 0
+	for i := start - 1; i >= 0; i-- {
+		if clauseSep.MatchString(string(runes[i])) {
+			from = i + 1
+			break
+		}
+	}
+	to := len(runes)
+	for i := start + length; i < len(runes); i++ {
+		if clauseSep.MatchString(string(runes[i])) {
+			to = i
+			break
+		}
+	}
+	return from, to
+}
+
+// negatedBefore 判断技术词（在 clause 内的 rune 偏移 offset）前面是否紧跟着否定词。
+// 只看前 negationLookback 个 rune，避免「虽然没有 C++ 经验，但熟悉 Qt」里
+// 句首的「没有」把后半句的 Qt 也一起否掉。
+func negatedBefore(clause []rune, offset int) bool {
+	if offset <= 0 {
+		return false
+	}
+	from := offset - negationLookback
+	if from < 0 {
+		from = 0
+	}
+	return negation.MatchString(string(clause[from:offset]))
 }

@@ -81,7 +81,7 @@ type TemplateDoc struct {
 - **一期是否预留 `layout`：建议预留，但只到「类型 + Normalize 防御 + `EffectiveLayout()`」这一层**。好处：二期不用改表结构、不用二次迁移，bindings 一次生成到位，侧栏归属可以先只存在于数据里。坏处：一期就产生 schema/绑定变更，且「写了不生效」的字段容易被后续 AI 生成或手工 JSON 污染；成本约 0.5 人日，回滚就是删一个结构体。
 - **一期不做的**：不建侧栏 UI、不写默认 `Sidebar` 数组、不碰 `export.go`。拖拽用已装的 `@dnd-kit/core`/`sortable`（`app/frontend/package.json` 已有），无需新依赖。
 - **必须二期一起改的**：`export.go` 主循环 + 测量器 + 预览两栏容器 + 跨列拖拽（分区归属）+ 降级规则（侧栏溢出、空分区、单条经历跨页）+ PDF 视觉回归测试。
-- 现状提醒：`app/frontend/src/resume/paper.tsx` 在当前工作树里**不存在**，预览仍是 `DocView.tsx`；A4 分页预览落地后，路线 A 的「两套引擎」问题才会真正暴露，二期开工前应先把预览的盒模型常量抽成共享模块。
+- 现状提醒：A4 分页预览 `app/frontend/src/resume/paper.tsx` 已随一期落地（版式常量与 `export.go` 对齐：A4、14/16mm 边距、9.2pt 正文）。路线 A 的「两套引擎」问题从这一刻开始真实存在：任何版式改动都要同时改 `paper.tsx` 与 `export.go`。二期开工前应把字号/间距/边距抽成共享常量（`paper.tsx` 的 `PAGE` 与 `export.go` 的 config 目前是两处手写），并加一组「预览页数 vs 导出页数」对拍。
 
 ## 六、风险与待确认
 

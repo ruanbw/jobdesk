@@ -308,7 +308,7 @@ function BlockBody({ payload }: { payload: BlockPayload }) {
 
     case 'bullet':
       return (
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm', paddingBottom: '0.8mm' }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm' }}>
           <span
             aria-hidden="true"
             style={{ ...bodyText, width: '4mm', flexShrink: 0, fontSize: '9.2pt', color: MUTED }}
@@ -329,7 +329,7 @@ function BlockBody({ payload }: { payload: BlockPayload }) {
     case 'paragraph':
       if (payload.bulleted) {
         return (
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm', paddingBottom: '0.8mm' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '2mm' }}>
             <span
               aria-hidden="true"
               style={{ ...bodyText, width: '4mm', flexShrink: 0, fontSize: '9.2pt', color: MUTED }}
@@ -377,7 +377,15 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
       )
     }
 
-    measure()
+    // 首次（还没有任何测量结果）必须同步量，否则会先闪一帧空白纸；
+    // 之后每次输入都会重建块，量高度要强制整层 layout，长简历下按 90ms 去抖，
+    // 让打字保持跟手（分页结果短暂落后于文字是可以接受的）。
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (heights.length === 0) {
+      measure()
+    } else {
+      timer = setTimeout(measure, 90)
+    }
 
     // 字体加载、容器从隐藏变为可见都会改变块高，用 ResizeObserver 补一次测量
     const observer = new ResizeObserver(measure)
@@ -388,6 +396,7 @@ export default function PaperPreview({ doc, zoom }: PaperPreviewProps) {
 
     return () => {
       cancelled = true
+      clearTimeout(timer)
       observer.disconnect()
     }
   }, [blocks])

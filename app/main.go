@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -426,6 +427,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
 	}
+	setupLog(cfg.Dir)
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
@@ -598,6 +600,27 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
+}
+
+// setupLog 在 Windows 图形构建里把日志落到 app.log。
+//
+// build-win.sh 用 -H windowsgui，进程没有控制台，stderr 无处可去：不落文件的话，
+// “更新失败”“找不到运行时”这类诊断在用户机器上等于不存在，界面只剩一句概括。
+// 文件先于 stderr 写，MultiWriter 遇错即停也不会让文件丢日志。
+func setupLog(dir string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	path := filepath.Join(dir, "app.log")
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 4<<20 {
+		_ = os.Rename(path, path+".old")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	log.SetOutput(io.MultiWriter(f, os.Stderr))
+	log.Printf("JobDesk %s 启动（%s/%s，日志 %s）", version, runtime.GOOS, runtime.GOARCH, path)
 }
 
 func bundledRuntimeDir() string {

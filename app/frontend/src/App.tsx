@@ -195,8 +195,10 @@ export default function App() {
     setPendingJobChat((prev) => (prev?.nonce === nonce ? null : prev))
   }, [])
 
-  const handleJobUpdated = useCallback((updated: Job) => {
-    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+  // patch 语义：调用方只说自己改了哪几个字段，避免各自用点击时的整份快照回写，
+  // 让并发写入（备注 onBlur 与阶段 onClick、生成打招呼语期间改阶段）互相覆盖
+  const handleJobUpdated = useCallback((id: string, patch: Partial<Job>) => {
+    setJobs((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)))
   }, [])
 
   return (

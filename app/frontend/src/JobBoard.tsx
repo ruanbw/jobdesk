@@ -73,7 +73,7 @@ export default function JobBoard({
 }: {
   jobs: Job[]
   onSelect: (id: string) => void
-  onJobUpdated: (job: Job) => void
+  onJobUpdated: (id: string, patch: Partial<Job>) => void
 }) {
   const [funnel, setFunnel] = useState<Funnel | null>(null)
   const [draggingId, setDraggingId] = useState('')
@@ -105,11 +105,11 @@ export default function JobBoard({
   const moveJob = async (job: Job, next: StageValue) => {
     if ((job.stage ?? '') === next) return
     setError('')
-    onJobUpdated({ ...job, stage: next, stageUpdatedAt: Date.now() })
+    onJobUpdated(job.id, { stage: next, stageUpdatedAt: Date.now() })
     try {
       await UpdateJobStage(job.id, next)
     } catch (err) {
-      onJobUpdated(job)
+      onJobUpdated(job.id, { stage: job.stage ?? '', stageUpdatedAt: job.stageUpdatedAt ?? 0 })
       setError(err instanceof Error ? err.message : String(err))
     }
   }

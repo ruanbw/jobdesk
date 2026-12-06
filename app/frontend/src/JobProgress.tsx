@@ -40,7 +40,7 @@ export default function JobProgress({
   onJobUpdated,
 }: {
   job: Job
-  onJobUpdated: (job: Job) => void
+  onJobUpdated: (id: string, patch: Partial<Job>) => void
 }) {
   const [stage, setStage] = useState<StageValue>((job.stage ?? '') as StageValue)
   const [note, setNote] = useState(job.note ?? '')
@@ -50,6 +50,9 @@ export default function JobProgress({
   const [savedAt, setSavedAt] = useState(0)
   const [error, setError] = useState('')
 
+  // 只在切换岗位时重置表单。原先依赖 job.stage/note/pinned，父组件每次刷新
+  // （阶段写入落地、10s 轮询、生成打招呼语）都会把正在输入的备注草稿覆盖成
+  // 数据库旧值，同时把「已保存」提示立刻清掉。
   useEffect(() => {
     setStage((job.stage ?? '') as StageValue)
     setNote(job.note ?? '')
@@ -59,7 +62,7 @@ export default function JobProgress({
     void JobEvents(job.id)
       .then((list) => setEvents(list ?? []))
       .catch(() => setEvents([]))
-  }, [job.id, job.stage, job.note, job.pinned])
+  }, [job.id])
 
   const noteDirty = useMemo(() => note !== (job.note ?? ''), [note, job.note])
 
@@ -71,7 +74,7 @@ export default function JobProgress({
     setError('')
     try {
       await UpdateJobStage(job.id, next)
-      onJobUpdated({ ...job, stage: next, stageUpdatedAt: Date.now() })
+      onJobUpdated(job.id, { stage: next, stageUpdatedAt: Date.now() })
       const list = await JobEvents(job.id)
       setEvents(list ?? [])
     } catch (err) {
@@ -88,7 +91,7 @@ export default function JobProgress({
     setError('')
     try {
       await UpdateJobNote(job.id, note)
-      onJobUpdated({ ...job, note })
+      onJobUpdated(job.id, { note })
       setSavedAt(Date.now())
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -104,7 +107,7 @@ export default function JobProgress({
     setError('')
     try {
       await SetJobPinned(job.id, next)
-      onJobUpdated({ ...job, pinned: next })
+      onJobUpdated(job.id, { pinned: next })
     } catch (err) {
       setPinned(!next)
       setError(err instanceof Error ? err.message : String(err))

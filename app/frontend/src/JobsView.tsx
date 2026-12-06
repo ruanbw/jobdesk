@@ -111,7 +111,7 @@ export default function JobsView({
   onSelect: (id: string) => void
   onStartJobChat: (job: Job, mode: 'analyze' | 'interview') => void
   onOpenModelSettings: () => void
-  onJobUpdated: (job: Job) => void
+  onJobUpdated: (id: string, patch: Partial<Job>) => void
   onRefreshJobs: () => Promise<void>
 }) {
   const [jobQuery, setJobQuery] = useState('')
@@ -250,9 +250,8 @@ export default function JobsView({
         },
       }))
 
-      onJobUpdated({
-        ...target,
-        matchLevel: assessment?.level ?? target.matchLevel,
+      onJobUpdated(target.id, {
+        matchLevel: assessment?.level || target.matchLevel,
         matchGaps: assessment?.gaps ?? target.matchGaps,
         matchTransferable: assessment?.transferable ?? target.matchTransferable,
         lastGreeting: primary,

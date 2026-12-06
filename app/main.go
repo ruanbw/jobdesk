@@ -591,19 +591,7 @@ func main() {
 	go runUpdateLoop(loopCtx, updateService, providers, chatService, app, st, cfg)
 	go keepRuntimeCurrent(loopCtx, manifestURL, filepath.Join(cfg.Dir, "runtime"))
 
-	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "JobDesk · 求职台",
-		Width:            1100,
-		Height:           780,
-		BackgroundColour: application.NewRGB(22, 24, 29),
-		URL:              "/",
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 52,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
-	})
-
+	window := newAppWindow(app, providers)
 	window.OnWindowEvent(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		window.Hide()

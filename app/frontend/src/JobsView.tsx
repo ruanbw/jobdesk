@@ -358,8 +358,8 @@ export default function JobsView({
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 岗位列表侧栏 */}
-      <aside className="flex w-[284px] shrink-0 flex-col pr-2">
+      {/* 岗位列表侧栏：宽度随窗口流体收缩（窄窗给详情留空间，宽窗封顶 284px） */}
+      <aside className="flex w-[clamp(196px,23vw,284px)] shrink-0 flex-col pr-2">
         <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">

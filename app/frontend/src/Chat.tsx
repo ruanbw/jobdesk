@@ -257,6 +257,9 @@ export default function Chat({
       }
     }
     if (thinkingRes.status === 'fulfilled') {
+      // SAFETY: ChatAPI.Thinking 返回 map{levels,current,model}（见 app/main.go），
+      // 各字段都是 string / []string；Go 侧改结构体时 TS 不会报错，所以在这里
+      // 显式断言、并在下游用 ?? 兼容缺字段。
       const state = thinkingRes.value as unknown as { levels?: string[]; current?: string; model?: string }
       setLevels(state.levels ?? [])
       setThinking(state.current ?? '')
@@ -540,8 +543,9 @@ export default function Chat({
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 左侧会话列表：与主图标栏无缝融合，顶部 52px 完全让位给 macOS 交通灯 */}
-      <aside className="flex w-[240px] shrink-0 flex-col pr-2">
+      {/* 左侧会话列表：与主图标栏无缝融合，顶部 52px 完全让位给 macOS 交通灯。
+          宽度随窗口流体收缩：窄窗时把横向空间留给消息区，宽窗封顶 240px */}
+      <aside className="flex w-[clamp(184px,20vw,240px)] shrink-0 flex-col pr-2">
         <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">

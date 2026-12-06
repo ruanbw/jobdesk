@@ -18,6 +18,7 @@ func testPaths(t *testing.T) Paths {
 		Root:          root,
 		Providers:     filepath.Join(root, "providers.json"),
 		Settings:      filepath.Join(root, "settings.json"),
+		WindowState:   filepath.Join(root, "window.json"),
 		PiDir:         piDir,
 		ModelsJSON:    filepath.Join(piDir, "models.json"),
 		MCPJSON:       filepath.Join(piDir, "mcp.json"),

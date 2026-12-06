@@ -49,8 +49,8 @@ export default function Settings({
 }) {
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 二级设置导航栏：无边框，顶部 52px 让位交通灯 */}
-      <aside className="flex w-[212px] shrink-0 flex-col pr-2">
+      {/* 二级设置导航栏：无边框，顶部 52px 让位交通灯；宽度窄窗流体收缩 */}
+      <aside className="flex w-[clamp(164px,18vw,212px)] shrink-0 flex-col pr-2">
         <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center px-3">

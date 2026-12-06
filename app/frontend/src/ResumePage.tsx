@@ -806,8 +806,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
         </div>
       )}
 
-      {/* 左侧历史版本栏（252px，与其他视图保持完全一致的 macOS 无边框侧栏几何） */}
-      <aside className="flex w-[252px] shrink-0 flex-col pr-2">
+      {/* 左侧历史版本栏（宽窗 252px，与其他视图保持一致的 macOS 无边框侧栏几何；窄窗流体收缩） */}
+      <aside className="flex w-[clamp(184px,21vw,252px)] shrink-0 flex-col pr-2">
         <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">

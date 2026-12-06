@@ -25,6 +25,7 @@ type Paths struct {
 	Root          string
 	Providers     string
 	Settings      string
+	WindowState   string
 	PiDir         string
 	ModelsJSON    string
 	MCPJSON       string
@@ -45,6 +46,7 @@ func Resolve() (Paths, error) {
 		Root:          root,
 		Providers:     filepath.Join(root, "providers.json"),
 		Settings:      filepath.Join(root, "settings.json"),
+		WindowState:   filepath.Join(root, "window.json"),
 		PiDir:         piDir,
 		ModelsJSON:    filepath.Join(piDir, "models.json"),
 		MCPJSON:       filepath.Join(piDir, "mcp.json"),

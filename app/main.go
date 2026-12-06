@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"bossapp/internal/config"
 	"bossapp/internal/greet"
 	"bossapp/internal/llm"
+	"bossapp/internal/resume"
 	"bossapp/internal/store"
 	"bossapp/internal/update"
 )
@@ -57,7 +60,69 @@ func (d *DataService) ClientLog(message string) {
 	log.Printf("CLIENT: %s", message)
 }
 
+const maxResumeImportBytes = 10 << 20 // 10MB
+
 func (d *DataService) Resume() (*store.Resume, error) { return d.store.LatestResume() }
+
+func (d *DataService) Resumes() ([]store.Resume, error) { return d.store.ListResumes() }
+
+// ImportResume 导入本地 PDF / Markdown / 纯文本简历（最大 10MB），解析入库并设为当前使用版本。
+func (d *DataService) ImportResume(filename string, contentBase64 string, label string) (*store.Resume, error) {
+	filename = strings.TrimSpace(filename)
+	if filename == "" {
+		return nil, errors.New("文件名不能为空")
+	}
+	payload := strings.TrimSpace(contentBase64)
+	if payload == "" {
+		return nil, errors.New("文件内容不能为空")
+	}
+	// 兼容 FileReader.readAsDataURL 产出的 data:...;base64, 前缀
+	if strings.HasPrefix(payload, "data:") {
+		if idx := strings.Index(payload, ","); idx >= 0 {
+			payload = payload[idx+1:]
+		}
+	}
+	payload = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, payload)
+	if base64.StdEncoding.DecodedLen(len(payload)) > maxResumeImportBytes+3 {
+		return nil, errors.New("简历文件超过 10MB 大小限制")
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(payload)
+		if err != nil {
+			return nil, fmt.Errorf("解码文件内容失败: %w", err)
+		}
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("文件内容为空")
+	}
+	if len(raw) > maxResumeImportBytes {
+		return nil, errors.New("简历文件超过 10MB 大小限制")
+	}
+
+	parsed, err := resume.Parse(filename, raw, label)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := d.store.SaveResumeWithID(parsed)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.store.Prune(time.Now()); err != nil {
+		log.Printf("导入简历后清理旧快照失败: %v", err)
+	}
+	return saved, nil
+}
+
+func (d *DataService) SetActiveResume(id int64) error { return d.store.SetActiveResume(id) }
+
+func (d *DataService) DeleteResume(id int64) error { return d.store.DeleteResume(id) }
 
 func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job) (greet.Result, error) {

@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/glebarez/sqlite"
@@ -39,12 +41,16 @@ type Section struct {
 }
 
 type Resume struct {
+	ID       int64     `json:"id"`
 	Name     string    `json:"name"`
 	Phone    string    `json:"phone"`
 	Email    string    `json:"email"`
 	Sections []Section `json:"sections"`
 	Text     string    `json:"text"`
 	URL      string    `json:"url"`
+	Source   string    `json:"source"`
+	Label    string    `json:"label"`
+	IsActive bool      `json:"isActive"`
 	SyncedAt int64     `json:"syncedAt"`
 }
 
@@ -84,6 +90,9 @@ type resumeRecord struct {
 	Sections []Section `gorm:"column:sections;serializer:json;not null;default:'[]'"`
 	Text     string    `gorm:"column:text;not null;default:''"`
 	URL      string    `gorm:"column:url;not null;default:''"`
+	Source   string    `gorm:"column:source;not null;default:'boss'"`
+	Label    string    `gorm:"column:label;not null;default:''"`
+	IsActive bool      `gorm:"column:is_active;not null;default:false"`
 	SyncedAt int64     `gorm:"column:synced_at;not null"`
 }
 
@@ -91,7 +100,7 @@ func (resumeRecord) TableName() string { return "resumes" }
 
 // schema 每张表写在一行里：AutoMigrate 的 SQLite 迁移器按逗号拆多行 DDL 会丢列，
 // 老库（早期手写 DDL）一旦触发重建就把 NOT NULL 列写成 NULL（first_seen 报错）。
-// 建表交给这里的 DDL，结构变更时在这里加列。
+// 建表交给这里的 DDL，结构变更时在这里加列，并配合 ensureColumns 平滑升级老库。
 const schema = `
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
@@ -99,8 +108,19 @@ CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id 
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', synced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL);
 `
+
+type columnSpec struct {
+	name string
+	ddl  string
+}
+
+var resumeMigrations = []columnSpec{
+	{name: "source", ddl: "TEXT NOT NULL DEFAULT 'boss'"},
+	{name: "label", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "is_active", ddl: "INTEGER NOT NULL DEFAULT 0"},
+}
 
 type Store struct {
 	db *gorm.DB
@@ -126,7 +146,36 @@ func Open(path string) (*Store, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	st := &Store{db: db}
+	if err := st.ensureColumns("resumes", resumeMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// ensureColumns 检查表是否缺少列并逐一执行 ALTER TABLE ADD COLUMN，保证老库平滑升级。
+func (s *Store) ensureColumns(table string, cols []columnSpec) error {
+	var rows []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := s.db.Raw(fmt.Sprintf("PRAGMA table_info(%s)", table)).Scan(&rows).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(rows))
+	for _, r := range rows {
+		existing[strings.ToLower(r.Name)] = struct{}{}
+	}
+	for _, col := range cols {
+		if _, ok := existing[strings.ToLower(col.name)]; ok {
+			continue
+		}
+		stmt := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col.name, col.ddl)
+		if err := s.db.Exec(stmt).Error; err != nil {
+			return fmt.Errorf("migrate %s.%s: %w", table, col.name, err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
@@ -216,9 +265,43 @@ func (s *Store) GetJob(id string) (*Job, error) {
 	return &job, nil
 }
 
+func recordToResume(rec resumeRecord) Resume {
+	source := rec.Source
+	if source == "" {
+		source = "boss"
+	}
+	return Resume{
+		ID:       rec.ID,
+		Name:     rec.Name,
+		Phone:    rec.Phone,
+		Email:    rec.Email,
+		Sections: orEmptySections(rec.Sections),
+		Text:     rec.Text,
+		URL:      rec.URL,
+		Source:   source,
+		Label:    rec.Label,
+		IsActive: rec.IsActive,
+		SyncedAt: rec.SyncedAt,
+	}
+}
+
 func (s *Store) SaveResume(resume Resume) error {
+	_, err := s.SaveResumeWithID(resume)
+	return err
+}
+
+// SaveResumeWithID 保存新简历快照并自动设为当前生效版本，返回含自增 ID 的完整记录。
+func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 	if resume.SyncedAt == 0 {
 		resume.SyncedAt = nowMillis()
+	}
+	source := strings.TrimSpace(resume.Source)
+	if source == "" {
+		source = "boss"
+	}
+	label := strings.TrimSpace(resume.Label)
+	if label == "" && source == "boss" {
+		label = "BOSS 在线简历"
 	}
 	rec := resumeRecord{
 		Name:     resume.Name,
@@ -227,32 +310,106 @@ func (s *Store) SaveResume(resume Resume) error {
 		Sections: orEmptySections(resume.Sections),
 		Text:     resume.Text,
 		URL:      resume.URL,
+		Source:   source,
+		Label:    label,
+		IsActive: true,
 		SyncedAt: resume.SyncedAt,
 	}
-	return s.db.Create(&rec).Error
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&resumeRecord{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
+			return err
+		}
+		return tx.Create(&rec).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	saved := recordToResume(rec)
+	return &saved, nil
 }
 
+// LatestResume 优先返回当前生效的简历（is_active = 1），兼容老数据时回退到最新同步的一条。
 func (s *Store) LatestResume() (*Resume, error) {
 	var rec resumeRecord
-	err := s.db.Order("synced_at DESC").First(&rec).Error
+	err := s.db.Where("is_active = ?", true).Order("synced_at DESC, id DESC").First(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = s.db.Order("synced_at DESC, id DESC").First(&rec).Error
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &Resume{
-		Name:     rec.Name,
-		Phone:    rec.Phone,
-		Email:    rec.Email,
-		Sections: orEmptySections(rec.Sections),
-		Text:     rec.Text,
-		URL:      rec.URL,
-		SyncedAt: rec.SyncedAt,
-	}, nil
+	out := recordToResume(rec)
+	return &out, nil
 }
 
-// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照
+// ListResumes 按 synced_at DESC, id DESC 返回全部简历快照（最多 20 条）。
+func (s *Store) ListResumes() ([]Resume, error) {
+	var recs []resumeRecord
+	if err := s.db.Order("synced_at DESC, id DESC").Limit(maxResumes).Find(&recs).Error; err != nil {
+		return nil, err
+	}
+	out := make([]Resume, 0, len(recs))
+	for _, rec := range recs {
+		out = append(out, recordToResume(rec))
+	}
+	return out, nil
+}
+
+// SetActiveResume 事务切换当前生效简历。
+func (s *Store) SetActiveResume(id int64) error {
+	if id <= 0 {
+		return errors.New("无效的简历 ID")
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&resumeRecord{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return errors.New("简历版本不存在")
+		}
+		if err := tx.Model(&resumeRecord{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
+			return err
+		}
+		return tx.Model(&resumeRecord{}).Where("id = ?", id).Update("is_active", true).Error
+	})
+}
+
+// DeleteResume 删除指定简历快照；若删掉的是当前生效版本，自动将剩余最新一条设为生效。
+func (s *Store) DeleteResume(id int64) error {
+	if id <= 0 {
+		return errors.New("无效的简历 ID")
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var rec resumeRecord
+		if err := tx.Where("id = ?", id).First(&rec).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("简历版本不存在")
+			}
+			return err
+		}
+		if err := tx.Where("id = ?", id).Delete(&resumeRecord{}).Error; err != nil {
+			return err
+		}
+		if rec.IsActive {
+			var next resumeRecord
+			err := tx.Order("synced_at DESC, id DESC").First(&next).Error
+			if err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			return tx.Model(&resumeRecord{}).Where("id = ?", next.ID).Update("is_active", true).Error
+		}
+		return nil
+	})
+}
+
+// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照（始终保护当前生效简历）
 func (s *Store) Prune(now time.Time) error {
 	cutoff := now.AddDate(0, 0, -retentionDays).UnixMilli()
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -270,8 +427,8 @@ func (s *Store) Prune(now time.Time) error {
 		if err := tx.Where("job_id NOT IN (?)", allJobs).Delete(&visitRecord{}).Error; err != nil {
 			return err
 		}
-		keepResumes := tx.Model(&resumeRecord{}).Select("id").Order("synced_at DESC, id DESC").Limit(maxResumes)
-		return tx.Where("id NOT IN (?)", keepResumes).Delete(&resumeRecord{}).Error
+		keepResumes := tx.Model(&resumeRecord{}).Select("id").Order("is_active DESC, synced_at DESC, id DESC").Limit(maxResumes)
+		return tx.Where("id NOT IN (?) AND is_active = ?", keepResumes, false).Delete(&resumeRecord{}).Error
 	})
 }
 

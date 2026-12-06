@@ -351,3 +351,32 @@ export function IconArrowRight(props: IconProps) {
     </IconBase>
   )
 }
+
+export function IconUpload(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 15V4" />
+      <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+      <path d="M4 15.5v2.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5" />
+    </IconBase>
+  )
+}
+
+export function IconCompare(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="4.5" width="7.5" height="15" rx="1.5" />
+      <rect x="13.5" y="4.5" width="7.5" height="15" rx="1.5" />
+      <path d="M5.5 9h2.5M5.5 12.5h2.5M16 9h2.5M16 12.5h2.5M16 16h2" />
+    </IconBase>
+  )
+}
+
+export function IconSwap(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M7 8h11l-3-3" />
+      <path d="M17 16H6l3 3" />
+    </IconBase>
+  )
+}

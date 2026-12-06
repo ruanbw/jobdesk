@@ -6,6 +6,7 @@ import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
 import type { Job, Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
 import Chat, { type PendingJobChat } from './Chat'
+import ResumePage from './ResumePage'
 import Settings, { type SettingsSection } from './Settings'
 import { applyTheme, normalizeTheme } from './theme'
 import { Badge, Button, EmptyState, Notice, cn } from './ui'
@@ -136,7 +137,6 @@ export default function App() {
   const [jobs, setJobs] = useState<Job[]>([])
   const [jobQuery, setJobQuery] = useState('')
   const [resume, setResume] = useState<ResumeModel | null>(null)
-  const [activeResumeSection, setActiveResumeSection] = useState<string>('')
   const [connection, setConnection] = useState<Record<string, string | undefined>>({})
   const [selected, setSelected] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState('')
@@ -253,12 +253,6 @@ export default function App() {
   const handlePendingJobChatConsumed = useCallback((nonce: number) => {
     setPendingJobChat((prev) => (prev?.nonce === nonce ? null : prev))
   }, [])
-
-  const jumpToResumeSection = (key: string) => {
-    setActiveResumeSection(key)
-    const el = document.getElementById(`resume-section-${key}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-rail text-[14px] text-body">
@@ -502,141 +496,7 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'resume' && (
-          <div className="flex min-h-0 flex-1">
-            {/* 简历目录侧栏：与其他标签页保持完全一致的窗口几何与交通灯留白 */}
-            <aside className="flex w-[224px] shrink-0 flex-col pr-2">
-              <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
-
-              <div className="flex h-9 shrink-0 items-center justify-between px-3">
-                <h1 className="text-[14px] font-semibold text-body">简历</h1>
-              </div>
-
-              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-4 pt-1">
-                {resume ? (
-                  <>
-                    <div className="flex flex-col gap-1 rounded-xl bg-chrome-subtle px-3 py-2.5">
-                      <span className="truncate text-[13.5px] font-semibold text-body">
-                        {resume.name || '我的简历'}
-                      </span>
-                      {(resume.phone || resume.email) && (
-                        <span className="truncate text-[12px] text-muted">
-                          {[resume.phone, resume.email].filter(Boolean).join(' · ')}
-                        </span>
-                      )}
-                      <span className="pt-0.5 text-[11.5px] text-muted/80 tabular-nums">
-                        同步于 {formatRelative(resume.syncedAt)}
-                      </span>
-                    </div>
-
-                    {(resume.sections ?? []).length > 0 && (
-                      <nav aria-label="简历目录" className="flex flex-col gap-0.5">
-                        <span className="px-2.5 pb-1 text-[11.5px] font-medium text-muted">章节目录</span>
-                        {(resume.sections ?? []).map((section) => {
-                          const active = activeResumeSection === section.key
-                          return (
-                            <button
-                              key={section.key}
-                              type="button"
-                              onClick={() => jumpToResumeSection(section.key)}
-                              className={cn(
-                                'flex h-8 items-center rounded-lg px-2.5 text-left text-[13px] transition-colors',
-                                active
-                                  ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
-                                  : 'text-muted hover:bg-chrome-subtle hover:text-body',
-                              )}
-                            >
-                              <span className="truncate">{section.label}</span>
-                            </button>
-                          )
-                        })}
-                      </nav>
-                    )}
-                  </>
-                ) : (
-                  <p className="px-2.5 py-2 text-[12.5px] leading-relaxed text-muted">
-                    暂未同步简历。在 BOSS 直聘「在线简历」页点击浏览器扩展中的「同步简历」即可导入。
-                  </p>
-                )}
-              </div>
-            </aside>
-
-            {/* 简历详情悬浮工作区 */}
-            <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-              <header className="flex h-[44px] shrink-0 items-center justify-between px-6 [-webkit-app-region:drag]">
-                <span className="text-[12.5px] text-muted tabular-nums">
-                  {resume ? `快照同步于 ${formatTime(resume.syncedAt)}` : '在线简历快照'}
-                </span>
-                {resume && (
-                  <div className="[-webkit-app-region:no-drag]">
-                    <Button
-                      size="sm"
-                      variant="subtle"
-                      onClick={() =>
-                        void copyText(
-                          'resume',
-                          [
-                            resume.name,
-                            [resume.phone, resume.email].filter(Boolean).join(' · '),
-                            '',
-                            ...(resume.sections?.length
-                              ? resume.sections.map((s) => `## ${s.label}\n${s.text}`)
-                              : [resume.text]),
-                          ]
-                            .filter(Boolean)
-                            .join('\n'),
-                        )
-                      }
-                    >
-                      {copiedId === 'resume' ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
-                      {copiedId === 'resume' ? '已复制' : '复制全文'}
-                    </Button>
-                  </div>
-                )}
-              </header>
-
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {resume ? (
-                  <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-9 pb-14 pt-4">
-                    <header className="flex flex-col gap-1.5">
-                      <h2 className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-body">
-                        {resume.name || '我的简历'}
-                      </h2>
-                      <p className="text-[14px] text-muted">
-                        {[resume.phone, resume.email].filter(Boolean).join(' · ') || '本地简历快照'}
-                      </p>
-                    </header>
-
-                    {(resume.sections ?? []).length > 0 ? (
-                      <div className="flex flex-col gap-5">
-                        {(resume.sections ?? []).map((section) => (
-                          <section
-                            key={section.key}
-                            id={`resume-section-${section.key}`}
-                            className="flex scroll-mt-5 flex-col gap-2"
-                          >
-                            <h3 className="text-[13px] font-semibold text-body2">{section.label}</h3>
-                            <pre className="whitespace-pre-wrap break-words rounded-2xl bg-surface p-5 font-sans text-[14px] leading-[1.75] text-body">
-                              {section.text}
-                            </pre>
-                          </section>
-                        ))}
-                      </div>
-                    ) : (
-                      <pre className="whitespace-pre-wrap break-words rounded-2xl bg-surface p-5 font-sans text-[14px] leading-[1.75] text-body">
-                        {resume.text}
-                      </pre>
-                    )}
-                  </div>
-                ) : (
-                  <EmptyState icon={<IconResume size={20} />} title="还没有简历快照" className="h-full">
-                    在浏览器打开 BOSS 直聘的「在线简历」页面，并在侧边栏点击「同步简历」，即可在此查看并用于生成打招呼语。
-                  </EmptyState>
-                )}
-              </div>
-            </section>
-          </div>
-        )}
+        {tab === 'resume' && <ResumePage activeResume={resume} onActiveChange={setResume} />}
 
         {tab === 'settings' && (
           <Settings

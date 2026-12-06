@@ -269,10 +269,12 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 		resumeStamp = resume.SyncedAt
 	}
 
-	// 评估失败不影响生成：退化成通用 prompt
-	assessment, err := Assess(ctx, provider, job, resumeText, resumeStamp)
-	if err != nil {
-		assessment = Assessment{Level: "medium", Gaps: []string{}, Transferable: []string{}}
+	// 评估失败不影响生成：退化成通用 prompt，但不能伪造一个 medium 写进库，
+	// 否则会覆盖用户之前的真实评估，并让 FindAssertions 因 gaps 为空而完全失效。
+	assessment, assessErr := Assess(ctx, provider, job, resumeText, resumeStamp)
+	if assessErr != nil {
+		assessment = Assessment{Level: "", Gaps: []string{}, Transferable: []string{}, Failed: true}
+		log.Printf("评估岗位匹配度失败 (job=%s): %v", job.JobID, assessErr)
 	}
 
 	system, user := promptForWithOptions(assessment, job, resumeText, effective)
@@ -385,7 +387,15 @@ func persistJobGreeting(st *store.Store, jobID string, assessment Assessment, te
 	if st == nil || strings.TrimSpace(jobID) == "" || strings.TrimSpace(text) == "" {
 		return
 	}
-	if err := st.SaveJobGreeting(jobID, assessment.Level, assessment.Gaps, assessment.Transferable, text, time.Now().UnixMilli()); err != nil {
+	at := time.Now().UnixMilli()
+	var err error
+	if assessment.Failed {
+		// 评估失败：只落正文，保留库里原有的匹配度与缺口
+		err = st.SaveJobGreetingOnly(jobID, text, at)
+	} else {
+		err = st.SaveJobGreeting(jobID, assessment.Level, assessment.Gaps, assessment.Transferable, text, at)
+	}
+	if err != nil {
 		log.Printf("保存岗位打招呼语与匹配度失败 (job=%s): %v", jobID, err)
 	}
 }

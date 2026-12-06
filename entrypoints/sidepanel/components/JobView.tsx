@@ -63,6 +63,7 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
   const [multiVariant, setMultiVariant] = useState(false)
   const [variantTouched, setVariantTouched] = useState(false)
   const [assessment, setAssessment] = useState<Assessment | null>(() => assessmentFromSaved(savedJob))
+  const [assessFailed, setAssessFailed] = useState(false)
   const [violations, setViolations] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -186,7 +187,8 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
       setGreeting(primary)
       setVariants(nextVariants.length > 0 ? nextVariants : [primary])
       setActiveVariant(0)
-      setAssessment(result?.assessment ?? null)
+      setAssessment(result?.assessment?.level ? result.assessment : null)
+      setAssessFailed(Boolean(result?.assessment?.failed))
       setViolations(result?.violations ?? [])
       onGenerated?.()
     } catch (err) {
@@ -412,6 +414,14 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
               </p>
             )}
           </div>
+        )}
+
+        {/* 评估失败：只说清楚发生了什么，不伪造一个匹配度 */}
+        {assessFailed && (
+          <p className="inline-flex items-start gap-1.5 text-[12px] text-muted">
+            <IconAlert size={14} className="mt-0.5 shrink-0" />
+            <span>本次未能评估匹配度（模型没返回结果），已按通用方式生成，库里的匹配度未改动。</span>
+          </p>
         )}
 
         {activeGreeting ? (

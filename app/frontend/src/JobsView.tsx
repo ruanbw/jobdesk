@@ -30,6 +30,7 @@ interface GeneratedEntry {
   activeVariant: number
   assessment: Assessment | null
   violations: string[]
+  assessFailed: boolean
   updatedAt: number
 }
 
@@ -244,6 +245,7 @@ export default function JobsView({
           activeVariant: 0,
           assessment,
           violations: result.violations ?? [],
+          assessFailed: Boolean(result.assessment?.failed),
           updatedAt: now,
         },
       }))
@@ -733,6 +735,14 @@ export default function JobsView({
                       </p>
                     )}
                   </div>
+                )}
+
+                {/* 评估失败：只说清楚发生了什么，不伪造一个匹配度 */}
+                {cached?.assessFailed && (
+                  <p className="inline-flex items-start gap-1.5 text-[12.5px] text-muted">
+                    <IconAlert size={14} className="mt-0.5 shrink-0" />
+                    <span>本次未能评估匹配度（模型没返回结果），已按通用方式生成，库里的匹配度未改动。</span>
+                  </p>
                 )}
 
                 {/* 多版本切换 */}

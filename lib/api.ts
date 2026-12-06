@@ -98,9 +98,11 @@ export interface ProviderSummary {
 }
 
 export interface Assessment {
-  level: 'high' | 'medium' | 'low';
+  level: 'high' | 'medium' | 'low' | '';
   gaps: string[];
   transferable: string[];
+  /** 本次评估没拿到可用结果（模型未返回 / 超时 / JSON 不可解析），此时 level 为空，库里匹配度未被改动 */
+  failed?: boolean;
 }
 
 export type GreetTone = 'professional' | 'enthusiastic' | 'concise' | 'story';

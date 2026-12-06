@@ -17,9 +17,12 @@ import (
 )
 
 type Assessment struct {
-	Level        string   `json:"level"` // high | medium | low
+	Level        string   `json:"level"` // high | medium | low；评估失败时为空
 	Gaps         []string `json:"gaps"`
 	Transferable []string `json:"transferable"`
+	// Failed 表示这次评估没拿到可用结果（模型没返回、超时、JSON 不可解析）。
+	// 此时 Level 为空，且不得把 match_* 写回库。
+	Failed bool `json:"failed,omitempty"`
 }
 
 const assessSystem = `你是招聘匹配度评估器。给定一份岗位要求和一份候选人简历，只输出一个 JSON 对象，不要任何解释或代码块标记：
@@ -70,27 +73,36 @@ func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText
 		return cached, nil
 	}
 
-	raw, err := llm.Chat(ctx, llm.ChatRequest{
-		Kind:        provider.Kind,
-		BaseURL:     provider.BaseURL,
-		APIKey:      provider.APIKey,
-		Model:       provider.DefaultModel,
-		System:      assessSystem,
-		Messages:    []llm.Message{{Role: "user", Content: user}},
-		MaxTokens:   800,
-		Temperature: 0,
-	})
-	if err != nil {
-		return Assessment{}, err
-	}
+	// 推理型模型可能把 token 全花在 reasoning 上、正文为空：放大预算重试一次
+	var lastErr error
+	for _, limit := range []int{800, 1500} {
+		raw, err := llm.Chat(ctx, llm.ChatRequest{
+			Kind:        provider.Kind,
+			BaseURL:     provider.BaseURL,
+			APIKey:      provider.APIKey,
+			Model:       provider.DefaultModel,
+			System:      assessSystem,
+			Messages:    []llm.Message{{Role: "user", Content: user}},
+			MaxTokens:   limit,
+			Temperature: 0,
+		})
+		if err != nil {
+			return Assessment{}, err
+		}
+		if strings.TrimSpace(raw) == "" {
+			lastErr = errors.New("模型没返回匹配度正文（可能只输出了推理内容）")
+			continue
+		}
 
-	assessment, err := parseAssessment(raw)
-	if err != nil {
-		return Assessment{}, err
-	}
+		assessment, err := parseAssessment(raw)
+		if err != nil {
+			return Assessment{}, err
+		}
 
-	assessCache.Add(key, assessment)
-	return assessment, nil
+		assessCache.Add(key, assessment)
+		return assessment, nil
+	}
+	return Assessment{}, lastErr
 }
 
 func parseAssessment(raw string) (Assessment, error) {

@@ -252,6 +252,29 @@ func (s *Store) UpsertJob(job Job) error {
 }
 
 // 若该岗位尚未入库，UPDATE 影响行数为 0 且不返回错误。
+// SaveJobGreetingOnly 只落打招呼语正文，不动 match_level / match_gaps / match_transferable。
+// 评估失败（模型没返回可解析结果）时用它：否则会把一个伪造的匹配度写进库，
+// 覆盖用户之前真实评估过的结果。
+func (s *Store) SaveJobGreetingOnly(jobID, greeting string, at int64) error {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return errors.New("jobID 不能为空")
+	}
+	if at == 0 {
+		at = nowMillis()
+	}
+	if err := s.db.Model(&Job{}).Where("id = ?", jobID).
+		Select("last_greeting", "greeting_updated_at").
+		Updates(Job{
+			LastGreeting:      greeting,
+			GreetingUpdatedAt: at,
+		}).Error; err != nil {
+		return err
+	}
+
+	return s.advanceStageAfterGreeting(jobID, at)
+}
+
 func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string, greeting string, at int64) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {

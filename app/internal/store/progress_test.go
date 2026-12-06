@@ -301,3 +301,35 @@ func TestUpsertJobKeepsProgress(t *testing.T) {
 		t.Errorf("title = %q, want 新标题", job.Title)
 	}
 }
+
+func TestSaveJobGreetingOnlyKeepsMatchFields(t *testing.T) {
+	st := openTemp(t)
+	if err := st.UpsertJob(Job{ID: "g1", Title: "C++ 客户端", FirstSeen: 1, LastSeen: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveJobGreeting("g1", "low", []string{"C++"}, []string{"Java"}, "旧招呼", 1000); err != nil {
+		t.Fatal(err)
+	}
+
+	// 评估失败时只写正文
+	if err := st.SaveJobGreetingOnly("g1", "新招呼", 2000); err != nil {
+		t.Fatal(err)
+	}
+
+	job, err := st.GetJob("g1")
+	if err != nil || job == nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if job.MatchLevel != "low" {
+		t.Errorf("match level = %q, want low (不应被覆盖)", job.MatchLevel)
+	}
+	if len(job.MatchGaps) != 1 || job.MatchGaps[0] != "C++" {
+		t.Errorf("match gaps = %v, want [C++]", job.MatchGaps)
+	}
+	if job.LastGreeting != "新招呼" {
+		t.Errorf("greeting = %q, want 新招呼", job.LastGreeting)
+	}
+	if job.GreetingUpdatedAt != 2000 {
+		t.Errorf("greeting updated at = %d, want 2000", job.GreetingUpdatedAt)
+	}
+}

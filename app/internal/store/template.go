@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -14,12 +15,15 @@ const (
 	TemplateKindText    = "text"
 )
 
+// ID 是分区内的稳定标识，供前端拖拽排序与跨分区移动定位条目（dnd-kit 要求稳定 id）。
 type TemplateField struct {
+	ID    string `json:"id,omitempty"`
 	Label string `json:"label"`
 	Value string `json:"value"`
 }
 
 type TemplateEntry struct {
+	ID       string   `json:"id,omitempty"`
 	Title    string   `json:"title"`
 	Subtitle string   `json:"subtitle"`
 	Period   string   `json:"period"`
@@ -62,7 +66,8 @@ type resumeTemplateRecord struct {
 
 func (resumeTemplateRecord) TableName() string { return "resume_templates" }
 
-// Normalize 清理空白字段并保证切片非 nil，避免前端拿到 null 反复判空。
+// Normalize 清理空白字段、保证切片非 nil（避免前端拿到 null 反复判空），
+// 并给缺失 id 的字段 / 条目补上分区内稳定 id。
 func (d *TemplateDoc) Normalize() {
 	d.Name = strings.TrimSpace(d.Name)
 	d.Phone = strings.TrimSpace(d.Phone)
@@ -89,21 +94,29 @@ func (d *TemplateDoc) Normalize() {
 
 func normalizeFields(in []TemplateField) []TemplateField {
 	out := make([]TemplateField, 0, len(in))
+	ids := make([]string, 0, len(in))
 	for _, f := range in {
 		label := strings.TrimSpace(f.Label)
 		value := strings.TrimSpace(f.Value)
 		if label == "" && value == "" {
 			continue
 		}
-		out = append(out, TemplateField{Label: label, Value: value})
+		id := strings.TrimSpace(f.ID)
+		out = append(out, TemplateField{ID: id, Label: label, Value: value})
+		ids = append(ids, id)
+	}
+	for i, id := range fillItemIDs(ids, "f") {
+		out[i].ID = id
 	}
 	return out
 }
 
 func normalizeEntries(in []TemplateEntry) []TemplateEntry {
 	out := make([]TemplateEntry, 0, len(in))
+	ids := make([]string, 0, len(in))
 	for _, e := range in {
 		entry := TemplateEntry{
+			ID:       strings.TrimSpace(e.ID),
 			Title:    strings.TrimSpace(e.Title),
 			Subtitle: strings.TrimSpace(e.Subtitle),
 			Period:   strings.TrimSpace(e.Period),
@@ -118,6 +131,41 @@ func normalizeEntries(in []TemplateEntry) []TemplateEntry {
 			continue
 		}
 		out = append(out, entry)
+		ids = append(ids, entry.ID)
+	}
+	for i, id := range fillItemIDs(ids, "e") {
+		out[i].ID = id
+	}
+	return out
+}
+
+// fillItemIDs 给缺失或重复的 id 补上分区内最小的空号（f1/f2、e1/e2…）。
+// 已有 id 原样保留、顺序不动，所以反复调用结果不变；历史数据没有 id 时一次补全。
+func fillItemIDs(ids []string, prefix string) []string {
+	out := make([]string, len(ids))
+	used := make(map[string]bool, len(ids))
+	for i, id := range ids {
+		if id == "" || used[id] {
+			continue
+		}
+		used[id] = true
+		out[i] = id
+	}
+	next := 0
+	for i := range out {
+		if out[i] != "" {
+			continue
+		}
+		for {
+			next++
+			candidate := fmt.Sprintf("%s%d", prefix, next)
+			if used[candidate] {
+				continue
+			}
+			used[candidate] = true
+			out[i] = candidate
+			break
+		}
 	}
 	return out
 }

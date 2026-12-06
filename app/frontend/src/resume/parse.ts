@@ -13,11 +13,13 @@ import type {
 export type SectionKind = 'fields' | 'entries' | 'tags' | 'text'
 
 export interface FieldItem {
+  id: string
   label: string
   value: string
 }
 
 export interface EntryItem {
+  id: string
   title: string
   subtitle: string
   period: string
@@ -144,7 +146,7 @@ export function parseEntries(text: string): EntryItem[] {
       if (!line) continue
       bullets.push(isBulletLine(line) ? prettifyStackLine(stripBullet(line)) : prettifyStackLine(line))
     }
-    entries.push({ title, subtitle, period: lines[anchor], bullets })
+    entries.push({ id: nextItemId('entry'), title, subtitle, period: lines[anchor], bullets })
   })
   return entries
 }
@@ -280,7 +282,7 @@ export function parseExpectation(text: string): FieldItem[] {
     const compact = line.replace(/\s+/g, ' ').trim()
     const bare = compact.replace(/[：:]$/, '')
     if (JOB_TYPES.includes(bare)) {
-      fields.push({ label: '求职类型', value: bare.replace(/(职位|工作)$/, '') })
+      fields.push(newField('求职类型', bare.replace(/(职位|工作)$/, '')))
       continue
     }
 
@@ -303,9 +305,9 @@ export function parseExpectation(text: string): FieldItem[] {
 
     const title = rest.replace(/\s+/g, ' ').replace(/^[·｜|\-—\s]+|[·｜|\-—\s]+$/g, '').trim()
     if (!title && !salary && !city) continue
-    if (title) fields.push({ label: '岗位', value: title })
-    if (salary) fields.push({ label: '薪资', value: salary })
-    if (city) fields.push({ label: '城市', value: city })
+    if (title) fields.push(newField('岗位', title))
+    if (salary) fields.push(newField('薪资', salary))
+    if (city) fields.push(newField('城市', city))
   }
   return fields
 }
@@ -367,8 +369,13 @@ export function sectionFromBinding(section: TemplateSection): DocSection {
     key: section.key,
     label: section.label,
     kind,
-    fields: (section.fields ?? []).map((f) => ({ label: f.label, value: f.value })),
+    fields: (section.fields ?? []).map((f) => ({
+      id: f.id || nextItemId('field'),
+      label: f.label,
+      value: f.value,
+    })),
     entries: (section.entries ?? []).map((e) => ({
+      id: e.id || nextItemId('entry'),
       title: e.title,
       subtitle: e.subtitle,
       period: e.period,
@@ -400,8 +407,14 @@ export function docToBinding(doc: ResumeDoc): TemplateDoc {
       key: section.key,
       label: section.label,
       kind: section.kind,
-      fields: section.fields,
-      entries: section.entries,
+      fields: section.fields.map((field) => ({ id: field.id, label: field.label, value: field.value })),
+      entries: section.entries.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        subtitle: entry.subtitle,
+        period: entry.period,
+        bullets: entry.bullets,
+      })),
       tags: section.tags,
       text: section.text,
     })),
@@ -427,8 +440,12 @@ export function docFromResume(resume: ResumeBinding): ResumeDoc {
   }
 }
 
+export function emptyField(): FieldItem {
+  return { id: nextItemId('field'), label: '', value: '' }
+}
+
 export function emptyEntry(): EntryItem {
-  return { title: '', subtitle: '', period: '', bullets: [] }
+  return { id: nextItemId('entry'), title: '', subtitle: '', period: '', bullets: [] }
 }
 
 export function emptySection(preset?: { key: string; label: string; kind: SectionKind }): DocSection {
@@ -444,6 +461,17 @@ let sectionSeq = 0
 export function nextSectionKey(base = 'section'): string {
   sectionSeq += 1
   return `${base}-${Date.now().toString(36)}-${sectionSeq}`
+}
+
+let itemSeq = 0
+/** 字段 / 条目的稳定 id：带时间戳与前缀，避免和历史数据里后端补的 f1/e1 撞号。 */
+export function nextItemId(prefix: 'field' | 'entry'): string {
+  itemSeq += 1
+  return `${prefix}-${Date.now().toString(36)}-${itemSeq}`
+}
+
+function newField(label: string, value: string): FieldItem {
+  return { id: nextItemId('field'), label, value }
 }
 
 export function docHasContent(doc: ResumeDoc): boolean {

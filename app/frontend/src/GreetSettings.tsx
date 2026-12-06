@@ -19,31 +19,26 @@ const TONE_OPTIONS: {
   value: GreetTone
   label: string
   desc: string
-  sample: string
 }[] = [
   {
     value: 'professional',
     label: '沉稳专业',
     desc: '克制理性、平实专业，以事实与岗位匹配度为核心。',
-    sample: '看到贵司在招 Go 后端，我有 4 年高并发交易服务经验，想了解下团队当前的技术方向。',
   },
   {
     value: 'enthusiastic',
     label: '积极主动',
     desc: '表达对岗位与团队的真诚兴趣，语气大方但不浮夸。',
-    sample: '很关注贵司在招的 Go 后端岗，之前一直深耕核心链路优化，非常期待和您聊聊这个机会。',
   },
   {
     value: 'concise',
     label: '精炼短句',
     desc: '去修饰、直奔重点，适合快节奏 HR 快速扫读。',
-    sample: '应聘 Go 后端。4 年 Go/Redis 实战，做过网关延迟优化，方便聊聊岗位侧重点吗？',
   },
   {
     value: 'story',
     label: '项目成果导向',
     desc: '优先亮出简历中真实可核验的项目落地结果与数据。',
-    sample: '关注到贵司 Go 后端岗，此前主导订单重构将 P99 延迟从 220ms 降至 65ms，想请教团队目前的核心挑战。',
   },
 ]
 
@@ -138,13 +133,13 @@ export default function GreetSettings() {
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
-      <section className="flex flex-col gap-3">
+      <section className="@container flex flex-col gap-3">
         <div className="flex flex-col gap-0.5 px-1">
           <h3 className="text-[13px] font-semibold text-body2">表达风格</h3>
           <p className="text-[13px] text-muted">选择默认语气；在扩展侧边栏中也可以按单次岗位临时切换。</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="打招呼语风格">
+        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-4" role="radiogroup" aria-label="打招呼语风格">
           {TONE_OPTIONS.map((option) => {
             const active = prefs.tone === option.value
             return (
@@ -181,9 +176,6 @@ export default function GreetSettings() {
                     {active && <IconCheck size={10.5} strokeWidth={2.75} />}
                   </span>
                 </div>
-                <p className="rounded-xl bg-canvas/85 px-2.5 py-2 text-[12px] leading-relaxed text-body2">
-                  “{option.sample}”
-                </p>
               </label>
             )
           })}
@@ -226,7 +218,6 @@ export default function GreetSettings() {
             className="bg-canvas shadow-[var(--shadow-xs)]"
             value={prefs.extraNote}
             disabled={busy}
-            placeholder="例如：可随时到岗，期望 Base 上海，有大厂高并发经验"
             onChange={(event) => setPrefs((prev) => ({ ...prev, extraNote: event.target.value }))}
           />
         </div>
@@ -241,7 +232,6 @@ export default function GreetSettings() {
             className="min-h-[110px] bg-canvas text-[13.5px] leading-relaxed shadow-[var(--shadow-xs)]"
             value={prefs.customPrompt}
             disabled={busy}
-            placeholder="例如：避免使用过于客套的敬语；结尾优先询问团队技术栈选型或业务挑战"
             onChange={(event) => setPrefs((prev) => ({ ...prev, customPrompt: event.target.value }))}
           />
           <div className="flex items-center justify-end gap-2">

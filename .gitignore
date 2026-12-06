@@ -44,3 +44,6 @@ app/dist
 # 发布产物与签名密钥
 updates/*.zip
 app/sign-release
+
+# pi agent 的本地任务输出（bg_run 日志等），不进仓库
+.pi/tasks

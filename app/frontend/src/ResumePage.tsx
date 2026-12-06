@@ -802,7 +802,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             <IconUpload size={22} />
           </div>
           <p className="text-[15px] font-semibold text-body">松开以导入简历</p>
-          <p className="text-[12.5px] text-muted">支持 PDF / Markdown (.md) / 纯文本 (.txt)，最大 10MB</p>
+          <p className="text-[12.5px] text-muted">支持 PDF、Markdown 与纯文本，最大 10MB</p>
         </div>
       )}
 
@@ -1260,7 +1260,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                     <IconUpload size={14} />
                     {importing ? '正在解析导入…' : '导入本地简历'}
                   </Button>
-                  <span className="text-[12px] text-muted">支持拖拽 .pdf / .md / .txt 文件到此处（最大 10MB）</span>
+                  <span className="text-[12px] text-muted">支持拖拽 PDF、Markdown 或文本文件（最大 10MB）</span>
                 </div>
               }
             >

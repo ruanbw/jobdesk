@@ -133,7 +133,7 @@ export default function GreetSettings() {
     <>
       <PageHeader
         title="打招呼语"
-        description="定制生成风格、字数上限、个人补充信息与多版本角度对比，并同步至浏览器扩展。"
+        description="定制生成风格、字数与补充信息，并同步到浏览器扩展。"
       />
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
@@ -193,7 +193,7 @@ export default function GreetSettings() {
       <SettingGroup title="输出长度与对比模式">
         <SettingRow
           title="字数上限偏好"
-          description="控制单条打招呼语的目标长度（含标点），建议 120 字以内更易被完整阅读。"
+          description="单条目标长度（含标点），建议 120 字以内。"
           control={
             <SegmentedControl
               value={nearestMaxCharsOption(prefs.maxChars)}
@@ -205,7 +205,7 @@ export default function GreetSettings() {
         />
         <SettingRow
           title="默认生成条数"
-          description="开启「3 条对比」后将一次生成技术栈、项目成果、业务提问三个不同切入角度。"
+          description="一次生成三个不同角度的版本。"
           control={
             <SegmentedControl
               value={variantChoice}
@@ -219,7 +219,7 @@ export default function GreetSettings() {
 
       <SettingGroup
         title="个人固定补充信息"
-        description="每次生成时自动自然融入，例如到岗时间、期望城市或核心背景标签。"
+        description="每次生成时自动融入，例如到岗时间、期望城市。"
       >
         <div className="p-4">
           <TextInput
@@ -234,7 +234,7 @@ export default function GreetSettings() {
 
       <SettingGroup
         title="自定义补充指令（可选）"
-        description="附加个性化的表达或提问要求；系统仍会严格保留「绝不编造简历外经历」的防幻觉校验。"
+        description="附加个性化的表达或提问要求；不会编造简历外的经历。"
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea

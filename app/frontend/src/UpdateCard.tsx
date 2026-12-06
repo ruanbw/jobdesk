@@ -127,7 +127,7 @@ export default function UpdateCard() {
 
   return (
     <>
-      <PageHeader title="版本与更新" description="管理 JobDesk 桌面端的版本检查与自动更新策略。" />
+      <PageHeader title="版本与更新" description="版本检查与自动更新。" />
 
       <div className="flex flex-col gap-4 rounded-2xl bg-surface p-5">
         <div className="flex items-center justify-between gap-4">
@@ -213,7 +213,7 @@ export default function UpdateCard() {
           />
           <SettingRow
             title="检测频率"
-            description="设置后台轮询检查的时间间隔。"
+            description="检查更新的间隔。"
             control={
               <SelectMenu
                 align="right"

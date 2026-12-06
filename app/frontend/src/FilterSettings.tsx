@@ -235,7 +235,7 @@ export default function FilterSettings() {
         excludeCompanies: [...DEFAULT_RULES.excludeCompanies],
         excludeKeywords: [...DEFAULT_RULES.excludeKeywords],
       },
-      '已恢复默认排雷规则，并与浏览器扩展共享同一配置。',
+      '已恢复默认排雷规则。',
     )
   }
 
@@ -243,7 +243,7 @@ export default function FilterSettings() {
     <>
       <PageHeader
         title="列表排雷"
-        description="统一管理 BOSS 搜索与推荐列表页的已看标记与排雷规则，与浏览器扩展共用 ~/.jobdesk/settings.json。"
+        description="统一管理 BOSS 搜索与推荐列表页的已看标记与排雷规则。"
       />
 
       <SettingGroup title="开关与展示">
@@ -272,7 +272,7 @@ export default function FilterSettings() {
         />
         <SettingRow
           title="弱化已浏览岗位"
-          description="对本地已有浏览记录的岗位卡片标注「已看 N 次」并轻微降透明度。"
+          description="给看过的岗位标上「已看 N 次」并淡显。"
           control={
             <Switch
               label="弱化已浏览岗位"
@@ -283,7 +283,7 @@ export default function FilterSettings() {
         />
         <SettingRow
           title="默认隐藏排雷岗位"
-          description="关闭时仅灰显并展示红色排雷标签；开启后列表页默认折叠隐藏命中岗位。"
+          description="关闭时灰显并打红标；开启后列表页默认折叠隐藏命中岗位。"
           control={
             <Switch
               label="默认隐藏排雷岗位"
@@ -299,7 +299,7 @@ export default function FilterSettings() {
         <SettingRow
           title="最低期望薪资上限（K）"
           description="岗位月薪上限低于此值时标红，设为 0 表示不限；日薪与面议岗位不会被误杀。"
-          className={!rules.enabled ? 'opacity-55' : undefined}
+          className={rules.enabled ? undefined : 'opacity-55'}
           control={
             <div className="flex items-center gap-2">
               <TextInput

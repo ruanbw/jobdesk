@@ -57,7 +57,6 @@ const PROTOCOL_OPTIONS = [
 export default function Models() {
   const [providers, setProviders] = useState<Provider[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
-  const [syncedAt, setSyncedAt] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [showKey, setShowKey] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
@@ -67,7 +66,6 @@ export default function Models() {
     const [list, catalog] = await Promise.all([Providers(), Catalog()])
     setProviders(list ?? [])
     setPresets((catalog?.providers as Preset[]) ?? [])
-    setSyncedAt((catalog?.syncedAt as string) ?? '')
   }
 
   useEffect(() => {
@@ -182,7 +180,7 @@ export default function Models() {
     <>
       <PageHeader
         title="模型提供商"
-        description={`内置 ${presets.length} 个 models.dev 预设（${syncedAt || '未同步'}），API 密钥仅保存在本机。`}
+        description="选择模型服务商，填入密钥即可使用。"
         action={
           !draft && (
             <Button

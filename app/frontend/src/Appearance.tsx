@@ -188,12 +188,10 @@ export default function Appearance() {
       <SettingGroup title="排版与同步">
         <SettingRow
           title="默认字体大小"
-          description="桌面端与扩展面板统一采用清晰的 14px 基准字号。"
           control={<span className="rounded-lg bg-surface2 px-2.5 py-1 font-mono text-[12.5px] text-body2">14 px</span>}
         />
         <SettingRow
           title="双端主题同步"
-          description="切换后自动写入 ~/.jobdesk/settings.json，扩展通过本机接口读取同一主题。"
           control={<span className="rounded-full bg-success-soft px-2.5 py-0.5 text-[12px] font-medium text-success">已启用</span>}
         />
       </SettingGroup>

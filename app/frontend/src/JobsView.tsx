@@ -808,8 +808,8 @@ export default function JobsView({
                 ) : (
                   <p className="text-[12.5px] leading-relaxed text-muted">
                     {isBusy
-                      ? '正在结合当前生效简历与岗位 JD 进行匹配度评估并生成打招呼语…'
-                      : '点击右上角「生成打招呼语」，自动评估简历与岗位匹配度并持久化保存结果，下次打开直接回显。'}
+                      ? '正在评估简历与岗位的匹配度并生成打招呼语…'
+                      : '点击右上角「生成打招呼语」，评估简历与岗位的匹配度。'}
                   </p>
                 )}
 

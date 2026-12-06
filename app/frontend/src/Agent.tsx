@@ -44,7 +44,7 @@ export default function Agent() {
     try {
       await SaveChatPrompt(prompt)
       await RestartAgent()
-      setStatus({ text: '已保存聊天提示词并重启 Agent，下一条消息生效。' })
+      setStatus({ text: '已保存，下一条消息生效。' })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
     } finally {
@@ -59,7 +59,7 @@ export default function Agent() {
       await SaveMCP(mcp)
       await RestartAgent()
       await load()
-      setStatus({ text: '已保存 MCP 配置并重启 Agent 进程，下一条消息生效。' })
+      setStatus({ text: '已保存，下一条消息生效。' })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
     } finally {
@@ -71,7 +71,7 @@ export default function Agent() {
     <>
       <PageHeader
         title="Agent"
-        description="聊天由随应用内置的 pi 驱动，配置与系统环境完全隔离，保存在独立目录中。"
+        description="聊天由内置的 pi 运行，配置、技能与 MCP 都保存在下方目录中。"
       />
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
@@ -140,7 +140,7 @@ export default function Agent() {
 
       <SettingGroup
         title="MCP 服务配置（mcp.json）"
-        description="兼容 Claude Desktop / Cursor 的 mcpServers 格式，服务名仅允许字母、数字、下划线和连字符。"
+        description="服务名仅允许字母、数字、下划线和连字符。"
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea

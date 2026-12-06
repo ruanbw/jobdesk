@@ -29,7 +29,7 @@ export default function Connect({ connection }: Props) {
     <>
       <PageHeader
         title="连接与数据"
-        description="浏览器扩展默认连接本机 7382 端口同步岗位与简历，所有数据均保存在本地。"
+        description="浏览器扩展通过本机服务同步岗位与简历，所有数据都保存在这台电脑上。"
       />
 
       <SettingGroup title="本机服务与数据库">
@@ -44,7 +44,7 @@ export default function Connect({ connection }: Props) {
           }
         />
         <SettingRow
-          title="SQLite 数据库"
+          title="数据库文件"
           description={<code className="break-all font-mono text-[12px] text-muted">{connection.dbPath || '—'}</code>}
           control={
             connection.dbPath ? (
@@ -60,12 +60,12 @@ export default function Connect({ connection }: Props) {
       <SettingGroup title="本地配置目录">
         <SettingRow
           title="应用配置"
-          description="提供商与偏好设置文件（providers.json / settings.json）"
+          description="模型平台与偏好设置"
           control={<code className="font-mono text-[12px] text-muted">~/.jobdesk</code>}
         />
         <SettingRow
           title="Agent 配置"
-          description="pi 运行配置、MCP 服务与已装 Skills"
+          description="Agent 运行配置、MCP 与已装技能"
           control={<code className="font-mono text-[12px] text-muted">~/.jobdesk/.pi</code>}
         />
         <SettingRow

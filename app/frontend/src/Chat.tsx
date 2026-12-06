@@ -353,7 +353,7 @@ export default function Chat({
       if (event.type === 'agent_settled') finishStream()
       if (event.type === 'process_exit') {
         finishStream()
-        setError(event.error ? `pi 进程退出：${event.error}` : 'pi 进程退出')
+        setError('连接中断，请重新发送。')
       }
       if (event.type === 'message_update') {
         const update = event.raw?.assistantMessageEvent
@@ -643,7 +643,7 @@ export default function Chat({
                   title="JobDesk 求职助手"
                   className="py-4"
                 >
-                  内置 pi agent 驱动，支持分析岗位、优化简历与模拟面试（只读工具安全模式）。
+                  把岗位链接贴进来，或从下面的例子开始。
                 </EmptyState>
 
                 <div className="mt-4 flex flex-wrap justify-center gap-2">

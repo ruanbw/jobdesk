@@ -66,7 +66,7 @@ export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
       })}
     </div>
     <p className="px-1 text-[10.5px] leading-relaxed text-muted/80">
-      各阶段为累计口径（含后续阶段）；转化率分母不含「不合适」，共 {funnel.total} 个岗位
+      各阶段累计统计；转化率不含「不合适」，共 {funnel.total} 个岗位
     </p>
     </>
   )

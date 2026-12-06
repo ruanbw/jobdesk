@@ -1,6 +1,8 @@
 import {
   api,
+  hasPendingFilterRules,
   loadCachedFilterRules,
+  pushPendingFilterRules,
   saveCachedFilterRules,
   type ChatTurn,
   type FilterRules,
@@ -62,10 +64,15 @@ export default defineBackground(() => {
   if (typeof browser.alarms?.create === 'function') {
     browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
     browser.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === 'jobdesk:flush') void flushAndReport();
+      if (alarm.name === 'jobdesk:flush') {
+        void pushPendingFilterRules();
+        void flushAndReport();
+      }
     });
   }
 
+  // 桌面端上次没起来时改的排雷规则，现在补推
+  void pushPendingFilterRules();
   void flushAndReport();
 });
 
@@ -156,7 +163,10 @@ async function handle(message: Message | undefined) {
     }
 
     let filterRules: FilterRules;
-    if (settingsResult.status === 'fulfilled' && settingsResult.value.filterRules) {
+    if (await hasPendingFilterRules()) {
+      // 本地有还没推上去的修改：别用远端旧值覆盖，等 alarm 补推成功再说
+      filterRules = await loadCachedFilterRules();
+    } else if (settingsResult.status === 'fulfilled' && settingsResult.value.filterRules) {
       filterRules = await saveCachedFilterRules(settingsResult.value.filterRules);
     } else {
       filterRules = await loadCachedFilterRules();

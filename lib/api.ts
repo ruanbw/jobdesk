@@ -159,6 +159,8 @@ const SETTINGS_KEY = 'jobdesk:settings';
 const LEGACY_SETTINGS_KEY = 'boss:settings';
 const FILTER_RULES_KEY = 'jobdesk:filterRules';
 const LEGACY_FILTER_RULES_KEY = 'boss:filterRules';
+// 离线期间改过规则、还没推给桌面端
+const FILTER_RULES_DIRTY_KEY = 'jobdesk:filterRulesDirty';
 
 export async function getSettings(): Promise<Settings> {
   await migrateKey(SETTINGS_KEY, LEGACY_SETTINGS_KEY);
@@ -184,7 +186,31 @@ export async function saveCachedFilterRules(rules: Partial<FilterRules>): Promis
   return normalized;
 }
 
+// 本地有未推送的修改时不拉取：远端是旧值，拉下来会把用户刚改的规则抹掉
+export async function hasPendingFilterRules(): Promise<boolean> {
+  const stored = await browser.storage.local.get(FILTER_RULES_DIRTY_KEY);
+  return Boolean(stored[FILTER_RULES_DIRTY_KEY]);
+}
+
+/** 桌面端重新可达时把本地规则推上去；成功才清掉 dirty 标记 */
+export async function pushPendingFilterRules(): Promise<boolean> {
+  if (!(await hasPendingFilterRules())) return false;
+  try {
+    const local = await loadCachedFilterRules();
+    const res = await api.saveFilterRules(local);
+    if (res?.filterRules) await saveCachedFilterRules(res.filterRules);
+    await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; online: boolean }> {
+  if (await hasPendingFilterRules()) {
+    const pushed = await pushPendingFilterRules();
+    return { rules: await loadCachedFilterRules(), online: pushed };
+  }
   try {
     const remote = await api.getSettings();
     if (remote.filterRules) {
@@ -204,8 +230,12 @@ export async function saveFilterRules(rules: FilterRules): Promise<{ rules: Filt
   try {
     const res = await api.saveFilterRules(normalized);
     const saved = res.filterRules ? await saveCachedFilterRules(res.filterRules) : normalized;
+    await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
     return { rules: saved, synced: true };
   } catch {
+    // 记下「还没推上去」：否则下一次 GET_LIST_CONTEXT 用远端旧规则覆盖本地，
+    // 用户离线期间的修改就静默消失了
+    await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: true });
     return { rules: normalized, synced: false };
   }
 }

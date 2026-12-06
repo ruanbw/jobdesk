@@ -51,7 +51,7 @@ export default function Settings({
     <div className="flex min-h-0 flex-1">
       {/* 二级设置导航栏：无边框，顶部 52px 让位交通灯 */}
       <aside className="flex w-[212px] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center px-3">
           <h1 className="text-[14px] font-semibold text-body">设置</h1>
@@ -87,7 +87,7 @@ export default function Settings({
 
       {/* 右侧居中单栏悬浮内容区 */}
       <div className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-        <div className="h-[24px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[24px] shrink-0 [--wails-draggable:drag]" />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[660px] flex-col gap-6 px-9 pb-14 pt-3">
             {section === 'appearance' && <Appearance />}

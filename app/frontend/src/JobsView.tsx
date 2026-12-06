@@ -335,7 +335,7 @@ export default function JobsView({
   if (viewMode === 'board') {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-4">
           <div className="flex items-center gap-2">
             <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
@@ -360,7 +360,7 @@ export default function JobsView({
     <div className="flex min-h-0 flex-1">
       {/* 岗位列表侧栏 */}
       <aside className="flex w-[284px] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
           <div className="flex items-center gap-2">
@@ -551,12 +551,12 @@ export default function JobsView({
 
       {/* 岗位详情悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-6 [-webkit-app-region:drag]">
+        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-6 [--wails-draggable:drag]">
           <span className="min-w-0 truncate text-[12.5px] text-muted tabular-nums">
             {current ? `最近查看于 ${formatTime(current.lastSeen)}` : '岗位详情'}
           </span>
           {current && (
-            <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            <div className="flex shrink-0 items-center gap-1.5 [--wails-draggable:no-drag]">
               <Button size="sm" variant="ghost" onClick={() => onStartJobChat(current, 'analyze')}>
                 <IconSparkles size={13} className="text-accent" />
                 AI 分析岗位

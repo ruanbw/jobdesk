@@ -47,7 +47,7 @@ function RailButton({
   onClick: () => void
 }) {
   return (
-    <div className="group/rail relative flex items-center justify-center [-webkit-app-region:no-drag]">
+    <div className="group/rail relative flex items-center justify-center [--wails-draggable:no-drag]">
       <button
         type="button"
         aria-label={item.label}
@@ -209,10 +209,10 @@ export default function App() {
         className="relative z-30 flex w-[58px] shrink-0 select-none flex-col items-center pb-3"
       >
         {/* macOS 交通灯安全区 + 窗口拖拽区 */}
-        <div className="h-[52px] w-full shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] w-full shrink-0 [--wails-draggable:drag]" />
 
         {/* 品牌图标：与侧栏标题行对齐，位于聊天按钮上方 */}
-        <div className="mb-3 flex h-9 w-9 shrink-0 items-center justify-center [-webkit-app-region:drag]">
+        <div className="mb-3 flex h-9 w-9 shrink-0 items-center justify-center [--wails-draggable:drag]">
           <BrandMark size={28} className="drop-shadow-[0_2px_6px_rgba(13,148,136,0.16)]" />
         </div>
 
@@ -229,7 +229,7 @@ export default function App() {
         </nav>
 
         {/* 中间空白区域可拖拽窗口 */}
-        <div className="w-full flex-1 [-webkit-app-region:drag]" />
+        <div className="w-full flex-1 [--wails-draggable:drag]" />
 
         {/* 底部对齐：设置 */}
         <div className="flex flex-col items-center pt-2">

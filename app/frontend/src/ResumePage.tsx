@@ -808,7 +808,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
       {/* 左侧历史版本栏（252px，与其他视图保持完全一致的 macOS 无边框侧栏几何） */}
       <aside className="flex w-[252px] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">
           <div className="flex items-center gap-2">
@@ -1018,10 +1018,10 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
       {/* 右侧圆角悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-4 [-webkit-app-region:drag]">
+        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-4 [--wails-draggable:drag]">
           {editor ? (
             <>
-              <div className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag]">
+              <div className="flex min-w-0 items-center gap-1 [--wails-draggable:no-drag]">
                 <button
                   type="button"
                   onClick={closeEditor}
@@ -1046,7 +1046,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+              <div className="flex shrink-0 items-center gap-1.5 [--wails-draggable:no-drag]">
                 {exportedPath && (
                   <Button size="sm" variant="subtle" onClick={() => void OpenPath(exportedPath)}>
                     <IconFolderOpen size={13} />
@@ -1089,7 +1089,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+          <div className="flex shrink-0 items-center gap-1.5 [--wails-draggable:no-drag]">
             {mode === 'versions' && (
               <>
             {resumes.length >= 2 && (

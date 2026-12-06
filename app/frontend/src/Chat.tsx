@@ -542,7 +542,7 @@ export default function Chat({
     <div className="flex min-h-0 flex-1">
       {/* 左侧会话列表：与主图标栏无缝融合，顶部 52px 完全让位给 macOS 交通灯 */}
       <aside className="flex w-[240px] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">
           <h1 className="text-[14px] font-semibold text-body">聊天</h1>
@@ -603,8 +603,8 @@ export default function Chat({
 
       {/* 右侧对话悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-        <header className="flex h-[44px] shrink-0 items-center justify-between gap-4 px-4 [-webkit-app-region:drag]">
-          <div className="[-webkit-app-region:no-drag]">
+        <header className="flex h-[44px] shrink-0 items-center justify-between gap-4 px-4 [--wails-draggable:drag]">
+          <div className="[--wails-draggable:no-drag]">
             <ModelPicker
               models={models}
               modelKey={modelKey}

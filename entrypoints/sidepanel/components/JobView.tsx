@@ -76,7 +76,9 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
   const mountedRef = useRef(true)
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const generatedLocallyRef = useRef(false)
-  const lastJobUrlRef = useRef(job.url)
+  // 用户正在编辑备注 / 已手选阶段时，不能再用 savedJob 的旧快照回填。
+  const noteDirtyRef = useRef(false)
+  const stageTouchedRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -94,32 +96,27 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
     }
   }, [])
 
+  // savedJob 常晚于挂载才到（jobs 初值是空数组，App 用 key={job.url} 重挂载），
+  // 所以阶段与备注要在这里回填。用户正在编辑备注 / 已手选阶段时不能回填，
+  // 否则会用旧快照覆盖草稿，失焦保存时把已有备注静默写空。
   useEffect(() => {
-    const urlChanged = lastJobUrlRef.current !== job.url
-    if (urlChanged) {
-      lastJobUrlRef.current = job.url
-      generatedLocallyRef.current = false
-      setStage(savedJob?.stage ?? '')
-      setNote(savedJob?.note ?? '')
-      setNoteSaved(false)
-      setProgressError('')
-      setViolations([])
-      setError('')
-      setFilled(false)
-      setCopiedGreeting(false)
-      setActiveVariant(0)
-    }
+    if (!savedJob) return
+    if (!stageTouchedRef.current) setStage(savedJob.stage ?? '')
+    if (!noteDirtyRef.current) setNote(savedJob.note ?? '')
+  }, [savedJob])
+
+  useEffect(() => {
     if (generatedLocallyRef.current || busy) return
 
     const savedText = savedJob?.lastGreeting?.trim() ?? ''
     const savedAssessment = assessmentFromSaved(savedJob)
-    if (urlChanged || savedText || savedAssessment) {
+    if (savedText || savedAssessment) {
       setGreeting(savedText)
       setVariants(savedText ? [savedText] : [])
       setActiveVariant(0)
       setAssessment(savedAssessment)
     }
-  }, [job.url, savedJob, busy])
+  }, [savedJob, busy])
 
   const activeGreeting = variants[activeVariant] ?? greeting
 
@@ -222,6 +219,7 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
   const changeStage = async (next: JobStage) => {
     if (next === stage) return
     const prev = stage
+    stageTouchedRef.current = true
     setStage(next)
     setProgressBusy(true)
     setProgressError('')
@@ -237,11 +235,17 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
   }
 
   const saveNote = async () => {
-    if (note === (savedJob?.note ?? '')) return
+    // 没改过就不提交：savedJob 未及时到达时，空草稿会把已有备注写空
+    if (!noteDirtyRef.current) return
+    if (note === (savedJob?.note ?? '')) {
+      noteDirtyRef.current = false
+      return
+    }
     setProgressBusy(true)
     setProgressError('')
     try {
       await api.updateJobNote(jobId(job.url), note)
+      noteDirtyRef.current = false
       setNoteSaved(true)
       onGenerated?.()
     } catch (err) {
@@ -312,6 +316,7 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
             value={note}
             rows={2}
             onChange={(event) => {
+              noteDirtyRef.current = true
               setNote(event.target.value)
               setNoteSaved(false)
             }}
@@ -475,8 +480,8 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
             {busy
               ? '正在结合你的简历与当前岗位要求生成打招呼语…'
               : modelReady
-                ? '结合「我的」里的简历与当前岗位描述，生成一句真诚且有针对性的打招呼语。'
-                : '尚未配置可用模型：请先在桌面端「设置 → 模型提供商」中添加平台并选择默认模型。'}
+                  ? '结合「我的」里的简历与当前岗位描述，生成一句真诚且有针对性的打招呼语。'
+                  : '尚未配置可用模型：请先在桌面端「设置 → 模型提供商」中添加平台并选择默认模型。'}
           </Hint>
         )}
 

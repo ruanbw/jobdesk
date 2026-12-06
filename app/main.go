@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pkg/browser"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
@@ -124,19 +125,114 @@ func (d *DataService) SetActiveResume(id int64) error { return d.store.SetActive
 
 func (d *DataService) DeleteResume(id int64) error { return d.store.DeleteResume(id) }
 
+// ---- 简历模板：结构化内容 + PDF 导出 ----
+
+// ResumeTemplates 返回全部简历模板（最近编辑在前）。
+func (d *DataService) ResumeTemplates() ([]store.ResumeTemplate, error) {
+	return d.store.ListResumeTemplates()
+}
+
+// SaveResumeTemplate 新建或更新简历模板。
+func (d *DataService) SaveResumeTemplate(tpl store.ResumeTemplate) (*store.ResumeTemplate, error) {
+	return d.store.SaveResumeTemplate(tpl)
+}
+
+// DeleteResumeTemplate 删除简历模板。
+func (d *DataService) DeleteResumeTemplate(id int64) error {
+	return d.store.DeleteResumeTemplate(id)
+}
+
+// SaveResumeVersion 把编辑器里的结构化内容存为一版新简历，并设为当前使用。
+func (d *DataService) SaveResumeVersion(doc store.TemplateDoc) (*store.Resume, error) {
+	if !doc.HasContent() {
+		return nil, errors.New("简历内容为空，无法保存")
+	}
+	saved, err := d.store.SaveResumeWithID(resume.DocToResume(doc))
+	if err != nil {
+		return nil, err
+	}
+	if err := d.store.Prune(time.Now()); err != nil {
+		log.Printf("保存简历版本后清理旧快照失败: %v", err)
+	}
+	return saved, nil
+}
+
+// ExportResumePDF 把模板内容渲染为 A4 PDF 写入「下载」目录，返回完整路径。
+func (d *DataService) ExportResumePDF(doc store.TemplateDoc) (string, error) {
+	raw, err := resume.ExportPDF(doc)
+	if err != nil {
+		return "", err
+	}
+	dir, err := downloadsDir()
+	if err != nil {
+		return "", err
+	}
+	name := sanitizeFileName(doc.Name)
+	if name == "" {
+		name = "简历"
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%s-%s.pdf", name, time.Now().Format("20060102-150405")))
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		return "", fmt.Errorf("写入 PDF 失败: %w", err)
+	}
+	return path, nil
+}
+
+// OpenPath 用系统默认程序打开导出好的文件。
+func (d *DataService) OpenPath(path string) error {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return errors.New("文件路径为空")
+	}
+	if _, err := os.Stat(clean); err != nil {
+		return fmt.Errorf("文件不存在: %w", err)
+	}
+	return browser.OpenFile(clean)
+}
+
+func downloadsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, "Downloads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// sanitizeFileName 去掉文件名里不适合落盘的字符，保留中文与常见符号。
+func sanitizeFileName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	replacer := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "*", "", "?", "", "\"", "", "<", "", ">", "", "|", "-")
+	out := strings.TrimSpace(replacer.Replace(trimmed))
+	if runes := []rune(out); len(runes) > 40 {
+		out = string(runes[:40])
+	}
+	return out
+}
+
 // ---- 求职进度：阶段、备注、保留与投递漏斗 ----
 
 func (d *DataService) UpdateJobStage(jobID, stage string) error {
 	return d.store.UpdateJobStage(jobID, stage, 0)
 }
 
-func (d *DataService) UpdateJobNote(jobID, note string) error { return d.store.UpdateJobNote(jobID, note) }
+func (d *DataService) UpdateJobNote(jobID, note string) error {
+	return d.store.UpdateJobNote(jobID, note)
+}
 
 func (d *DataService) SetJobPinned(jobID string, pinned bool) error {
 	return d.store.SetJobPinned(jobID, pinned)
 }
 
-func (d *DataService) JobEvents(jobID string) ([]store.JobEvent, error) { return d.store.ListJobEvents(jobID) }
+func (d *DataService) JobEvents(jobID string) ([]store.JobEvent, error) {
+	return d.store.ListJobEvents(jobID)
+}
 
 func (d *DataService) Funnel() (store.Funnel, error) { return d.store.Funnel() }
 

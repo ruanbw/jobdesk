@@ -22,6 +22,49 @@ const clean = (raw: string) =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
+const BLOCK_DISPLAY = new Set(['block', 'flex', 'grid', 'list-item', 'table-cell']);
+
+/** 按 DOM 块级结构抽文本：块级元素前后断行，行内元素直接拼接，避免相邻块被拍平成一行 */
+function structuredText(root: HTMLElement): string {
+  const styles = new WeakMap<Element, CSSStyleDeclaration>();
+  const styleOf = (el: Element) => {
+    let style = styles.get(el);
+    if (!style) styles.set(el, (style = getComputedStyle(el)));
+    return style;
+  };
+
+  const walk = (node: Node): string => {
+    // 文本节点里的换行在浏览器里会折叠成空格，只让块级元素与 br 产生行边界
+    if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? '').replace(/\s+/g, ' ');
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+    const el = node as Element;
+    const style = styleOf(el);
+    // visibility 可继承，命中即整棵子树跳过
+    if (style.display === 'none' || style.visibility === 'hidden') return '';
+    if (el.tagName === 'BR') return '\n';
+
+    const inner = Array.from(el.childNodes)
+      .map(walk)
+      .join('');
+    return BLOCK_DISPLAY.has(style.display) ? `\n${inner}\n` : inner;
+  };
+
+  return walk(root)
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+/** 结构化文本明显短于 innerText 时说明布局识别不准，退回 innerText 保底 */
+function readableText(root: HTMLElement): string {
+  const structured = structuredText(root);
+  const fallback = root.innerText || '';
+  return structured.length * 2 < fallback.length ? fallback : structured;
+}
+
 /** 找分区标题：复用单次标题查询，命中关键词后取所在容器的正文 */
 function findSection(headings: { el: HTMLElement; title: string }[], pattern: RegExp): string {
   for (const { el: heading, title } of headings) {
@@ -32,7 +75,7 @@ function findSection(headings: { el: HTMLElement; title: string }[], pattern: Re
       heading.parentElement;
     if (!container) continue;
 
-    const body = clean(container.innerText || '')
+    const body = clean(readableText(container))
       .split('\n')
       .filter((line) => line.trim() !== title)
       .join('\n')

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -61,6 +62,8 @@ type Resume struct {
 	Label    string    `json:"label"`
 	IsActive bool      `json:"isActive"`
 	SyncedAt int64     `json:"syncedAt"`
+	// Doc 仅存在于手动编辑 / 模板生成的版本上，保留结构化内容以便原样再编辑。
+	Doc *TemplateDoc `json:"doc"`
 }
 
 // Provider 是用户配置的一个模型平台（密钥按用户选择明文存库）
@@ -103,6 +106,7 @@ type resumeRecord struct {
 	Label    string    `gorm:"column:label;not null;default:''"`
 	IsActive bool      `gorm:"column:is_active;not null;default:false"`
 	SyncedAt int64     `gorm:"column:synced_at;not null"`
+	Doc      string    `gorm:"column:doc;not null;default:''"`
 }
 
 func (resumeRecord) TableName() string { return "resumes" }
@@ -117,7 +121,8 @@ CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id 
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL, doc TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS resume_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', doc TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS job_events (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', from_stage TEXT NOT NULL DEFAULT '', to_stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, at DESC);
 `
@@ -143,6 +148,7 @@ var resumeMigrations = []columnSpec{
 	{name: "source", ddl: "TEXT NOT NULL DEFAULT 'boss'"},
 	{name: "label", ddl: "TEXT NOT NULL DEFAULT ''"},
 	{name: "is_active", ddl: "INTEGER NOT NULL DEFAULT 0"},
+	{name: "doc", ddl: "TEXT NOT NULL DEFAULT ''"},
 }
 
 type Store struct {
@@ -335,6 +341,14 @@ func recordToResume(rec resumeRecord) Resume {
 	if source == "" {
 		source = "boss"
 	}
+	var doc *TemplateDoc
+	if strings.TrimSpace(rec.Doc) != "" {
+		var parsed TemplateDoc
+		if err := json.Unmarshal([]byte(rec.Doc), &parsed); err == nil {
+			parsed.Normalize()
+			doc = &parsed
+		}
+	}
 	return Resume{
 		ID:       rec.ID,
 		Name:     rec.Name,
@@ -347,6 +361,7 @@ func recordToResume(rec resumeRecord) Resume {
 		Label:    rec.Label,
 		IsActive: rec.IsActive,
 		SyncedAt: rec.SyncedAt,
+		Doc:      doc,
 	}
 }
 
@@ -379,6 +394,15 @@ func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
 		Label:    label,
 		IsActive: true,
 		SyncedAt: resume.SyncedAt,
+	}
+	if resume.Doc != nil {
+		doc := *resume.Doc
+		doc.Normalize()
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		rec.Doc = string(raw)
 	}
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&resumeRecord{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {

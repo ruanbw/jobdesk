@@ -11,17 +11,45 @@ import {
 
 import {
   DeleteResume,
+  DeleteResumeTemplate,
+  ExportResumePDF,
   ImportResume,
+  OpenPath,
   Resumes,
+  ResumeTemplates,
+  SaveResumeTemplate,
+  SaveResumeVersion,
   SetActiveResume,
 } from '../bindings/bossapp/dataservice'
-import type { Resume as ResumeModel, Section } from '../bindings/bossapp/internal/store/models'
-import { Badge, Button, ConfirmButton, EmptyState, Notice, cn } from './ui'
+import type {
+  Resume as ResumeModel,
+  ResumeTemplate,
+  Section,
+} from '../bindings/bossapp/internal/store/models'
+import { Badge, Button, ConfirmButton, EmptyState, Notice, SegmentedControl, cn } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
+import ResumeEditor from './resume/ResumeEditor'
+import SectionBody from './resume/SectionBody'
+import {
+  SECTION_PRESETS,
+  docFromBinding,
+  docFromResume,
+  docToBinding,
+  emptyDoc,
+  emptySection,
+  sectionFromBinding,
+  sectionFromRaw,
+  type DocSection,
+  type ResumeDoc,
+} from './resume/parse'
 import {
   IconCheck,
   IconCompare,
   IconCopy,
+  IconDownload,
+  IconEdit,
+  IconFolderOpen,
+  IconPlus,
   IconResume,
   IconSwap,
   IconTrash,
@@ -297,6 +325,10 @@ function readFileAsBase64(file: File): Promise<string> {
   })
 }
 
+type EditorState =
+  | { target: 'template'; id: number | null; title: string; createdAt: number; doc: ResumeDoc }
+  | { target: 'resume'; resumeId: number; doc: ResumeDoc }
+
 export default function ResumePage({ activeResume, onActiveChange }: ResumePageProps) {
   const [resumes, setResumes] = useState<ResumeModel[]>([])
   const [loading, setLoading] = useState(true)
@@ -306,6 +338,16 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [switchingId, setSwitchingId] = useState<number | null>(null)
   const [copiedId, setCopiedId] = useState('')
   const [notice, setNotice] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null)
+
+  // 简历 / 模板双模式：同一个窗口左侧切列表，右侧切内容
+  const [mode, setMode] = useState<'versions' | 'templates'>('versions')
+  const [templates, setTemplates] = useState<ResumeTemplate[]>([])
+  const [templatesLoading, setTemplatesLoading] = useState(true)
+  const [editor, setEditor] = useState<EditorState | null>(null)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportedPath, setExportedPath] = useState('')
 
   // 版本对比模式状态
   const [compareMode, setCompareMode] = useState(false)
@@ -360,6 +402,21 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     [onActiveChange, showNotice],
   )
 
+  const refreshTemplates = useCallback(async () => {
+    try {
+      const list = (await ResumeTemplates()) ?? []
+      setTemplates(list)
+    } catch (err) {
+      showNotice('error', `加载简历模板失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setTemplatesLoading(false)
+    }
+  }, [showNotice])
+
+  useEffect(() => {
+    void refreshTemplates()
+  }, [refreshTemplates])
+
   useEffect(() => {
     void refreshList()
     return () => {
@@ -389,6 +446,148 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     if (resumes.length === 0) return null
     return resumes.find((r) => r.id === selectedId) ?? resumes.find((r) => r.isActive) ?? resumes[0]
   }, [resumes, selectedId])
+
+  // 优先用版本自带的结构化内容渲染（手动编辑 / 模板生成的版本），否则按文本特征切分
+  const viewSections = useMemo<DocSection[]>(() => {
+    if (!current) return []
+    const docSections = current.doc?.sections ?? []
+    if (docSections.length > 0) return docSections.map(sectionFromBinding)
+    return (current.sections ?? []).map((section) => sectionFromRaw(section.key, section.label, section.text))
+  }, [current])
+
+  const startBlankTemplate = () => {
+    if (editorDirty) {
+      showNotice('error', '当前编辑还未保存，请先保存或关闭编辑器')
+      return
+    }
+    const doc = emptyDoc()
+    doc.sections = SECTION_PRESETS.map((preset) => emptySection(preset))
+    setMode('templates')
+    setEditor({ target: 'template', id: null, title: '', createdAt: 0, doc })
+    setEditorDirty(false)
+    setExportedPath('')
+  }
+
+  const openTemplate = (tpl: ResumeTemplate) => {
+    if (editorDirty) {
+      showNotice('error', '当前编辑还未保存，请先保存或关闭编辑器')
+      return
+    }
+    setMode('templates')
+    setEditor({
+      target: 'template',
+      id: tpl.id,
+      title: tpl.title,
+      createdAt: tpl.createdAt,
+      doc: docFromBinding(tpl.doc),
+    })
+    setEditorDirty(false)
+    setExportedPath('')
+  }
+
+  const openResumeEditor = () => {
+    if (!current) return
+    if (editorDirty) {
+      showNotice('error', '当前编辑还未保存，请先保存或关闭编辑器')
+      return
+    }
+    setEditor({ target: 'resume', resumeId: current.id, doc: docFromResume(current) })
+    setEditorDirty(false)
+    setExportedPath('')
+  }
+
+  const updateEditorDoc = (doc: ResumeDoc) => {
+    setEditor((prev) => (prev ? { ...prev, doc } : prev))
+    setEditorDirty(true)
+  }
+
+  const updateEditorTitle = (title: string) => {
+    setEditor((prev) => (prev && prev.target === 'template' ? { ...prev, title } : prev))
+    setEditorDirty(true)
+  }
+
+  const closeEditor = () => {
+    setEditor(null)
+    setEditorDirty(false)
+    setExportedPath('')
+  }
+
+  const switchMode = (next: 'versions' | 'templates') => {
+    if (next === mode) return
+    if (editorDirty) {
+      showNotice('error', '当前编辑还未保存，请先保存或关闭编辑器再切换')
+      return
+    }
+    setEditor(null)
+    setExportedPath('')
+    setMode(next)
+  }
+
+  const saveEditor = async () => {
+    if (!editor) return
+    setSaving(true)
+    try {
+      if (editor.target === 'template') {
+        const saved = await SaveResumeTemplate({
+          id: editor.id ?? 0,
+          title: editor.title,
+          doc: docToBinding(editor.doc),
+          createdAt: editor.createdAt,
+          updatedAt: 0,
+        })
+        if (!saved) throw new Error('后端未返回保存结果')
+        setEditor({
+          target: 'template',
+          id: saved.id,
+          title: saved.title,
+          createdAt: saved.createdAt,
+          doc: docFromBinding(saved.doc),
+        })
+        setEditorDirty(false)
+        await refreshTemplates()
+        showNotice('ok', `已保存模板「${saved.title}」`)
+      } else {
+        const saved = await SaveResumeVersion(docToBinding(editor.doc))
+        await refreshList(saved?.id ?? null)
+        setEditor(null)
+        setEditorDirty(false)
+        setExportedPath('')
+        showNotice('ok', '已保存为新的简历版本，并设为当前使用')
+      }
+    } catch (err) {
+      showNotice('error', `保存失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const exportEditorPDF = async () => {
+    if (!editor) return
+    setExporting(true)
+    try {
+      const path = await ExportResumePDF(docToBinding(editor.doc))
+      setExportedPath(path)
+      showNotice('ok', `已导出 PDF：${path}`)
+    } catch (err) {
+      showNotice('error', `导出 PDF 失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleDeleteTemplate = async (tpl: ResumeTemplate) => {
+    try {
+      await DeleteResumeTemplate(tpl.id)
+      if (editor?.target === 'template' && editor.id === tpl.id) {
+        setEditor(null)
+        setEditorDirty(false)
+      }
+      await refreshTemplates()
+      showNotice('ok', `已删除模板「${tpl.title}」`)
+    } catch (err) {
+      showNotice('error', `删除模板失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
 
   // 进入或维持版本对比模式时，保证基准 A / 目标 B 合法有效
   useEffect(() => {
@@ -620,25 +819,51 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">
           <div className="flex items-center gap-2">
-            <h1 className="text-[14px] font-semibold text-body">简历版本</h1>
-            {resumes.length > 0 && <Badge tone="neutral">{resumes.length}</Badge>}
+            <h1 className="text-[14px] font-semibold text-body">{mode === 'versions' ? '简历版本' : '简历模板'}</h1>
+            {(mode === 'versions' ? resumes.length : templates.length) > 0 && (
+              <Badge tone="neutral">{mode === 'versions' ? resumes.length : templates.length}</Badge>
+            )}
           </div>
         </div>
 
-        {/* 本地导入入口 */}
-        <div className="px-2 pb-2 pt-1">
-          <button
-            type="button"
-            disabled={importing}
-            onClick={openFilePicker}
-            className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-chrome-subtle px-3 text-[13px] font-medium text-body transition-all hover:bg-chrome-hover active:scale-[0.99] disabled:opacity-50"
-          >
-            <IconUpload size={14} className="text-accent" />
-            <span>{importing ? '正在解析导入…' : '导入本地简历'}</span>
-          </button>
+        <div className="px-2 pb-2">
+          <SegmentedControl
+            value={mode}
+            options={[
+              { value: 'versions' as const, label: '版本' },
+              { value: 'templates' as const, label: '模板' },
+            ]}
+            onChange={switchMode}
+            className="w-full"
+          />
+        </div>
+
+        {/* 本地导入 / 新建模板入口 */}
+        <div className="px-2 pb-2">
+          {mode === 'versions' ? (
+            <button
+              type="button"
+              disabled={importing}
+              onClick={openFilePicker}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-chrome-subtle px-3 text-[13px] font-medium text-body transition-all hover:bg-chrome-hover active:scale-[0.99] disabled:opacity-50"
+            >
+              <IconUpload size={14} className="text-accent" />
+              <span>{importing ? '正在解析导入…' : '导入本地简历'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={startBlankTemplate}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-chrome-subtle px-3 text-[13px] font-medium text-body transition-all hover:bg-chrome-hover active:scale-[0.99]"
+            >
+              <IconPlus size={14} className="text-accent" />
+              <span>新建模板</span>
+            </button>
+          )}
         </div>
 
         {/* 历史版本列表 */}
+        {mode === 'versions' && (
         <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
           {!loading && resumes.length === 0 && (
             <li className="px-3 py-6 text-center text-[12.5px] leading-relaxed text-muted">
@@ -739,11 +964,114 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             )
           })}
         </ul>
+        )}
+
+        {/* 模板列表 */}
+        {mode === 'templates' && (
+          <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
+            {!templatesLoading && templates.length === 0 && (
+              <li className="px-3 py-6 text-center text-[12.5px] leading-relaxed text-muted">
+                暂无模板。新建模板并填好信息后，可一键导出 A4 PDF 简历。
+              </li>
+            )}
+            {templates.map((tpl) => {
+              const selected = editor?.target === 'template' && editor.id === tpl.id
+              const sectionCount = (tpl.doc?.sections ?? []).length
+              return (
+                <li key={tpl.id} className="group/tpl relative">
+                  <button
+                    type="button"
+                    onClick={() => openTemplate(tpl)}
+                    className={cn(
+                      'flex w-full flex-col gap-1.5 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150',
+                      selected ? 'bg-canvas shadow-[var(--shadow-xs)]' : 'hover:bg-chrome-subtle',
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5 pr-6">
+                      <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tracking-tight text-accent">
+                        TPL
+                      </span>
+                      <span
+                        className={cn(
+                          'min-w-0 flex-1 truncate text-[13px]',
+                          selected ? 'font-semibold text-body' : 'font-medium text-body',
+                        )}
+                        title={tpl.title}
+                      >
+                        {tpl.title}
+                      </span>
+                    </div>
+                    <span className="truncate text-[11.5px] tabular-nums text-muted">
+                      {sectionCount} 个分区 · {formatRelative(tpl.updatedAt)}
+                    </span>
+                  </button>
+                  <div className="absolute right-2 top-2 opacity-0 transition-opacity group-hover/tpl:opacity-100 group-focus-within/tpl:opacity-100">
+                    <ConfirmButton
+                      title="删除此模板"
+                      ariaLabel={`删除模板 ${tpl.title}`}
+                      confirmLabel="确认"
+                      onConfirm={() => void handleDeleteTemplate(tpl)}
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                    >
+                      <IconTrash size={13} />
+                    </ConfirmButton>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </aside>
 
       {/* 右侧圆角悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-6 [-webkit-app-region:drag]">
+        <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-4 [-webkit-app-region:drag]">
+          {editor ? (
+            <>
+              <div className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag]">
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  aria-label="关闭编辑器"
+                  title="关闭编辑器"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface2/80 hover:text-body"
+                >
+                  <IconX size={14} />
+                </button>
+                {editor.target === 'template' ? (
+                  <input
+                    value={editor.title}
+                    onChange={(event) => updateEditorTitle(event.target.value)}
+                    placeholder="模板名称"
+                    aria-label="模板名称"
+                    className="min-w-0 flex-1 border-0 bg-transparent px-1 text-[13.5px] font-medium text-body placeholder:text-muted/70 focus:outline-none"
+                  />
+                ) : (
+                  <span className="truncate px-1 text-[12.5px] text-muted">
+                    编辑简历 · 保存后生成新的版本，原版本保留可对比
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+                {exportedPath && (
+                  <Button size="sm" variant="subtle" onClick={() => void OpenPath(exportedPath)}>
+                    <IconFolderOpen size={13} />
+                    打开文件
+                  </Button>
+                )}
+                <Button size="sm" variant="subtle" disabled={exporting} onClick={() => void exportEditorPDF()}>
+                  <IconDownload size={13} />
+                  {exporting ? '导出中…' : '导出 PDF'}
+                </Button>
+                <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveEditor()}>
+                  <IconCheck size={13} />
+                  {saving ? '保存中…' : editor.target === 'template' ? '保存模板' : '保存为新版本'}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
           <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-muted tabular-nums">
             {compareMode ? (
               <span className="truncate">
@@ -757,18 +1085,20 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                   </>
                 )}
               </span>
-            ) : current ? (
+            ) : mode === 'versions' && current ? (
               <>
                 <span className="truncate">
                   {isItemActive(current) ? '当前使用简历' : '历史版本预览'} · 更新于 {formatTime(current.syncedAt)}
                 </span>
               </>
             ) : (
-              <span>简历工作区</span>
+              <span>{mode === 'templates' ? '简历模板' : '简历工作区'}</span>
             )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+            {mode === 'versions' && (
+              <>
             {resumes.length >= 2 && (
               <Button
                 size="sm"
@@ -794,6 +1124,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                   </Button>
                 )}
 
+                <Button size="sm" variant="subtle" onClick={openResumeEditor}>
+                  <IconEdit size={13} />
+                  编辑简历
+                </Button>
+
                 <Button size="sm" variant="subtle" onClick={() => void copyResume(current)}>
                   {copiedId === `resume:${current.id}` ? (
                     <IconCheck size={13} className="text-success" />
@@ -814,7 +1149,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 </ConfirmButton>
               </>
             )}
+              </>
+            )}
           </div>
+            </>
+          )}
         </header>
 
         {/* 操作提示条 */}
@@ -896,9 +1235,28 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
           </div>
         )}
 
-        {/* 主体区域：空态 / 版本对比 / 单版本详情 */}
+        {/* 主体区域：编辑器 / 模板引导 / 空态 / 版本对比 / 单版本详情 */}
+        {editor ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ResumeEditor doc={editor.doc} onChange={updateEditorDoc} />
+          </div>
+        ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {resumes.length === 0 && !loading ? (
+          {mode === 'templates' ? (
+            <EmptyState
+              icon={<IconResume size={20} />}
+              title={templates.length > 0 ? '选择一个模板继续编辑' : '还没有简历模板'}
+              className="h-full"
+              action={
+                <Button variant="primary" onClick={startBlankTemplate}>
+                  <IconPlus size={14} />
+                  新建模板
+                </Button>
+              }
+            >
+              模板是结构化、可复用的简历内容：填好基本信息、工作与项目经历后，可一键导出 A4 PDF，也能作为新版本用于打招呼语与 AI 对话。
+            </EmptyState>
+          ) : resumes.length === 0 && !loading ? (
             <EmptyState
               icon={<IconResume size={20} />}
               title="还没有简历"
@@ -1043,9 +1401,9 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 </div>
 
                 {/* 章节快速跳转 */}
-                {(current.sections ?? []).length > 1 && (
+                {viewSections.length > 1 && (
                   <nav aria-label="简历目录" className="mt-1 flex flex-wrap gap-1.5">
-                    {(current.sections ?? []).map((sec) => {
+                    {viewSections.map((sec) => {
                       const isCurSec = activeSectionKey === sec.key
                       return (
                         <button
@@ -1067,18 +1425,18 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 )}
               </header>
 
-              {(current.sections ?? []).length > 0 ? (
+              {viewSections.length > 0 ? (
                 <div className="flex flex-col gap-5">
-                  {(current.sections ?? []).map((section) => (
+                  {viewSections.map((section) => (
                     <section
                       key={section.key}
                       id={`resume-section-${section.key}`}
                       className="flex scroll-mt-5 flex-col gap-2"
                     >
                       <h3 className="text-[13px] font-semibold text-body2">{section.label}</h3>
-                      <pre className="whitespace-pre-wrap break-words rounded-2xl bg-surface p-5 font-sans text-[14px] leading-[1.75] text-body">
-                        {section.text}
-                      </pre>
+                      <div className="rounded-2xl bg-surface px-5 py-4">
+                        <SectionBody section={section} />
+                      </div>
                     </section>
                   ))}
                 </div>
@@ -1090,6 +1448,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             </div>
           ) : null}
         </div>
+        )}
       </section>
     </div>
   )

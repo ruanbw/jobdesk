@@ -24,6 +24,7 @@ type Server struct {
 	store         *store.Store
 	providers     *appcfg.ProviderStore
 	greet         func(context.Context, store.Job) (greet.Result, error)
+	greetWithOpts func(context.Context, store.Job, greet.Options) (greet.Result, error)
 	reply         func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
 	onThemeChange func(string)
 }
@@ -34,6 +35,11 @@ type Option func(*Server)
 // WithOnThemeChange 在扩展修改主题时通知宿主（如推送到 Wails 窗口）。
 func WithOnThemeChange(fn func(string)) Option {
 	return func(s *Server) { s.onThemeChange = fn }
+}
+
+// WithGreetWithOptions 注入带偏好选项的打招呼语生成函数；若设置则优先于 generate 使用。
+func WithGreetWithOptions(fn func(context.Context, store.Job, greet.Options) (greet.Result, error)) Option {
+	return func(s *Server) { s.greetWithOpts = fn }
 }
 
 // WithReply 注入多轮聊天回复生成函数；未设置时 /api/reply 返回 503。
@@ -166,30 +172,56 @@ func (s *Server) listProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ready": ready, "providers": providers})
 }
 
-// postGreeting 依据岗位 + 已存简历生成一条打招呼语
+// postGreeting 依据岗位 + 已存简历生成一条或多条打招呼语（支持可选 options 覆盖默认偏好）
 func (s *Server) postGreeting(c *gin.Context) {
-	if s.greet == nil {
+	if s.greet == nil && s.greetWithOpts == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "生成功能未启用"})
 		return
 	}
 
-	var job store.Job
-	if err := c.ShouldBindJSON(&job); err != nil {
+	var req struct {
+		store.Job
+		Options *greet.Options `json:"options"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
-	if job.Title == "" && job.Description == "" {
+	if req.Title == "" && req.Description == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少岗位信息"})
 		return
 	}
 
-	result, err := s.greet(c.Request.Context(), job)
+	var opts greet.Options
+	if req.Options != nil {
+		opts = *req.Options
+	}
+
+	var (
+		result greet.Result
+		err    error
+	)
+	if s.greetWithOpts != nil {
+		result, err = s.greetWithOpts(c.Request.Context(), req.Job, opts)
+	} else {
+		result, err = s.greet(c.Request.Context(), req.Job)
+	}
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
 	}
+
+	variants := result.Variants
+	if variants == nil {
+		if result.Text != "" {
+			variants = []string{result.Text}
+		} else {
+			variants = []string{}
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"text":        result.Text,
+		"variants":    variants,
 		"assessment":  result.Assessment,
 		"violations":  result.Violations,
 		"regenerated": result.Regenerated,
@@ -251,27 +283,54 @@ func (s *Server) getSettings(c *gin.Context) {
 	if theme != "light" && theme != "dark" && theme != "auto" {
 		theme = "auto"
 	}
-	c.JSON(http.StatusOK, gin.H{"theme": theme})
+	c.JSON(http.StatusOK, gin.H{
+		"theme":      theme,
+		"greetPrefs": settings.GreetPrefs,
+	})
 }
 
 func (s *Server) postSettings(c *gin.Context) {
 	var body struct {
-		Theme string `json:"theme" binding:"required,oneof=auto light dark"`
+		Theme      *string            `json:"theme"`
+		GreetPrefs *appcfg.GreetPrefs `json:"greetPrefs"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid theme"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
 		return
 	}
+	if body.Theme == nil && body.GreetPrefs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing settings fields"})
+		return
+	}
+	if body.Theme != nil {
+		switch *body.Theme {
+		case "auto", "light", "dark":
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid theme"})
+			return
+		}
+	}
+
 	settings := s.providers.LoadSettings()
-	settings.Theme = body.Theme
+	if body.Theme != nil {
+		settings.Theme = *body.Theme
+	}
+	if body.GreetPrefs != nil {
+		settings.GreetPrefs = appcfg.NormalizeGreetPrefs(*body.GreetPrefs)
+	}
 	if err := s.providers.SaveSettings(settings); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if s.onThemeChange != nil {
+	settings = s.providers.LoadSettings()
+	if body.Theme != nil && s.onThemeChange != nil {
 		s.onThemeChange(settings.Theme)
 	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "theme": settings.Theme})
+	c.JSON(http.StatusOK, gin.H{
+		"ok":         true,
+		"theme":      settings.Theme,
+		"greetPrefs": settings.GreetPrefs,
+	})
 }
 
 func isExtensionOrigin(origin string) bool {

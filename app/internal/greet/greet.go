@@ -4,6 +4,7 @@ package greet
 import (
 	"bossapp/internal/appcfg"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -87,6 +88,130 @@ func Normalize(raw string) string {
 	return strings.Join(lines, " ")
 }
 
+// Options 允许单次生成覆盖用户的默认打招呼语偏好；零值字段自动回退到 settings.GreetPrefs。
+type Options struct {
+	Tone         string `json:"tone,omitempty"`
+	MaxChars     int    `json:"maxChars,omitempty"`
+	ExtraNote    string `json:"extraNote,omitempty"`
+	CustomPrompt string `json:"customPrompt,omitempty"`
+	Variants     int    `json:"variants,omitempty"`
+}
+
+var toneGuides = map[string]string{
+	"professional": "表达风格（专业克制）：沉稳理性、用词专业平实，以事实与岗位匹配度为核心，不夸大、不卑不亢。",
+	"enthusiastic": "表达风格（积极主动）：展现出对岗位与团队的真诚兴趣和推进意愿，语气热情大方但不浮夸、不谄媚。",
+	"concise":      "表达风格（精炼短句）：语句极简干练，尽量使用短句直奔重点，去掉一切修饰废话，提升阅读效率。",
+	"story":        "表达风格（项目成果导向）：优先突出简历中真实可核验的项目落地结果、性能/业务提升数据与解决过的关键难题（严禁编造简历中不存在的数字）。",
+}
+
+// ResolveOptions 将单次请求选项与持久化偏好合并并归一化。
+func ResolveOptions(opts Options, prefs appcfg.GreetPrefs) Options {
+	base := appcfg.NormalizeGreetPrefs(prefs)
+
+	tone := strings.ToLower(strings.TrimSpace(opts.Tone))
+	if _, ok := toneGuides[tone]; !ok {
+		tone = base.Tone
+	}
+
+	maxChars := base.MaxChars
+	if opts.MaxChars > 0 {
+		maxChars = opts.MaxChars
+		if maxChars < 60 {
+			maxChars = 60
+		} else if maxChars > 240 {
+			maxChars = 240
+		}
+	}
+
+	extraNote := base.ExtraNote
+	if trimmed := strings.TrimSpace(opts.ExtraNote); trimmed != "" {
+		extraNote = trimmed
+	}
+
+	customPrompt := base.CustomPrompt
+	if trimmed := strings.TrimSpace(opts.CustomPrompt); trimmed != "" {
+		customPrompt = trimmed
+	}
+
+	variants := base.DefaultVariants
+	if opts.Variants > 0 {
+		variants = opts.Variants
+		if variants > 3 {
+			variants = 3
+		}
+	}
+
+	return Options{
+		Tone:         tone,
+		MaxChars:     maxChars,
+		ExtraNote:    extraNote,
+		CustomPrompt: customPrompt,
+		Variants:     variants,
+	}
+}
+
+// BuildSystemPrompt 按匹配档位与偏好选项动态组装 System Prompt，同时严格保留防编造约束。
+func BuildSystemPrompt(lowMatch bool, opts Options) string {
+	resolved := ResolveOptions(opts, appcfg.DefaultGreetPrefs())
+
+	var builder strings.Builder
+	if lowMatch {
+		builder.WriteString("你是求职者本人，正在 BOSS 直聘上给招聘方发第一条消息。\n\n")
+		builder.WriteString("已知：这个岗位的核心技术栈与我的简历有明显差距（差距见用户消息）。\n")
+		builder.WriteString("要求：\n")
+		builder.WriteString(fmt.Sprintf("- 中文，每条不超过 %d 字（含标点），只写一段，不要分点、不要 emoji。\n", resolved.MaxChars))
+		builder.WriteString("- 绝不编造简历里没有的技术栈经验，不要暗示自己做过该技术栈的项目。\n")
+		builder.WriteString("- 第一句说明来意并点出岗位名称，可以坦白说明我是不同技术栈。\n")
+		builder.WriteString("- 用 1 句写出简历里可以迁移过去的真实能力（如底层调试、性能优化、并发、工程化），只引用简历里有的。\n")
+		builder.WriteString("- 用 1 句说明我愿意转的原因或已经在做的准备；简历里没有学习证据就不要写进度。\n")
+		builder.WriteString("- 最后问一个具体问题（例如这个岗位更看重哪些底层能力、团队是否接受跨栈转岗）。\n")
+		builder.WriteString("- 不要提到 AI、模型或\"生成\"。")
+	} else {
+		builder.WriteString("你是求职者本人，正在 BOSS 直聘上给招聘方发第一条消息。\n\n")
+		builder.WriteString("要求：\n")
+		builder.WriteString(fmt.Sprintf("- 中文，每条不超过 %d 字（含标点），只写一段，不要分点、不要 emoji、不要空话开场。\n", resolved.MaxChars))
+		builder.WriteString("- 第一句说明来意并点出岗位名称。\n")
+		builder.WriteString("- 中间 1-2 句只引用简历里真实存在的经历/技能，挑与岗位要求最贴近的两三个点；简历里没有的内容一律不许编造。\n")
+		builder.WriteString("- 最后一句问一个具体问题（例如团队当前的技术方向、这个岗位最看重的能力）。\n")
+		builder.WriteString("- 不要出现\"您好，我是……\"这类模板句，不要提到 AI、模型或\"生成\"。")
+	}
+
+	if guide, ok := toneGuides[resolved.Tone]; ok {
+		builder.WriteString("\n- " + guide)
+	}
+	if resolved.ExtraNote != "" {
+		builder.WriteString("\n- 个人补充信息（自然融入正文，不要生硬罗列）：" + clamp(resolved.ExtraNote, 300))
+	}
+	if resolved.CustomPrompt != "" {
+		builder.WriteString("\n- 额外自定义要求（在不违背「绝不编造简历外经历」原则的前提下遵守）：" + clamp(resolved.CustomPrompt, 500))
+	}
+
+	if resolved.Variants > 1 {
+		var angles []string
+		if lowMatch {
+			angles = []string{
+				"版本 1 侧重坦诚说明跨栈背景与转岗动机",
+				"版本 2 侧重可迁移的真实底层工程能力",
+				"版本 3 侧重结合业务方向向团队提出具体问题",
+			}
+		} else {
+			angles = []string{
+				"版本 1 侧重技术栈与岗位核心要求匹配切入",
+				"版本 2 侧重真实项目成果数据与解决的难题切入",
+				"版本 3 侧重业务场景理解与向团队提问互动切入",
+			}
+		}
+		if resolved.Variants < len(angles) {
+			angles = angles[:resolved.Variants]
+		}
+		builder.WriteString(fmt.Sprintf("\n- 多版本输出：请一次性输出 %d 个不同切入角度的版本（%s），彼此表述要有明显区分，每条都必须独立完整且不超过 %d 字。",
+			resolved.Variants, strings.Join(angles, "；"), resolved.MaxChars))
+		builder.WriteString("\n- 只输出一个合法 JSON 对象，不要包含额外解释文字或 Markdown 代码块，格式严格如下：\n{\"variants\":[\"版本1正文\",\"版本2正文\",\"版本3正文\"]}")
+	}
+
+	return builder.String()
+}
+
 // promptFor 按匹配档位选 prompt：低匹配换成诚实自荐，并把差距显式写进输入。
 func promptFor(assessment Assessment, job Brief, resumeText string) (system, user string) {
 	system, user = Build(job, resumeText)
@@ -101,9 +226,20 @@ func promptFor(assessment Assessment, job Brief, resumeText string) (system, use
 	return system, user
 }
 
+// promptForWithOptions 按匹配档位与偏好选项组装 prompt。
+func promptForWithOptions(assessment Assessment, job Brief, resumeText string, opts Options) (system, user string) {
+	_, user = Build(job, resumeText)
+	lowMatch := assessment.Level == "low"
+	if lowMatch && len(assessment.Gaps) > 0 {
+		user += "\n\n已知差距（不要假装具备）：" + strings.Join(assessment.Gaps, "、")
+	}
+	return BuildSystemPrompt(lowMatch, opts), user
+}
+
 // Result 是生成结果，连同匹配度一起返回给调用方。
 type Result struct {
 	Text       string     `json:"text"`
+	Variants   []string   `json:"variants"`
 	Assessment Assessment `json:"assessment"`
 	/** 生成后仍被判定为「把差距说成经验」的技术词 */
 	Violations []string `json:"violations"`
@@ -111,8 +247,16 @@ type Result struct {
 	Regenerated bool `json:"regenerated"`
 }
 
-// Generate 评估匹配度后，按档位选 prompt 生成打招呼语。
+// Generate 评估匹配度后，按默认偏好生成打招呼语。
 func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, job Brief) (Result, error) {
+	return GenerateWithOptions(ctx, st, providerStore, job, Options{})
+}
+
+// GenerateWithOptions 评估匹配度后，结合用户偏好与单次覆盖选项生成打招呼语（支持多版本对比）。
+func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *appcfg.ProviderStore, job Brief, opts Options) (Result, error) {
+	if providerStore == nil {
+		return Result{}, errors.New("还没有可用的模型：先在「模型」页添加平台并选择默认模型")
+	}
 	found, ok := providerStore.DefaultModel()
 	if !ok {
 		return Result{}, errors.New("还没有可用的模型：先在「模型」页添加平台并选择默认模型")
@@ -121,6 +265,8 @@ func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.Provid
 	if !llm.IsChatModel(provider.DefaultModel) {
 		return Result{}, fmt.Errorf("默认模型 %s 不是对话模型（生图/视频/语音类），请在「模型」页换一个", provider.DefaultModel)
 	}
+
+	effective := ResolveOptions(opts, providerStore.LoadSettings().GreetPrefs)
 
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -142,10 +288,45 @@ func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.Provid
 		assessment = Assessment{Level: "medium", Gaps: []string{}, Transferable: []string{}}
 	}
 
-	system, user := promptFor(assessment, job, resumeText)
+	system, user := promptForWithOptions(assessment, job, resumeText, effective)
 
-	// 推理型模型可能把 token 全花在 reasoning 上、正文为空：放大预算重试一次
-	for _, limit := range []int{1500, 3000} {
+	if effective.Variants <= 1 {
+		// 推理型模型可能把 token 全花在 reasoning 上、正文为空：放大预算重试一次
+		for _, limit := range []int{1500, 3000} {
+			request := llm.ChatRequest{
+				Kind:        provider.Kind,
+				BaseURL:     provider.BaseURL,
+				APIKey:      provider.APIKey,
+				Model:       provider.DefaultModel,
+				System:      system,
+				Messages:    []llm.Message{{Role: "user", Content: user}},
+				MaxTokens:   limit,
+				Temperature: 0.6,
+			}
+			text, err := llm.Chat(ctx, request)
+			if err != nil {
+				return Result{Assessment: assessment}, err
+			}
+			if normalized := Normalize(text); normalized != "" {
+				final, violations, regenerated, err := enforce(normalized, assessment, provider, system, user, ctx)
+				return Result{
+					Text:        final,
+					Variants:    []string{final},
+					Assessment:  assessment,
+					Violations:  violations,
+					Regenerated: regenerated,
+				}, err
+			}
+		}
+		return Result{Assessment: assessment}, errors.New("模型没返回正文（可能只输出了推理内容），换一个对话模型或再点一次")
+	}
+
+	// 多版本模式：重写单条违规版本时使用单版本 System Prompt，避免重写时又吐出 JSON
+	singleOpts := effective
+	singleOpts.Variants = 1
+	singleSystem := BuildSystemPrompt(assessment.Level == "low", singleOpts)
+
+	for _, limit := range []int{2200, 4000} {
 		request := llm.ChatRequest{
 			Kind:        provider.Kind,
 			BaseURL:     provider.BaseURL,
@@ -154,18 +335,161 @@ func Generate(ctx context.Context, st *store.Store, providerStore *appcfg.Provid
 			System:      system,
 			Messages:    []llm.Message{{Role: "user", Content: user}},
 			MaxTokens:   limit,
-			Temperature: 0.6,
+			Temperature: 0.7,
 		}
-		text, err := llm.Chat(ctx, request)
+		raw, err := llm.Chat(ctx, request)
 		if err != nil {
 			return Result{Assessment: assessment}, err
 		}
-		if normalized := Normalize(text); normalized != "" {
-			final, violations, regenerated, err := enforce(normalized, assessment, provider, system, user, ctx)
-			return Result{Text: final, Assessment: assessment, Violations: violations, Regenerated: regenerated}, err
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		parsed, parseErr := parseVariants(raw, effective.Variants)
+		if parseErr != nil || len(parsed) == 0 {
+			continue
+		}
+
+		finalVariants := make([]string, 0, len(parsed))
+		allViolations := make([]string, 0)
+		seenViolation := make(map[string]bool)
+		anyRegenerated := false
+
+		for _, item := range parsed {
+			final, violations, regenerated, enforceErr := enforce(item, assessment, provider, singleSystem, user, ctx)
+			if regenerated {
+				anyRegenerated = true
+			}
+			for _, v := range violations {
+				key := strings.ToLower(v)
+				if !seenViolation[key] {
+					seenViolation[key] = true
+					allViolations = append(allViolations, v)
+				}
+			}
+			finalVariants = append(finalVariants, final)
+			if enforceErr != nil {
+				return Result{
+					Text:        finalVariants[0],
+					Variants:    finalVariants,
+					Assessment:  assessment,
+					Violations:  allViolations,
+					Regenerated: anyRegenerated,
+				}, enforceErr
+			}
+		}
+
+		return Result{
+			Text:        finalVariants[0],
+			Variants:    finalVariants,
+			Assessment:  assessment,
+			Violations:  allViolations,
+			Regenerated: anyRegenerated,
+		}, nil
+	}
+
+	return Result{Assessment: assessment}, errors.New("模型没返回可用的多版本打招呼语（可能只输出了推理内容），换一个对话模型或再点一次")
+}
+
+var variantPrefixRe = regexp.MustCompile(`^(?:(?:\d+|[一二三四五])[\.、\)）]\s*|[-*•]\s*|(?:版本|角度|方案|打招呼语)\s*[0-9一二三]?\s*(?:[（(][^）)]*[）)])?\s*[：:]\s*)`)
+
+// parseVariants 容错解析多版本输出：支持严格 JSON、Markdown 代码块、裸数组或列表回退。
+func parseVariants(raw string, maxCount int) ([]string, error) {
+	if maxCount < 1 {
+		maxCount = 1
+	} else if maxCount > 3 {
+		maxCount = 3
+	}
+
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("模型返回为空")
+	}
+
+	candidates := make([]string, 0, 2)
+	if match := codeFenceRe.FindStringSubmatch(trimmed); len(match) > 1 {
+		candidates = append(candidates, strings.TrimSpace(match[1]))
+	}
+	candidates = append(candidates, trimmed)
+
+	for _, candidate := range candidates {
+		if items, ok := tryParseVariantsJSON(candidate, maxCount); ok {
+			return items, nil
 		}
 	}
-	return Result{Assessment: assessment}, errors.New("模型没返回正文（可能只输出了推理内容），换一个对话模型或再点一次")
+
+	// 回退：按行切分或按单条正文处理
+	text := trimmed
+	if match := codeFenceRe.FindStringSubmatch(trimmed); len(match) > 1 {
+		text = strings.TrimSpace(match[1])
+	}
+
+	lines := make([]string, 0, maxCount)
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "{" || line == "}" || line == "[" || line == "]" {
+			continue
+		}
+		if cleaned := cleanVariant(line); cleaned != "" {
+			lines = append(lines, cleaned)
+		}
+	}
+
+	variants := dedupeVariants(lines, maxCount)
+	if len(variants) == 0 {
+		return nil, errors.New("模型没有返回可解析的打招呼语版本")
+	}
+	return variants, nil
+}
+
+func tryParseVariantsJSON(text string, maxCount int) ([]string, bool) {
+	// 1. 优先尝试 JSON 对象 {"variants":[...]}
+	if start, end := strings.Index(text, "{"), strings.LastIndex(text, "}"); start >= 0 && end > start {
+		var payload struct {
+			Variants []string `json:"variants"`
+		}
+		if err := json.Unmarshal([]byte(text[start:end+1]), &payload); err == nil {
+			if items := dedupeVariants(payload.Variants, maxCount); len(items) > 0 {
+				return items, true
+			}
+		}
+	}
+
+	// 2. 兼容直接返回 JSON 字符串数组 ["...", "..."]
+	if start, end := strings.Index(text, "["), strings.LastIndex(text, "]"); start >= 0 && end > start {
+		var arr []string
+		if err := json.Unmarshal([]byte(text[start:end+1]), &arr); err == nil {
+			if items := dedupeVariants(arr, maxCount); len(items) > 0 {
+				return items, true
+			}
+		}
+	}
+
+	return nil, false
+}
+
+func cleanVariant(raw string) string {
+	text := strings.TrimSpace(raw)
+	text = variantPrefixRe.ReplaceAllString(text, "")
+	text = Normalize(text)
+	text = variantPrefixRe.ReplaceAllString(text, "")
+	return strings.TrimSpace(text)
+}
+
+func dedupeVariants(raw []string, maxCount int) []string {
+	out := make([]string, 0, maxCount)
+	seen := make(map[string]bool, maxCount)
+	for _, item := range raw {
+		cleaned := cleanVariant(item)
+		if cleaned == "" || seen[cleaned] {
+			continue
+		}
+		seen[cleaned] = true
+		out = append(out, cleaned)
+		if len(out) >= maxCount {
+			break
+		}
+	}
+	return out
 }
 
 // 各分区给不同预算，避免「项目经历」这种长分区把后面的技能、自我评价挤掉

@@ -212,3 +212,179 @@ func TestPostReplyEndpoint(t *testing.T) {
 		t.Fatalf("error status=%d, want 502", errRec.Code)
 	}
 }
+
+func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
+	themeCalls := 0
+	var lastTheme string
+	handler := newTestServer(t, func(theme string) {
+		themeCalls++
+		lastTheme = theme
+	})
+
+	// GET /api/settings 默认返回 theme 与 greetPrefs
+	getReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get settings status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+	var initial struct {
+		Theme      string            `json:"theme"`
+		GreetPrefs appcfg.GreetPrefs `json:"greetPrefs"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &initial); err != nil {
+		t.Fatalf("unmarshal initial settings: %v", err)
+	}
+	if initial.Theme != "auto" || initial.GreetPrefs != appcfg.DefaultGreetPrefs() {
+		t.Fatalf("unexpected initial settings: %+v", initial)
+	}
+
+	// POST /api/settings 仅更新 greetPrefs：不触发 theme 回调且保留原 theme
+	postPrefs := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{
+		"greetPrefs": {
+			"tone": "story",
+			"maxChars": 180,
+			"extraNote": "期望 Base 上海",
+			"customPrompt": "多突出并发经验",
+			"defaultVariants": 3
+		}
+	}`))
+	postPrefs.Header.Set("Content-Type", "application/json")
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, postPrefs)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("post greetPrefs status=%d body=%s", postRec.Code, postRec.Body.String())
+	}
+	if themeCalls != 0 {
+		t.Errorf("theme callback should not fire when theme omitted, calls=%d", themeCalls)
+	}
+
+	var updated struct {
+		OK         bool              `json:"ok"`
+		Theme      string            `json:"theme"`
+		GreetPrefs appcfg.GreetPrefs `json:"greetPrefs"`
+	}
+	if err := json.Unmarshal(postRec.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("unmarshal updated settings: %v", err)
+	}
+	if !updated.OK || updated.Theme != "auto" || updated.GreetPrefs.Tone != "story" ||
+		updated.GreetPrefs.MaxChars != 180 || updated.GreetPrefs.ExtraNote != "期望 Base 上海" ||
+		updated.GreetPrefs.DefaultVariants != 3 {
+		t.Fatalf("unexpected updated settings: %+v", updated)
+	}
+
+	// POST /api/settings 仅更新 theme：不影响已保存的 greetPrefs
+	postTheme := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
+	postTheme.Header.Set("Content-Type", "application/json")
+	themeRec := httptest.NewRecorder()
+	handler.ServeHTTP(themeRec, postTheme)
+	if themeRec.Code != http.StatusOK {
+		t.Fatalf("post theme status=%d body=%s", themeRec.Code, themeRec.Body.String())
+	}
+	if themeCalls != 1 || lastTheme != "light" {
+		t.Errorf("theme callback = (%d, %q), want (1, light)", themeCalls, lastTheme)
+	}
+
+	// 再次 GET 确认两者都持久化
+	getReq2 := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getRec2 := httptest.NewRecorder()
+	handler.ServeHTTP(getRec2, getReq2)
+	var after struct {
+		Theme      string            `json:"theme"`
+		GreetPrefs appcfg.GreetPrefs `json:"greetPrefs"`
+	}
+	if err := json.Unmarshal(getRec2.Body.Bytes(), &after); err != nil {
+		t.Fatalf("unmarshal after settings: %v", err)
+	}
+	if after.Theme != "light" || after.GreetPrefs.Tone != "story" || after.GreetPrefs.DefaultVariants != 3 {
+		t.Fatalf("unexpected persisted settings: %+v", after)
+	}
+
+	// 空请求体返回 400
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
+	emptyReq.Header.Set("Content-Type", "application/json")
+	emptyRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("empty settings status=%d, want 400", emptyRec.Code)
+	}
+}
+
+func TestPostGreetingWithOptionsAndBackwardsCompatibility(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "greet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	root := t.TempDir()
+	providers := appcfg.NewProviderStore(appcfg.Paths{
+		Root:      root,
+		Providers: filepath.Join(root, "providers.json"),
+		Settings:  filepath.Join(root, "settings.json"),
+	})
+
+	var gotJob store.Job
+	var gotOpts greet.Options
+	handler := New(st, providers, nil, WithGreetWithOptions(func(_ context.Context, job store.Job, opts greet.Options) (greet.Result, error) {
+		gotJob = job
+		gotOpts = opts
+		if opts.Variants == 3 {
+			return greet.Result{
+				Text:     "版本一",
+				Variants: []string{"版本一", "版本二", "版本三"},
+				Assessment: greet.Assessment{
+					Level:        "high",
+					Gaps:         []string{},
+					Transferable: []string{},
+				},
+				Violations: []string{},
+			}, nil
+		}
+		return greet.Result{
+			Text:       "单版本打招呼语",
+			Variants:   []string{"单版本打招呼语"},
+			Assessment: greet.Assessment{Level: "medium", Gaps: []string{}, Transferable: []string{}},
+			Violations: []string{},
+		}, nil
+	}))
+
+	// 1. 兼容旧调用：直接传裸 Job JSON
+	legacyReq := httptest.NewRequest(http.MethodPost, "/api/greeting", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
+	legacyReq.Header.Set("Content-Type", "application/json")
+	legacyRec := httptest.NewRecorder()
+	handler.ServeHTTP(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusOK {
+		t.Fatalf("legacy greeting status=%d body=%s", legacyRec.Code, legacyRec.Body.String())
+	}
+	if gotJob.Title != "Go 工程师" || gotOpts != (greet.Options{}) {
+		t.Errorf("legacy forwarded = (%+v, %+v)", gotJob, gotOpts)
+	}
+	var legacyResp greet.Result
+	if err := json.Unmarshal(legacyRec.Body.Bytes(), &legacyResp); err != nil {
+		t.Fatalf("unmarshal legacy resp: %v", err)
+	}
+	if legacyResp.Text != "单版本打招呼语" || len(legacyResp.Variants) != 1 {
+		t.Errorf("unexpected legacy resp: %+v", legacyResp)
+	}
+
+	// 2. 新调用：附带 options 请求多版本
+	optsBody := `{"id":"j2","title":"架构师","description":"负责高并发架构","options":{"tone":"concise","maxChars":80,"extraNote":"随时到岗","variants":3}}`
+	optsReq := httptest.NewRequest(http.MethodPost, "/api/greeting", bytes.NewBufferString(optsBody))
+	optsReq.Header.Set("Content-Type", "application/json")
+	optsRec := httptest.NewRecorder()
+	handler.ServeHTTP(optsRec, optsReq)
+	if optsRec.Code != http.StatusOK {
+		t.Fatalf("opts greeting status=%d body=%s", optsRec.Code, optsRec.Body.String())
+	}
+	if gotJob.Title != "架构师" || gotOpts.Tone != "concise" || gotOpts.MaxChars != 80 || gotOpts.ExtraNote != "随时到岗" || gotOpts.Variants != 3 {
+		t.Errorf("unexpected forwarded opts: job=%+v opts=%+v", gotJob, gotOpts)
+	}
+	var optsResp greet.Result
+	if err := json.Unmarshal(optsRec.Body.Bytes(), &optsResp); err != nil {
+		t.Fatalf("unmarshal opts resp: %v", err)
+	}
+	if optsResp.Text != "版本一" || len(optsResp.Variants) != 3 || optsResp.Variants[2] != "版本三" {
+		t.Errorf("unexpected opts resp: %+v", optsResp)
+	}
+}

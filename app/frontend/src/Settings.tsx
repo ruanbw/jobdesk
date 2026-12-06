@@ -3,12 +3,13 @@ import type { ReactNode } from 'react'
 import Agent from './Agent'
 import Appearance from './Appearance'
 import Connect from './Connect'
+import GreetSettings from './GreetSettings'
 import Models from './Models'
 import UpdateCard from './UpdateCard'
 import { cn } from './ui'
-import { IconBot, IconCpu, IconPalette, IconPlug, IconRefresh } from './ui/icons'
+import { IconBot, IconCpu, IconPalette, IconPlug, IconRefresh, IconSparkles } from './ui/icons'
 
-export type SettingsSection = 'appearance' | 'providers' | 'agent' | 'connect' | 'update'
+export type SettingsSection = 'appearance' | 'greet' | 'providers' | 'agent' | 'connect' | 'update'
 
 interface NavItem {
   key: SettingsSection
@@ -21,6 +22,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     title: '偏好',
     items: [
       { key: 'appearance', label: '外观', icon: <IconPalette size={15} /> },
+      { key: 'greet', label: '打招呼语', icon: <IconSparkles size={15} /> },
       { key: 'providers', label: '模型提供商', icon: <IconCpu size={15} /> },
       { key: 'agent', label: 'Agent', icon: <IconBot size={15} /> },
     ],
@@ -87,6 +89,7 @@ export default function Settings({
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[660px] flex-col gap-6 px-9 pb-14 pt-3">
             {section === 'appearance' && <Appearance />}
+            {section === 'greet' && <GreetSettings />}
             {section === 'providers' && <Models />}
             {section === 'agent' && <Agent />}
             {section === 'connect' && <Connect connection={connection} />}

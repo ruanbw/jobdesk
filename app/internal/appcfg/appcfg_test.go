@@ -148,3 +148,61 @@ func TestSettingsNormalizationAndConcurrency(t *testing.T) {
 		t.Fatalf("concurrent list len=%d, err=%v", len(list), err)
 	}
 }
+
+func TestGreetPrefsNormalizationAndBackwardsCompatibility(t *testing.T) {
+	ps := NewProviderStore(testPaths(t))
+
+	// 1. 旧版 settings.json 不包含 greetPrefs 时应自动补齐默认值
+	legacyJSON := `{"autoCheck":true,"autoDownload":false,"intervalHours":12,"theme":"dark"}`
+	if err := os.WriteFile(ps.Paths().Settings, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("write legacy settings: %v", err)
+	}
+	got := ps.LoadSettings()
+	if got.Theme != "dark" || got.IntervalHours != 12 {
+		t.Fatalf("legacy fields lost: %+v", got)
+	}
+	wantDefault := DefaultGreetPrefs()
+	if got.GreetPrefs != wantDefault {
+		t.Fatalf("legacy greetPrefs = %+v, want %+v", got.GreetPrefs, wantDefault)
+	}
+
+	// 2. 边界值与非法值归一化
+	cases := []struct {
+		name string
+		in   GreetPrefs
+		want GreetPrefs
+	}{
+		{
+			name: "zero value",
+			in:   GreetPrefs{},
+			want: DefaultGreetPrefs(),
+		},
+		{
+			name: "invalid tone and low bounds",
+			in:   GreetPrefs{Tone: "weird", MaxChars: 20, ExtraNote: "  可随时到岗  ", CustomPrompt: "\n偏技术\n", DefaultVariants: -2},
+			want: GreetPrefs{Tone: "professional", MaxChars: 60, ExtraNote: "可随时到岗", CustomPrompt: "偏技术", DefaultVariants: 1},
+		},
+		{
+			name: "upper bounds and uppercase tone",
+			in:   GreetPrefs{Tone: "  STORY ", MaxChars: 500, DefaultVariants: 9},
+			want: GreetPrefs{Tone: "story", MaxChars: 240, DefaultVariants: 3},
+		},
+		{
+			name: "valid custom",
+			in:   GreetPrefs{Tone: "concise", MaxChars: 80, ExtraNote: "期望 Base 上海", CustomPrompt: "不写寒暄", DefaultVariants: 2},
+			want: GreetPrefs{Tone: "concise", MaxChars: 80, ExtraNote: "期望 Base 上海", CustomPrompt: "不写寒暄", DefaultVariants: 2},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ps.SaveSettings(Settings{Theme: "light", IntervalHours: 6, GreetPrefs: tc.in}); err != nil {
+				t.Fatalf("save settings: %v", err)
+			}
+			loaded := ps.LoadSettings()
+			if loaded.GreetPrefs != tc.want {
+				t.Errorf("GreetPrefs = %+v, want %+v", loaded.GreetPrefs, tc.want)
+			}
+		})
+	}
+}

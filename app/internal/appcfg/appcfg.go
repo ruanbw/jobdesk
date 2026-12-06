@@ -282,16 +282,72 @@ func piAPIForKind(kind string) string {
 	}
 }
 
-// Settings 是 ~/.boss/settings.json 的内容。
-type Settings struct {
-	AutoCheck     bool   `json:"autoCheck"`
-	AutoDownload  bool   `json:"autoDownload"`
-	IntervalHours int    `json:"intervalHours"`
-	ChatPrompt    string `json:"chatPrompt"`
-	Theme         string `json:"theme"` // auto | light | dark
+// GreetPrefs 是打招呼语的默认风格与个人偏好配置。
+type GreetPrefs struct {
+	Tone            string `json:"tone"`            // professional | enthusiastic | concise | story
+	MaxChars        int    `json:"maxChars"`        // 60 ~ 240，默认 120
+	ExtraNote       string `json:"extraNote"`       // 个人固定补充信息，默认空
+	CustomPrompt    string `json:"customPrompt"`    // 用户可选自定义补充要求，默认空
+	DefaultVariants int    `json:"defaultVariants"` // 1 ~ 3，默认 1
 }
 
-var defaultSettings = Settings{AutoCheck: true, AutoDownload: false, IntervalHours: 6, Theme: "auto"}
+// DefaultGreetPrefs 返回默认的打招呼语偏好。
+func DefaultGreetPrefs() GreetPrefs {
+	return GreetPrefs{
+		Tone:            "professional",
+		MaxChars:        120,
+		ExtraNote:       "",
+		CustomPrompt:    "",
+		DefaultVariants: 1,
+	}
+}
+
+// NormalizeGreetPrefs 对打招呼语偏好做默认值补齐与边界归一化。
+func NormalizeGreetPrefs(prefs GreetPrefs) GreetPrefs {
+	switch strings.ToLower(strings.TrimSpace(prefs.Tone)) {
+	case "professional", "enthusiastic", "concise", "story":
+		prefs.Tone = strings.ToLower(strings.TrimSpace(prefs.Tone))
+	default:
+		prefs.Tone = "professional"
+	}
+
+	if prefs.MaxChars <= 0 {
+		prefs.MaxChars = 120
+	} else if prefs.MaxChars < 60 {
+		prefs.MaxChars = 60
+	} else if prefs.MaxChars > 240 {
+		prefs.MaxChars = 240
+	}
+
+	prefs.ExtraNote = strings.TrimSpace(prefs.ExtraNote)
+	prefs.CustomPrompt = strings.TrimSpace(prefs.CustomPrompt)
+
+	if prefs.DefaultVariants < 1 {
+		prefs.DefaultVariants = 1
+	} else if prefs.DefaultVariants > 3 {
+		prefs.DefaultVariants = 3
+	}
+
+	return prefs
+}
+
+// Settings 是 ~/.boss/settings.json 的内容。
+type Settings struct {
+	AutoCheck     bool       `json:"autoCheck"`
+	AutoDownload  bool       `json:"autoDownload"`
+	IntervalHours int        `json:"intervalHours"`
+	ChatPrompt    string     `json:"chatPrompt"`
+	Theme         string     `json:"theme"` // auto | light | dark
+	GreetPrefs    GreetPrefs `json:"greetPrefs"`
+}
+
+var defaultSettings = Settings{
+	AutoCheck:     true,
+	AutoDownload:  false,
+	IntervalHours: 6,
+	Theme:         "auto",
+	GreetPrefs:    DefaultGreetPrefs(),
+}
 
 func normalizeSettings(settings Settings) Settings {
 	if settings.IntervalHours < 1 {
@@ -305,6 +361,7 @@ func normalizeSettings(settings Settings) Settings {
 	default:
 		settings.Theme = "auto"
 	}
+	settings.GreetPrefs = NormalizeGreetPrefs(settings.GreetPrefs)
 	return settings
 }
 

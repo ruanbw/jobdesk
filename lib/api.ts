@@ -45,8 +45,27 @@ export interface Assessment {
   transferable: string[];
 }
 
+export type GreetTone = 'professional' | 'enthusiastic' | 'concise' | 'story';
+
+export interface GreetPrefs {
+  tone: GreetTone;
+  maxChars: number;
+  extraNote: string;
+  customPrompt: string;
+  defaultVariants: number;
+}
+
+export interface GreetOptions {
+  tone?: GreetTone;
+  maxChars?: number;
+  extraNote?: string;
+  customPrompt?: string;
+  variants?: number;
+}
+
 export interface GreetingResult {
   text: string;
+  variants?: string[];
   assessment: Assessment;
   /** 重写后仍被判定为「把差距说成经验」的技术词 */
   violations: string[];
@@ -113,11 +132,17 @@ export const api = {
   postResume: (resume: Resume) => request<{ ok: boolean }>('/api/resume', { method: 'POST', body: JSON.stringify(resume) }),
   getResume: () => request<{ resume: Resume | null }>('/api/resume').then((r) => r.resume ?? null),
   providers: () => request<{ ready: boolean; providers: ProviderSummary[] }>('/api/providers'),
-  getSettings: () => request<{ theme: string }>('/api/settings', {}, 2500),
+  getSettings: () => request<{ theme: string; greetPrefs?: GreetPrefs }>('/api/settings', {}, 2500),
   saveTheme: (theme: string) =>
-    request<{ ok: boolean; theme: string }>('/api/settings', { method: 'POST', body: JSON.stringify({ theme }) }, 2500),
-  generateGreeting: (job: JobInput) =>
-    request<GreetingResult>('/api/greeting', { method: 'POST', body: JSON.stringify(job) }, 120_000),
+    request<{ ok: boolean; theme: string; greetPrefs?: GreetPrefs }>(
+      '/api/settings',
+      { method: 'POST', body: JSON.stringify({ theme }) },
+      2500,
+    ),
+  generateGreeting: (job: JobInput, options?: GreetOptions) => {
+    const payload = options && Object.keys(options).length > 0 ? { ...job, options } : job;
+    return request<GreetingResult>('/api/greeting', { method: 'POST', body: JSON.stringify(payload) }, 120_000);
+  },
   generateReply: (req: ReplyRequest) =>
     request<ReplyResult>('/api/reply', { method: 'POST', body: JSON.stringify(req) }, 120_000),
 };

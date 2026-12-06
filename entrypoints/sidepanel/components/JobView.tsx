@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { Assessment, GreetingResult } from '@/lib/api.ts'
+import { api, type Assessment, type GreetOptions, type GreetTone, type GreetingResult } from '@/lib/api.ts'
 import type { JobInfo } from '@/lib/boss/messages.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
+
+const TONE_PILLS: { value: '' | GreetTone; label: string }[] = [
+  { value: '', label: '默认' },
+  { value: 'professional', label: '专业' },
+  { value: 'enthusiastic', label: '积极' },
+  { value: 'concise', label: '精炼' },
+  { value: 'story', label: '成果' },
+]
 
 interface Props {
   job: JobInfo
@@ -16,6 +24,11 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
   const [copiedAll, setCopiedAll] = useState(false)
   const [copiedGreeting, setCopiedGreeting] = useState(false)
   const [greeting, setGreeting] = useState('')
+  const [variants, setVariants] = useState<string[]>([])
+  const [activeVariant, setActiveVariant] = useState(0)
+  const [tone, setTone] = useState<'' | GreetTone>('')
+  const [multiVariant, setMultiVariant] = useState(false)
+  const [variantTouched, setVariantTouched] = useState(false)
   const [assessment, setAssessment] = useState<Assessment | null>(null)
   const [violations, setViolations] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -26,12 +39,21 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
 
   useEffect(() => {
     mountedRef.current = true
+    void api
+      .getSettings()
+      .then((res) => {
+        if (!mountedRef.current || !res?.greetPrefs) return
+        setMultiVariant((res.greetPrefs.defaultVariants ?? 1) > 1)
+      })
+      .catch(() => {})
     return () => {
       mountedRef.current = false
       for (const id of timersRef.current) clearTimeout(id)
       timersRef.current = []
     }
   }, [])
+
+  const activeGreeting = variants[activeVariant] ?? greeting
 
   const schedule = (fn: () => void, ms: number) => {
     const id = setTimeout(() => {
@@ -53,9 +75,9 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
   }
 
   const copyGreeting = async () => {
-    if (!greeting) return
+    if (!activeGreeting) return
     try {
-      await navigator.clipboard.writeText(greeting)
+      await navigator.clipboard.writeText(activeGreeting)
       setCopiedGreeting(true)
       schedule(() => setCopiedGreeting(false), 1500)
     } catch {
@@ -67,22 +89,37 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
     setBusy(true)
     setError('')
     setFilled(false)
+    setCopiedGreeting(false)
     try {
-      const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job })) as
-        | (Partial<GreetingResult> & { error?: string })
-        | undefined
+      const options: GreetOptions = {}
+      if (tone) options.tone = tone
+      if (multiVariant) {
+        options.variants = 3
+      } else if (variantTouched) {
+        options.variants = 1
+      }
+
+      const result = (await browser.runtime.sendMessage({
+        type: 'GENERATE_GREETING',
+        job,
+        options: Object.keys(options).length > 0 ? options : undefined,
+      })) as (Partial<GreetingResult> & { error?: string }) | undefined
       if (!mountedRef.current) return
       if (result?.error) {
         setError(result.error)
         return
       }
-      if (!result?.text) {
+      const nextVariants = (result?.variants ?? []).filter((item) => Boolean(item?.trim()))
+      const primary = result?.text || nextVariants[0] || ''
+      if (!primary) {
         setError('没有拿到内容，请检查桌面端设置里的模型配置')
         return
       }
-      setGreeting(result.text)
-      setAssessment(result.assessment ?? null)
-      setViolations(result.violations ?? [])
+      setGreeting(primary)
+      setVariants(nextVariants.length > 0 ? nextVariants : [primary])
+      setActiveVariant(0)
+      setAssessment(result?.assessment ?? null)
+      setViolations(result?.violations ?? [])
     } catch (err) {
       if (!mountedRef.current) return
       setError(err instanceof Error ? err.message : String(err))
@@ -93,12 +130,12 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
 
   /** 把生成结果填进页面上打开的沟通窗口 */
   const fillIntoChat = async () => {
-    if (!greeting) return
+    if (!activeGreeting) return
     setError('')
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) return
-      const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: greeting })) as
+      const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: activeGreeting })) as
         | { ok?: boolean }
         | undefined
       if (!res?.ok) {
@@ -154,7 +191,54 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
           </Button>
         </div>
 
-        {greeting ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <div
+            className="inline-flex flex-wrap items-center gap-1"
+            role="radiogroup"
+            aria-label="打招呼语风格"
+          >
+            {TONE_PILLS.map((pill) => {
+              const active = tone === pill.value
+              return (
+                <button
+                  key={pill.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={busy}
+                  onClick={() => setTone(pill.value)}
+                  className={cn(
+                    'h-6 rounded-full px-2 text-[11.5px] transition-colors duration-150 disabled:opacity-45',
+                    active
+                      ? 'bg-accent text-accent-fg font-medium'
+                      : 'border border-line bg-surface text-muted hover:text-body',
+                  )}
+                >
+                  {pill.label}
+                </button>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            aria-pressed={multiVariant}
+            disabled={busy}
+            onClick={() => {
+              setVariantTouched(true)
+              setMultiVariant((prev) => !prev)
+            }}
+            className={cn(
+              'ml-auto h-6 rounded-full px-2.5 text-[11.5px] transition-colors duration-150 disabled:opacity-45',
+              multiVariant
+                ? 'border border-accent/40 bg-accent-soft font-medium text-accent'
+                : 'border border-line bg-surface text-muted hover:text-body',
+            )}
+          >
+            3 个版本
+          </button>
+        </div>
+
+        {activeGreeting ? (
           <>
             {assessment && (
               <div
@@ -183,7 +267,39 @@ export function JobView({ job, onRefresh, modelReady }: Props) {
                 )}
               </div>
             )}
-            <Description>{greeting}</Description>
+            {variants.length > 1 && (
+              <div
+                role="tablist"
+                aria-label="打招呼语版本对比"
+                className="flex items-center gap-1 rounded-lg border border-line bg-surface p-0.5"
+              >
+                {variants.map((_, idx) => {
+                  const selected = idx === activeVariant
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => {
+                        setActiveVariant(idx)
+                        setCopiedGreeting(false)
+                        setFilled(false)
+                      }}
+                      className={cn(
+                        'flex-1 rounded-md py-1 text-[12px] transition-colors duration-150',
+                        selected
+                          ? 'bg-canvas font-medium text-body shadow-[var(--shadow-sm)]'
+                          : 'text-muted hover:text-body',
+                      )}
+                    >
+                      版本 {idx + 1}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <Description>{activeGreeting}</Description>
             <div className="flex items-center gap-2">
               <Button onClick={() => void copyGreeting()}>
                 {copiedGreeting ? <IconCheck size={14} className="text-success" /> : <IconCopy size={14} />}

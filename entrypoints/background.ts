@@ -1,4 +1,4 @@
-import { api, type ChatTurn, type ReplyScenario, type Resume } from '@/lib/api.ts';
+import { api, type ChatTurn, type GreetOptions, type ReplyScenario, type Resume } from '@/lib/api.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
 import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
 import { jobId } from '@/lib/boss/url.ts';
@@ -8,7 +8,7 @@ type Message =
   | { type: 'SAVE_RESUME'; resume: Resume }
   | { type: 'FLUSH' }
   | { type: 'PENDING' }
-  | { type: 'GENERATE_GREETING'; job: JobInfo }
+  | { type: 'GENERATE_GREETING'; job: JobInfo; options?: GreetOptions }
   | { type: 'GENERATE_REPLY'; job: JobInfo; messages: ChatTurn[]; scenario: ReplyScenario; hint?: string }
   | { type: 'MODEL_STATUS' };
 
@@ -81,17 +81,20 @@ async function handle(message: Message | undefined) {
   if (message.type === 'MODEL_STATUS') return api.providers();
 
   if (message.type === 'GENERATE_GREETING') {
-    const { job } = message;
-    const result = await api.generateGreeting({
-      id: jobId(job.url),
-      title: job.title,
-      salary: job.salary,
-      company: job.company,
-      meta: job.meta,
-      tags: job.tags,
-      description: job.description,
-      url: job.url,
-    });
+    const { job, options } = message;
+    const result = await api.generateGreeting(
+      {
+        id: jobId(job.url),
+        title: job.title,
+        salary: job.salary,
+        company: job.company,
+        meta: job.meta,
+        tags: job.tags,
+        description: job.description,
+        url: job.url,
+      },
+      options,
+    );
     return result;
   }
 

@@ -235,3 +235,144 @@ func TestEnforceRewritesOnce(t *testing.T) {
 		t.Errorf("应采用重写后的文本: %q", text)
 	}
 }
+
+func TestResolveGreetPrefsOptions(t *testing.T) {
+	prefs := appcfg.GreetPrefs{
+		Tone:            "story",
+		MaxChars:        180,
+		ExtraNote:       "可随时到岗，期望 Base 上海",
+		CustomPrompt:    "尽量口语化",
+		DefaultVariants: 3,
+	}
+
+	// 零值选项全部回退到持久化偏好
+	got := ResolveOptions(Options{}, prefs)
+	if got.Tone != "story" || got.MaxChars != 180 || got.ExtraNote != prefs.ExtraNote ||
+		got.CustomPrompt != prefs.CustomPrompt || got.Variants != 3 {
+		t.Fatalf("fallback resolved = %+v", got)
+	}
+
+	// 显式传参覆盖偏好，且做上下界归一化
+	overridden := ResolveOptions(Options{
+		Tone:         "concise",
+		MaxChars:     40, // clamp to 60
+		ExtraNote:    "  已离职可立刻入职  ",
+		CustomPrompt: " ",
+		Variants:     9, // clamp to 3
+	}, prefs)
+	if overridden.Tone != "concise" || overridden.MaxChars != 60 ||
+		overridden.ExtraNote != "已离职可立刻入职" ||
+		overridden.CustomPrompt != "尽量口语化" || overridden.Variants != 3 {
+		t.Fatalf("overridden resolved = %+v", overridden)
+	}
+
+	// 非法语气回退到偏好语气
+	invalidTone := ResolveOptions(Options{Tone: "unknown", MaxChars: 999}, prefs)
+	if invalidTone.Tone != "story" || invalidTone.MaxChars != 240 {
+		t.Fatalf("invalid tone / upper clamp = %+v", invalidTone)
+	}
+}
+
+func TestBuildGreetSystemPromptTonesAndNotes(t *testing.T) {
+	toneMarkers := map[string]string{
+		"professional": "专业克制",
+		"enthusiastic": "积极主动",
+		"concise":      "精炼短句",
+		"story":        "项目成果导向",
+	}
+
+	for tone, marker := range toneMarkers {
+		sys := BuildSystemPrompt(false, Options{
+			Tone:         tone,
+			MaxChars:     80,
+			ExtraNote:    "期望 Base 上海，可随时到岗",
+			CustomPrompt: "结尾问团队技术栈",
+			Variants:     1,
+		})
+		if !strings.Contains(sys, "不超过 80 字") {
+			t.Errorf("tone=%s: 缺少字数限制:\n%s", tone, sys)
+		}
+		if !strings.Contains(sys, marker) {
+			t.Errorf("tone=%s: 缺少风格指令 %q:\n%s", tone, marker, sys)
+		}
+		if !strings.Contains(sys, "期望 Base 上海，可随时到岗") {
+			t.Errorf("tone=%s: 缺少 ExtraNote:\n%s", tone, sys)
+		}
+		if !strings.Contains(sys, "结尾问团队技术栈") {
+			t.Errorf("tone=%s: 缺少 CustomPrompt:\n%s", tone, sys)
+		}
+		if !strings.Contains(sys, "一律不许编造") {
+			t.Errorf("tone=%s: 缺少防编造约束:\n%s", tone, sys)
+		}
+		if strings.Contains(sys, `"variants"`) {
+			t.Errorf("tone=%s: 单版本不应包含 variants JSON 指令", tone)
+		}
+	}
+}
+
+func TestBuildGreetSystemPromptLowMatchAndVariants(t *testing.T) {
+	job := Brief{Title: "C++ 客户端工程师", Description: "熟悉 C++/Qt"}
+	assessment := Assessment{Level: "low", Gaps: []string{"无 C++ 经验", "无 Qt 经验"}}
+	sys, user := promptForWithOptions(assessment, job, "【工作经历】Go 后端开发", Options{
+		Tone:      "enthusiastic",
+		MaxChars:  180,
+		ExtraNote: "可接受转栈",
+		Variants:  3,
+	})
+
+	for _, want := range []string{"不超过 180 字", "绝不编造", "积极主动", "可接受转栈", `"variants"`, "3 个不同切入角度"} {
+		if !strings.Contains(sys, want) {
+			t.Errorf("low-match multi-variant system 缺 %q:\n%s", want, sys)
+		}
+	}
+	if !strings.Contains(user, "不要假装具备") || !strings.Contains(user, "无 C++ 经验") {
+		t.Errorf("low-match user 应包含差距提示:\n%s", user)
+	}
+}
+
+func TestParseVariantsJSONAndFallbacks(t *testing.T) {
+	// 1. 严格 JSON
+	strict := `{"variants":["看到贵司 Go 后端岗，我有 4 年高并发经验。","此前主导订单重构将 P99 降了 60%，想了解贵司核心挑战。","关注到贵司在做金融交易系统，方便聊聊团队当前方向吗？"]}`
+	got, err := parseVariants(strict, 3)
+	if err != nil {
+		t.Fatalf("strict json: %v", err)
+	}
+	if len(got) != 3 || !strings.Contains(got[0], "4 年高并发经验") || !strings.Contains(got[2], "金融交易系统") {
+		t.Fatalf("unexpected strict variants: %#v", got)
+	}
+
+	// 2. Markdown 代码块 + 前后说明 + 去重 + 截断
+	fenced := "好的，以下是三个角度：\n```json\n{\"variants\":[\"版本1：「打招呼语：版本一正文。」\",\"版本一正文。\",\"版本2：版本二正文。\",\"版本3：版本三正文。\",\"版本4：超出上限\"]}\n```\n祝求职顺利！"
+	got, err = parseVariants(fenced, 3)
+	if err != nil {
+		t.Fatalf("fenced json: %v", err)
+	}
+	if len(got) != 3 || got[0] != "版本一正文。" || got[1] != "版本二正文。" || got[2] != "版本三正文。" {
+		t.Fatalf("unexpected fenced variants: %#v", got)
+	}
+
+	// 3. 直接数组 JSON
+	bareArr := `["角度1（技术栈）：技术栈切入内容。","角度2（成果）：成果切入内容。"]`
+	got, err = parseVariants(bareArr, 3)
+	if err != nil {
+		t.Fatalf("bare array: %v", err)
+	}
+	if len(got) != 2 || got[0] != "技术栈切入内容。" || got[1] != "成果切入内容。" {
+		t.Fatalf("unexpected array variants: %#v", got)
+	}
+
+	// 4. 非 JSON 列表回退
+	lines := "1. 第一条打招呼语。\n2. 第二条打招呼语。\n3. 第三条打招呼语。"
+	got, err = parseVariants(lines, 2)
+	if err != nil {
+		t.Fatalf("fallback lines: %v", err)
+	}
+	if len(got) != 2 || got[0] != "第一条打招呼语。" || got[1] != "第二条打招呼语。" {
+		t.Fatalf("unexpected fallback variants: %#v", got)
+	}
+
+	// 5. 空内容应报错
+	if _, err := parseVariants("   ", 3); err == nil {
+		t.Fatal("empty raw should fail")
+	}
+}

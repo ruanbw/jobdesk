@@ -136,6 +136,18 @@ func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Co
 	}
 }
 
+func greetWithOptionsFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job, greet.Options) (greet.Result, error) {
+	return func(ctx context.Context, job store.Job, opts greet.Options) (greet.Result, error) {
+		return greet.GenerateWithOptions(ctx, st, providers, greet.Brief{
+			Title:       job.Title,
+			Company:     job.Company,
+			Meta:        job.Meta,
+			Tags:        job.Tags,
+			Description: job.Description,
+		}, opts)
+	}
+}
+
 func replyFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error) {
 	return func(ctx context.Context, req greet.ReplyRequest) (greet.ReplyResult, error) {
 		return greet.GenerateReply(ctx, st, providers, req)
@@ -233,13 +245,18 @@ func (c *ChatAPI) RestartAgent() error { return c.service.Restart() }
 
 // GenerateGreeting 给窗口用的绑定方法（同一条生成链路）
 func (d *DataService) GenerateGreeting(job store.Job) (greet.Result, error) {
-	return greet.Generate(context.Background(), d.store, d.providers, greet.Brief{
+	return d.GenerateGreetingWithOptions(job, greet.Options{})
+}
+
+// GenerateGreetingWithOptions 给窗口用的带偏好选项的打招呼语生成方法
+func (d *DataService) GenerateGreetingWithOptions(job store.Job, opts greet.Options) (greet.Result, error) {
+	return greet.GenerateWithOptions(context.Background(), d.store, d.providers, greet.Brief{
 		Title:       job.Title,
 		Company:     job.Company,
 		Meta:        job.Meta,
 		Tags:        job.Tags,
 		Description: job.Description,
-	})
+	}, opts)
 }
 
 // Catalog 返回内置的平台目录（来自 models.dev 快照）
@@ -312,6 +329,7 @@ func main() {
 	srv := &http.Server{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
 		Handler: api.New(st, providers, greetFunc(st, providers),
+			api.WithGreetWithOptions(greetWithOptionsFunc(st, providers)),
 			api.WithReply(replyFunc(st, providers)),
 			api.WithOnThemeChange(func(theme string) {
 				if a := appRef.Load(); a != nil {

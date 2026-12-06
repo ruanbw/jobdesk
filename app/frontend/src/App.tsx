@@ -11,6 +11,7 @@ import Settings, { type SettingsSection } from './Settings'
 import { applyTheme, normalizeTheme } from './theme'
 import { Notice, cn } from './ui'
 import { BrandMark, IconChat, IconJobs, IconResume, IconSettings } from './ui/icons'
+import { EVENTS } from './events'
 
 type Tab = 'chat' | 'jobs' | 'resume' | 'settings'
 
@@ -125,7 +126,7 @@ export default function App() {
     void fetchSettings()
       .then((settings) => applyTheme(normalizeTheme(settings.theme)))
       .catch(() => {})
-    const off = Events.On('jobdesk:settings:theme', (payload: any) => {
+    const off = Events.On(EVENTS.settingsTheme, (payload: any) => {
       const theme = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
       if (theme) applyTheme(normalizeTheme(theme))
     })

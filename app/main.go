@@ -33,6 +33,14 @@ import (
 	"jobdesk/internal/update"
 )
 
+// 跨端事件名：必须与 frontend/src/events.ts 逐字一致（Wails 不做任何前缀处理，
+// 名字对不上就是静默失效）。项目改名时这两处要一起改。
+const (
+	eventSettingsTheme       = "jobdesk:settings:theme"
+	eventSettingsFilterRules = "jobdesk:settings:filterRules"
+	eventUpdateAvailable     = "jobdesk:update:available"
+)
+
 // 编译期注入：-X main.version=... -X main.updatePublicKey=...
 var (
 	version         = "0.1.0"
@@ -427,12 +435,12 @@ func main() {
 			api.WithReply(replyFunc(st, providers)),
 			api.WithOnThemeChange(func(theme string) {
 				if a := appRef.Load(); a != nil {
-					a.Event.Emit("boss:settings:theme", theme)
+					a.Event.Emit(eventSettingsTheme, theme)
 				}
 			}),
 			api.WithOnFilterRulesChange(func(rules appcfg.FilterRules) {
 				if a := appRef.Load(); a != nil {
-					a.Event.Emit("boss:settings:filterRules", rules)
+					a.Event.Emit(eventSettingsFilterRules, rules)
 				}
 			}),
 		),
@@ -687,7 +695,7 @@ func runUpdateLoop(ctx context.Context, service *update.Service, providers *appc
 				log.Printf("检查更新失败: %v", err)
 			case info.Available:
 				log.Printf("发现新版本 %s（自动下载=%v）", info.Latest, settings.AutoDownload)
-				app.Event.Emit("boss:update:available", info)
+				app.Event.Emit(eventUpdateAvailable, info)
 				if settings.AutoDownload {
 					if err := service.Install(ctx); err != nil {
 						log.Printf("自动安装失败: %v", err)

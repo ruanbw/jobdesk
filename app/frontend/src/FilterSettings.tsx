@@ -8,6 +8,7 @@ import type {
 } from '../bindings/jobdesk/internal/appcfg/models'
 import { Button, Notice, PageHeader, SettingGroup, SettingRow, Switch, TextInput, cn } from './ui'
 import { IconX } from './ui/icons'
+import { EVENTS } from './events'
 
 interface NormalizedFilterRules {
   enabled: boolean
@@ -181,7 +182,7 @@ export default function FilterSettings() {
         setStatus({ text: `读取排雷规则失败：${msg || '无法连接本地服务'}`, kind: 'error' })
       })
 
-    const off = Events.On('jobdesk:settings:filterRules', (payload: any) => {
+    const off = Events.On(EVENTS.settingsFilterRules, (payload: any) => {
       const incoming = payload?.data ?? payload
       if (!incoming || typeof incoming !== 'object') return
       const normalized = normalizeRules(incoming as BindingFilterRules)

@@ -6,6 +6,7 @@ import type { Settings as UpdateSettings } from '../bindings/jobdesk/internal/ap
 import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, Switch } from './ui'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import { BrandMark, IconRefresh } from './ui/icons'
+import { EVENTS } from './events'
 
 const INTERVALS = [
   { hours: 1, label: '每小时' },
@@ -52,7 +53,7 @@ export default function UpdateCard() {
         setBusy(false)
         setStatus({ text: `更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`, kind: 'error' })
       }),
-      Events.On('jobdesk:update:available', (payload: any) => {
+      Events.On(EVENTS.updateAvailable, (payload: any) => {
         const info = payload?.data ?? payload
         if (info?.latest) {
           setLatest(info.latest)

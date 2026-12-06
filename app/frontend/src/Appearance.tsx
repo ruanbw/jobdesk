@@ -6,6 +6,7 @@ import type { Settings as UpdateSettings } from '../bindings/jobdesk/internal/ap
 import { applyTheme, normalizeTheme, readCachedTheme, type Theme } from './theme'
 import { Notice, PageHeader, SettingGroup, SettingRow, cn } from './ui'
 import { IconCheck, IconMonitor, IconMoon, IconSun } from './ui/icons'
+import { EVENTS } from './events'
 
 interface ThemeOption {
   value: Theme
@@ -101,7 +102,7 @@ export default function Appearance() {
         const msg = err instanceof Error ? err.message : String(err ?? '')
         setStatus({ text: `读取设置失败：${msg || '无法连接本地服务'}`, error: true })
       })
-    const off = Events.On('jobdesk:settings:theme', (payload: any) => {
+    const off = Events.On(EVENTS.settingsTheme, (payload: any) => {
       const next = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
       if (!next) return
       const normalized = normalizeTheme(next)

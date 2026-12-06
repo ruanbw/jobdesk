@@ -6,6 +6,7 @@ import { IconArrowLeft, IconCheck, IconCopy, IconExternalLink, IconSearch, IconS
 
 interface Props {
   jobs: Job[]
+  loading: boolean
   offline: boolean
   pending: number
   onOpen: (url: string) => void
@@ -69,7 +70,7 @@ function formatFull(timestamp: number): string {
   return new Date(timestamp).toLocaleString()
 }
 
-export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
+export function HistoryView({ jobs, loading, offline, pending, onOpen }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all')
@@ -108,7 +109,9 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
     }
   }
 
-  if (offline) {
+  // 只有「离线且没有任何已加载数据」才整页变离线卡片：一次轮询超时就把用户
+  // 正在看的详情顶掉，15s 后又闪回来，是列表抖动的主要来源
+  if (offline && jobs.length === 0) {
     return (
       <div className="flex flex-col items-start gap-2 rounded-xl border border-line bg-surface p-4 text-[14px] text-muted">
         <p className="font-medium text-body">桌面端未运行，暂无法读取历史记录</p>
@@ -124,7 +127,7 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   if (!jobs.length) {
     return (
       <div className="rounded-xl border border-line bg-surface p-4 text-[14px] leading-relaxed text-muted">
-        还没有岗位记录。打开任意 BOSS 直聘岗位详情页，职位信息会自动存入本地数据库。
+        {loading ? '正在读取岗位记录…' : '还没有岗位记录。打开任意 BOSS 直聘岗位详情页，职位信息会自动存入本地数据库。'}
       </div>
     )
   }

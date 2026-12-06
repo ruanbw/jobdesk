@@ -18,7 +18,7 @@ type View = 'current' | 'history' | 'mine'
 
 export default function App() {
   const { job, status, refresh } = useActiveJob()
-  const { jobs, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs()
+  const { jobs, loading: jobsLoading, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs()
   const { resume, notice, syncing, offline: resumeOffline, sync } = useResume()
   const { ready: modelReady, offline: modelOffline } = useModelStatus()
   const { state: syncState, retrying, retry } = useSyncState()
@@ -129,6 +129,7 @@ export default function App() {
         {view === 'history' && (
           <HistoryView
             jobs={jobs}
+            loading={jobsLoading}
             offline={jobsOffline}
             pending={pending}
             onOpen={(url) => void browser.tabs.create({ url })}

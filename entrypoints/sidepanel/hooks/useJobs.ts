@@ -5,6 +5,7 @@ import { pendingCount } from '@/lib/boss/outbox.ts';
 
 export function useJobs() {
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [pending, setPending] = useState(0);
 
@@ -15,6 +16,7 @@ export function useJobs() {
     } catch {
       setOffline(true);
     }
+    setLoading(false);
     setPending(await pendingCount().catch(() => 0));
   }, []);
 
@@ -34,5 +36,5 @@ export function useJobs() {
     };
   }, [refresh]);
 
-  return { jobs, offline, pending, refresh };
+  return { jobs, loading, offline, pending, refresh };
 }

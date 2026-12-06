@@ -2,6 +2,8 @@ package greet
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -37,25 +39,37 @@ transferable 写 0-3 条简历里能迁移过去的能力，每条不超过 15 �
 const (
 	assessCacheTTL = 10 * time.Minute
 	assessCacheMax = 128
+
+	// assessPromptVersion 在改 assessSystem 或 Build 的 user prompt 时递增，
+	// 否则改完提示词 10 分钟内仍会命中旧评估。
+	assessPromptVersion = "v2"
 )
 
 var assessCache = expirable.NewLRU[string, Assessment](assessCacheMax, nil, assessCacheTTL)
 
-func assessKey(provider *store.Provider, job Brief, resumeStamp int64) string {
-	desc := job.Description
-	if runes := []rune(desc); len(runes) > 200 {
-		desc = string(runes[:200])
-	}
-	return provider.Kind + "|" + provider.DefaultModel + "|" + job.Title + "|" + desc + "|" + strconv.FormatInt(resumeStamp, 10)
+// assessKey 覆盖评估的全部输入：岗位（含 JobID，避免同名岗位串味）、模型与
+// base URL（同一模型 id 在不同平台能力不同）、简历戳，以及 user prompt 的摘要
+// （JD 正文、标签、Meta 都只体现在 prompt 里）。
+func assessKey(provider *store.Provider, job Brief, user string, resumeStamp int64) string {
+	sum := sha256.Sum256([]byte(user))
+	return strings.Join([]string{
+		assessPromptVersion,
+		job.JobID,
+		provider.Kind,
+		provider.BaseURL,
+		provider.DefaultModel,
+		strconv.FormatInt(resumeStamp, 10),
+		hex.EncodeToString(sum[:8]),
+	}, "|")
 }
 
 func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText string, resumeStamp int64) (Assessment, error) {
-	key := assessKey(provider, job, resumeStamp)
+	_, user := Build(job, resumeText)
+	key := assessKey(provider, job, user, resumeStamp)
 	if cached, ok := assessCache.Get(key); ok {
 		return cached, nil
 	}
 
-	_, user := Build(job, resumeText)
 	raw, err := llm.Chat(ctx, llm.ChatRequest{
 		Kind:        provider.Kind,
 		BaseURL:     provider.BaseURL,

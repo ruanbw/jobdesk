@@ -523,3 +523,33 @@ func TestFindAssertionsScopesNegationToClause(t *testing.T) {
 		}
 	}
 }
+
+func TestAssessKeyIsolatesJobAndPrompt(t *testing.T) {
+	provider := &store.Provider{Kind: "openai", BaseURL: "https://a.example/v1", DefaultModel: "m1"}
+	same := Brief{JobID: "j1", Title: "后端开发工程师", Description: "负责服务端"}
+	otherJob := Brief{JobID: "j2", Title: "后端开发工程师", Description: "负责服务端"}
+
+	if assessKey(provider, same, "prompt", 1) == assessKey(provider, otherJob, "prompt", 1) {
+		t.Error("同名但不同岗位不应共用评估缓存")
+	}
+
+	// JD 补全后（前 200 字相同、后面不同）也必须换 key
+	base := Brief{JobID: "j1", Title: "后端", Description: strings.Repeat("甲", 220) + "A"}
+	extended := Brief{JobID: "j1", Title: "后端", Description: strings.Repeat("甲", 220) + "B"}
+	_, userA := Build(base, "")
+	_, userB := Build(extended, "")
+	if assessKey(provider, base, userA, 1) == assessKey(provider, extended, userB, 1) {
+		t.Error("JD 正文变化后不应命中旧评估缓存")
+	}
+
+	// 换平台（同 model id、不同 base URL）不能串味
+	moved := &store.Provider{Kind: "openai", BaseURL: "https://b.example/v1", DefaultModel: "m1"}
+	if assessKey(provider, same, "prompt", 1) == assessKey(moved, same, "prompt", 1) {
+		t.Error("不同 base URL 不应共用评估缓存")
+	}
+
+	// 简历更新后换 key
+	if assessKey(provider, same, "prompt", 1) == assessKey(provider, same, "prompt", 2) {
+		t.Error("简历戳变化后不应命中旧评估缓存")
+	}
+}

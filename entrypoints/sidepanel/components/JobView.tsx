@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { api, type Assessment, type GreetOptions, type GreetTone, type GreetingResult, type Job } from '@/lib/api.ts'
+import {
+  api,
+  type Assessment,
+  type GreetOptions,
+  type GreetTone,
+  type GreetingResult,
+  type Job,
+  type JobStage,
+} from '@/lib/api.ts'
 import type { JobInfo } from '@/lib/boss/messages.ts'
+import { jobId } from '@/lib/boss/url.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
 
@@ -11,6 +20,17 @@ const TONE_PILLS: { value: '' | GreetTone; label: string }[] = [
   { value: 'enthusiastic', label: '积极' },
   { value: 'concise', label: '精炼' },
   { value: 'story', label: '成果' },
+]
+
+const STAGE_PILLS: { value: JobStage; label: string }[] = [
+  { value: '', label: '仅浏览' },
+  { value: 'saved', label: '待投递' },
+  { value: 'greeted', label: '已打招呼' },
+  { value: 'applied', label: '已投递' },
+  { value: 'interviewing', label: '面试中' },
+  { value: 'offer', label: 'Offer' },
+  { value: 'rejected', label: '已挂' },
+  { value: 'ignored', label: '不合适' },
 ]
 
 function assessmentFromSaved(saved?: Job | null): Assessment | null {
@@ -48,6 +68,11 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [filled, setFilled] = useState(false)
+  const [stage, setStage] = useState<JobStage>(() => savedJob?.stage ?? '')
+  const [note, setNote] = useState(() => savedJob?.note ?? '')
+  const [noteSaved, setNoteSaved] = useState(false)
+  const [progressBusy, setProgressBusy] = useState(false)
+  const [progressError, setProgressError] = useState('')
   const mountedRef = useRef(true)
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const generatedLocallyRef = useRef(false)
@@ -75,6 +100,10 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
     if (urlChanged) {
       lastJobUrlRef.current = job.url
       generatedLocallyRef.current = false
+      setStage(savedJob?.stage ?? '')
+      setNote(savedJob?.note ?? '')
+      setNoteSaved(false)
+      setProgressError('')
       setViolations([])
       setError('')
       setFilled(false)
@@ -191,6 +220,38 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
     }
   }
 
+  const changeStage = async (next: JobStage) => {
+    if (next === stage) return
+    const prev = stage
+    setStage(next)
+    setProgressBusy(true)
+    setProgressError('')
+    try {
+      await api.updateJobStage(jobId(job.url), next)
+      onGenerated?.()
+    } catch (err) {
+      setStage(prev)
+      setProgressError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setProgressBusy(false)
+    }
+  }
+
+  const saveNote = async () => {
+    if (note === (savedJob?.note ?? '')) return
+    setProgressBusy(true)
+    setProgressError('')
+    try {
+      await api.updateJobNote(jobId(job.url), note)
+      setNoteSaved(true)
+      onGenerated?.()
+    } catch (err) {
+      setProgressError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setProgressBusy(false)
+    }
+  }
+
   return (
     <>
       <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
@@ -214,6 +275,54 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
           </ul>
         )}
       </header>
+
+      <section className="flex flex-col gap-2 rounded-xl border border-line bg-surface px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <SectionTitle>求职进度</SectionTitle>
+          {stage !== '' && <Badge tone="accent">{STAGE_PILLS.find((item) => item.value === stage)?.label}</Badge>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="求职阶段">
+          {STAGE_PILLS.map((pill) => {
+            const active = stage === pill.value
+            return (
+              <button
+                key={pill.label}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={progressBusy}
+                onClick={() => void changeStage(pill.value)}
+                className={cn(
+                  'h-6 rounded-full px-2 text-[11.5px] transition-colors duration-150 disabled:opacity-45',
+                  active
+                    ? 'bg-accent text-accent-fg font-medium'
+                    : 'border border-line bg-canvas text-muted hover:text-body',
+                )}
+              >
+                {pill.label}
+              </button>
+            )
+          })}
+        </div>
+        <label className="flex flex-col gap-1">
+          <span className="flex items-center justify-between text-[12px] text-muted">
+            <span>备注</span>
+            {noteSaved && <span className="text-success">已保存</span>}
+          </span>
+          <textarea
+            value={note}
+            rows={2}
+            onChange={(event) => {
+              setNote(event.target.value)
+              setNoteSaved(false)
+            }}
+            onBlur={() => void saveNote()}
+            placeholder="HR 反馈、面试题、下次跟进…"
+            className="w-full resize-y rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[12.5px] leading-relaxed text-body placeholder:text-muted/70 focus:border-accent/40 focus:outline-none"
+          />
+        </label>
+        {progressError && <Notice kind="error">{progressError}</Notice>}
+      </section>
 
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">

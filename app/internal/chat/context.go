@@ -314,26 +314,28 @@ func formatJobsIndexMarkdown(jobs []store.Job, detailPaths map[string]string, ex
 	}
 
 	b.WriteString(fmt.Sprintf("共 %d 个已同步岗位（最近 %d 个已导出完整 JD 到 `context/jobs/` 目录，按最近查看时间倒序排列）。\n\n", len(jobs), exportedCount))
-	b.WriteString("| 岗位 ID | 职位 | 公司 | 薪资 | 匹配度 | 条件 | 浏览次数 | 最近查看时间 | 详细文件 |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| 岗位 ID | 职位 | 公司 | 薪资 | 匹配度 | 阶段 | 条件 | 浏览次数 | 最近查看时间 | 详细文件 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 
 	for _, job := range jobs {
 		title := fallbackText(job.Title, "未命名岗位")
 		company := fallbackText(job.Company, "—")
 		salary := fallbackText(job.Salary, "—")
 		matchLabel := formatMatchLevel(job.MatchLevel)
+		stageLabel := formatStage(job.Stage)
 		meta := fallbackText(strings.Join(job.Meta, " / "), "—")
 		lastSeen := fallbackText(formatTimestamp(job.LastSeen), "—")
 		fileCell := "—"
 		if path, ok := detailPaths[job.ID]; ok {
 			fileCell = "`" + path + "`"
 		}
-		b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %d | %s | %s |\n",
+		b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %s | %d | %s | %s |\n",
 			escapeTableCell(escapeInlineCode(job.ID)),
 			escapeTableCell(title),
 			escapeTableCell(company),
 			escapeTableCell(salary),
 			escapeTableCell(matchLabel),
+			escapeTableCell(stageLabel),
 			escapeTableCell(meta),
 			job.Visits,
 			escapeTableCell(lastSeen),
@@ -342,6 +344,13 @@ func formatJobsIndexMarkdown(jobs []store.Job, detailPaths map[string]string, ex
 	}
 
 	return b.String()
+}
+
+func formatStage(stage string) string {
+	if strings.TrimSpace(stage) == "" {
+		return "仅浏览"
+	}
+	return store.StageLabel(stage)
 }
 
 func formatMatchLevel(level string) string {
@@ -398,6 +407,17 @@ func formatJobMarkdown(job store.Job, focused bool) string {
 	if len(job.MatchTransferable) > 0 {
 		b.WriteString("- 可迁移能力：" + strings.Join(job.MatchTransferable, "、") + "\n")
 	}
+	b.WriteString("- 求职阶段：" + formatStage(job.Stage) + "\n")
+	if job.Pinned {
+		b.WriteString("- 已手动保留（不会因时间久远被自动清理）\n")
+	}
+	if job.StageUpdatedAt > 0 {
+		b.WriteString("- 阶段更新时间：" + formatTimestamp(job.StageUpdatedAt) + "\n")
+	}
+	if note := strings.TrimSpace(job.Note); note != "" {
+		b.WriteString("\n## 我的备注\n\n")
+		b.WriteString(clampRunes(note, 300) + "\n")
+	}
 
 	if greeting := strings.TrimSpace(job.LastGreeting); greeting != "" {
 		b.WriteString("\n## 最近生成的打招呼语\n\n")
@@ -447,4 +467,13 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// clampRunes 按字符数截断，避免长备注把上下文文件撑大。
+func clampRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
 }

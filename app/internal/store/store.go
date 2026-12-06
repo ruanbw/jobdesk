@@ -37,6 +37,10 @@ type Job struct {
 	MatchTransferable []string `json:"matchTransferable" gorm:"column:match_transferable;serializer:json;not null;default:'[]'"`
 	LastGreeting      string   `json:"lastGreeting" gorm:"column:last_greeting;not null;default:''"`
 	GreetingUpdatedAt int64    `json:"greetingUpdatedAt" gorm:"column:greeting_updated_at;not null;default:0"`
+	Stage             string   `json:"stage" gorm:"column:stage;not null;default:''"`
+	Note              string   `json:"note" gorm:"column:note;not null;default:''"`
+	StageUpdatedAt    int64    `json:"stageUpdatedAt" gorm:"column:stage_updated_at;not null;default:0"`
+	Pinned            bool     `json:"pinned" gorm:"column:pinned;not null;default:false"`
 }
 
 type Section struct {
@@ -107,13 +111,15 @@ func (resumeRecord) TableName() string { return "resumes" }
 // 老库（早期手写 DDL）一旦触发重建就把 NOT NULL 列写成 NULL（first_seen 报错）。
 // 建表交给这里的 DDL，结构变更时在这里加列，并配合 ensureColumns 平滑升级老库。
 const schema = `
-CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', stage_updated_at INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
 CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS job_events (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', from_stage TEXT NOT NULL DEFAULT '', to_stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_job_events_job ON job_events(job_id, at DESC);
 `
 
 type columnSpec struct {
@@ -127,6 +133,10 @@ var jobMigrations = []columnSpec{
 	{name: "match_transferable", ddl: "TEXT NOT NULL DEFAULT '[]'"},
 	{name: "last_greeting", ddl: "TEXT NOT NULL DEFAULT ''"},
 	{name: "greeting_updated_at", ddl: "INTEGER NOT NULL DEFAULT 0"},
+	{name: "stage", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "note", ddl: "TEXT NOT NULL DEFAULT ''"},
+	{name: "stage_updated_at", ddl: "INTEGER NOT NULL DEFAULT 0"},
+	{name: "pinned", ddl: "INTEGER NOT NULL DEFAULT 0"},
 }
 
 var resumeMigrations = []columnSpec{
@@ -220,7 +230,7 @@ func (s *Store) UpsertJob(job Job) error {
 	job.MatchTransferable = orEmpty(job.MatchTransferable)
 	job.Visits = 0
 
-	// 抓空的字段不覆盖库里的旧值，也不覆盖已落库的匹配度评估与打招呼语
+	// 抓空的字段不覆盖库里的旧值，也不覆盖已落库的匹配度评估、打招呼语与求职进度
 	return s.db.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.Assignments(map[string]any{
@@ -252,7 +262,7 @@ func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string
 	if at == 0 {
 		at = nowMillis()
 	}
-	return s.db.Model(&Job{}).Where("id = ?", jobID).
+	if err := s.db.Model(&Job{}).Where("id = ?", jobID).
 		Select("match_level", "match_gaps", "match_transferable", "last_greeting", "greeting_updated_at").
 		Updates(Job{
 			MatchLevel:        level,
@@ -260,7 +270,12 @@ func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string
 			MatchTransferable: orEmpty(transferable),
 			LastGreeting:      greeting,
 			GreetingUpdatedAt: at,
-		}).Error
+		}).Error; err != nil {
+		return err
+	}
+
+	// 生成打招呼语后，把「仅浏览 / 待投递」的岗位自动推进到「已打招呼」
+	return s.advanceStageAfterGreeting(jobID, at)
 }
 
 func (s *Store) AddVisit(jobID string, at int64) error {
@@ -459,22 +474,15 @@ func (s *Store) DeleteResume(id int64) error {
 	})
 }
 
-// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照（始终保护当前生效简历）
+// Prune 保留最近 30 天、最多 200 条岗位以及最近 20 份简历快照。
+// 进入投递流程（阶段非空且非「不合适」）或被手动保留的岗位不会被清理。
 func (s *Store) Prune(now time.Time) error {
-	cutoff := now.AddDate(0, 0, -retentionDays).UnixMilli()
+	cutoff := cutoffMillis(now)
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("visited_at < ?", cutoff).Delete(&visitRecord{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("last_seen < ?", cutoff).Delete(&Job{}).Error; err != nil {
-			return err
-		}
-		keepJobs := tx.Model(&Job{}).Select("id").Order("last_seen DESC").Limit(maxJobs)
-		if err := tx.Where("id NOT IN (?)", keepJobs).Delete(&Job{}).Error; err != nil {
-			return err
-		}
-		allJobs := tx.Model(&Job{}).Select("id")
-		if err := tx.Where("job_id NOT IN (?)", allJobs).Delete(&visitRecord{}).Error; err != nil {
+		if err := s.pruneJobs(tx, cutoff); err != nil {
 			return err
 		}
 		keepResumes := tx.Model(&resumeRecord{}).Select("id").Order("is_active DESC, synced_at DESC, id DESC").Limit(maxResumes)

@@ -5,6 +5,8 @@ import type { Assessment, Options as GreetOptions } from '../bindings/bossapp/in
 import type { Job } from '../bindings/bossapp/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
 import { Badge, Button, EmptyState, Notice, cn } from './ui'
+import JobBoard from './JobBoard'
+import JobProgress, { STAGE_OPTIONS, stageMeta } from './JobProgress'
 import {
   IconAlert,
   IconBrain,
@@ -19,6 +21,8 @@ import {
 
 type MatchFilter = 'all' | 'high' | 'medium' | 'low' | 'unassessed'
 type SortMode = 'recent' | 'match'
+type ViewMode = 'list' | 'board'
+type StageFilter = 'all' | 'active' | 'saved' | 'greeted' | 'applied' | 'interviewing' | 'offer' | 'rejected' | 'ignored'
 type GreetTone = '' | 'professional' | 'enthusiastic' | 'concise' | 'story'
 
 interface GeneratedEntry {
@@ -112,6 +116,8 @@ export default function JobsView({
   const [jobQuery, setJobQuery] = useState('')
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all')
   const [sortMode, setSortMode] = useState<SortMode>('recent')
+  const [viewMode, setViewMode] = useState<ViewMode>('list')
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
   const [copiedId, setCopiedId] = useState('')
   const [copyError, setCopyError] = useState('')
 
@@ -149,6 +155,12 @@ export default function JobsView({
       } else if (matchFilter !== 'all') {
         if (level !== matchFilter) return false
       }
+      const stage = job.stage || ''
+      if (stageFilter === 'active') {
+        if (!stage || stage === 'ignored') return false
+      } else if (stageFilter !== 'all') {
+        if (stage !== stageFilter) return false
+      }
       if (!q) return true
       return [job.title, job.company, job.salary, ...(job.meta ?? [])].some((part) =>
         part?.toLowerCase().includes(q),
@@ -163,7 +175,7 @@ export default function JobsView({
       })
     }
     return matched
-  }, [jobs, jobQuery, matchFilter, sortMode])
+  }, [jobs, jobQuery, matchFilter, sortMode, stageFilter])
 
   const current = useMemo(
     () => filteredJobs.find((job) => job.id === selectedId) ?? filteredJobs[0] ?? null,
@@ -286,6 +298,63 @@ export default function JobsView({
   const currentError = current ? errorByJob[current.id] || '' : ''
   const assessmentMeta = matchBadgeMeta(activeAssessment?.level)
 
+  const viewToggle = (
+    <div
+      role="radiogroup"
+      aria-label="岗位视图"
+      className="inline-flex items-center gap-0.5 rounded-lg bg-chrome-subtle p-0.5"
+    >
+      {(
+        [
+          { value: 'list', label: '列表' },
+          { value: 'board', label: '看板' },
+        ] as const
+      ).map((opt) => {
+        const active = viewMode === opt.value
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => setViewMode(opt.value)}
+            className={cn(
+              'rounded-md px-2 py-0.5 text-[11px] transition-all duration-150',
+              active
+                ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
+                : 'text-muted hover:text-body',
+            )}
+          >
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+
+  if (viewMode === 'board') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-4">
+          <div className="flex items-center gap-2">
+            <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
+            {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
+          </div>
+          {viewToggle}
+        </div>
+        <JobBoard
+          jobs={jobs}
+          onSelect={(id) => {
+            setViewMode('list')
+            onSelect(id)
+          }}
+          onJobUpdated={onJobUpdated}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="flex min-h-0 flex-1">
       {/* 岗位列表侧栏 */}
@@ -298,37 +367,7 @@ export default function JobsView({
             {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
           </div>
 
-          <div
-            role="radiogroup"
-            aria-label="岗位排序"
-            className="inline-flex items-center gap-0.5 rounded-lg bg-chrome-subtle p-0.5"
-          >
-            {(
-              [
-                { value: 'recent', label: '最近浏览' },
-                { value: 'match', label: '匹配度优先' },
-              ] as const
-            ).map((opt) => {
-              const active = sortMode === opt.value
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setSortMode(opt.value)}
-                  className={cn(
-                    'rounded-md px-2 py-0.5 text-[11px] transition-all duration-150',
-                    active
-                      ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
-                      : 'text-muted hover:text-body',
-                  )}
-                >
-                  {opt.label}
-                </button>
-              )
-            })}
-          </div>
+          {viewToggle}
         </div>
 
         <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
@@ -371,6 +410,67 @@ export default function JobsView({
                   )}
                 >
                   {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* 求职阶段筛选 */}
+          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按求职阶段筛选">
+            {(
+              [
+                { value: 'all', label: '全部阶段' },
+                { value: 'active', label: '进行中' },
+                ...STAGE_OPTIONS.filter((item) => item.value !== '').map((item) => ({
+                  value: item.value,
+                  label: item.label,
+                })),
+              ] as { value: StageFilter; label: string }[]
+            ).map((item) => {
+              const active = stageFilter === item.value
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setStageFilter(item.value)}
+                  className={cn(
+                    'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
+                    active
+                      ? 'bg-accent font-medium text-accent-fg shadow-[var(--shadow-xs)]'
+                      : 'bg-chrome-subtle text-muted hover:bg-chrome-hover hover:text-body',
+                  )}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex items-center justify-end gap-1" role="radiogroup" aria-label="岗位排序">
+            {(
+              [
+                { value: 'recent', label: '最近浏览' },
+                { value: 'match', label: '匹配度优先' },
+              ] as const
+            ).map((opt) => {
+              const active = sortMode === opt.value
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setSortMode(opt.value)}
+                  className={cn(
+                    'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
+                    active
+                      ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
+                      : 'text-muted hover:text-body',
+                  )}
+                >
+                  {opt.label}
                 </button>
               )
             })}
@@ -421,6 +521,12 @@ export default function JobsView({
                         {badge.shortLabel}
                       </Badge>
                     )}
+                    {stageMeta(job.stage).value !== '' && (
+                      <span className="inline-flex items-center rounded-full bg-surface2/90 px-1.5 py-0 text-[10.5px] leading-4 text-body2">
+                        {stageMeta(job.stage).label}
+                      </span>
+                    )}
+                    {job.pinned && <span className="text-[10.5px] text-muted">📌</span>}
                     {hasGreeting && (
                       <span
                         title="已生成打招呼语"
@@ -515,6 +621,8 @@ export default function JobsView({
                   </ul>
                 )}
               </header>
+
+              <JobProgress job={current} onJobUpdated={onJobUpdated} />
 
               {/* 匹配度评估与打招呼语 */}
               <section className="flex flex-col gap-3 rounded-2xl bg-surface p-4">

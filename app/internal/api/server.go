@@ -80,6 +80,8 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		apiGroup.POST("/jobs", limitBody(1<<20), s.postJob)
 		apiGroup.GET("/jobs", s.listJobs)
 		apiGroup.POST("/visits", limitBody(1<<16), s.postVisit)
+		apiGroup.POST("/jobs/stage", limitBody(1<<14), s.postJobStage)
+		apiGroup.POST("/jobs/note", limitBody(1<<16), s.postJobNote)
 		apiGroup.POST("/resume", limitBody(2<<20), s.postResume)
 		apiGroup.GET("/resume", s.getResume)
 		apiGroup.POST("/greeting", limitBody(1<<20), s.postGreeting)
@@ -134,6 +136,40 @@ func (s *Server) postVisit(c *gin.Context) {
 	}
 	if err := s.store.AddVisit(body.JobID, body.VisitedAt); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// postJobStage 更新岗位的求职进度阶段（收藏 / 已打招呼 / 已投递 / 面试 / Offer 等）。
+func (s *Server) postJobStage(c *gin.Context) {
+	var body struct {
+		JobID string `json:"jobId" binding:"required"`
+		Stage string `json:"stage"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if err := s.store.UpdateJobStage(body.JobID, body.Stage, 0); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "stage": body.Stage})
+}
+
+// postJobNote 保存岗位备注（HR 反馈、面试题、薪资范围等）。
+func (s *Server) postJobNote(c *gin.Context) {
+	var body struct {
+		JobID string `json:"jobId" binding:"required"`
+		Note  string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if err := s.store.UpdateJobNote(body.JobID, body.Note); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

@@ -5,6 +5,7 @@ import {
   type ChatTurn,
   type FilterRules,
   type GreetOptions,
+  type JobStage,
   type ListContext,
   type ReplyScenario,
   type Resume,
@@ -23,6 +24,8 @@ type Message =
   | { type: 'GENERATE_REPLY'; job: JobInfo; messages: ChatTurn[]; scenario: ReplyScenario; hint?: string }
   | { type: 'MODEL_STATUS' }
   | { type: 'GET_LIST_CONTEXT' }
+  | { type: 'UPDATE_JOB_STAGE'; jobId: string; stage: JobStage }
+  | { type: 'UPDATE_JOB_NOTE'; jobId: string; note: string }
   | { type: 'OPEN_OPTIONS' };
 
 const HANDLED_TYPES = new Set<Message['type']>([
@@ -34,6 +37,8 @@ const HANDLED_TYPES = new Set<Message['type']>([
   'GENERATE_REPLY',
   'MODEL_STATUS',
   'GET_LIST_CONTEXT',
+  'UPDATE_JOB_STAGE',
+  'UPDATE_JOB_NOTE',
   'OPEN_OPTIONS',
 ]);
 
@@ -160,6 +165,14 @@ async function handle(message: Message | undefined) {
 
     const result: ListContext = { online, viewedJobs, filterRules };
     return result;
+  }
+
+  if (message.type === 'UPDATE_JOB_STAGE') {
+    return api.updateJobStage(message.jobId, message.stage);
+  }
+
+  if (message.type === 'UPDATE_JOB_NOTE') {
+    return api.updateJobNote(message.jobId, message.note);
   }
 
   if (message.type === 'OPEN_OPTIONS') {

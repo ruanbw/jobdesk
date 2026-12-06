@@ -20,6 +20,17 @@ export interface ListContext {
 
 export type MatchLevel = '' | 'high' | 'medium' | 'low';
 
+/** 求职进度阶段：空字符串表示仅浏览，尚未进入投递流程 */
+export type JobStage =
+  | ''
+  | 'saved'
+  | 'greeted'
+  | 'applied'
+  | 'interviewing'
+  | 'offer'
+  | 'rejected'
+  | 'ignored';
+
 export interface Job {
   id: string;
   title: string;
@@ -37,6 +48,10 @@ export interface Job {
   matchTransferable?: string[];
   lastGreeting?: string;
   greetingUpdatedAt?: number;
+  stage?: JobStage;
+  note?: string;
+  stageUpdatedAt?: number;
+  pinned?: boolean;
 }
 
 /** 扩展上报岗位时不需要 visits/firstSeen 及服务端匹配评估、打招呼语字段 */
@@ -50,6 +65,10 @@ export type JobInput = Omit<
   | 'matchTransferable'
   | 'lastGreeting'
   | 'greetingUpdatedAt'
+  | 'stage'
+  | 'note'
+  | 'stageUpdatedAt'
+  | 'pinned'
 >;
 
 export interface ResumeSection {
@@ -241,4 +260,11 @@ export const api = {
   },
   generateReply: (req: ReplyRequest) =>
     request<ReplyResult>('/api/reply', { method: 'POST', body: JSON.stringify(req) }, 120_000),
+  updateJobStage: (jobId: string, stage: JobStage) =>
+    request<{ ok: boolean; stage: JobStage }>('/api/jobs/stage', {
+      method: 'POST',
+      body: JSON.stringify({ jobId, stage }),
+    }),
+  updateJobNote: (jobId: string, note: string) =>
+    request<{ ok: boolean }>('/api/jobs/note', { method: 'POST', body: JSON.stringify({ jobId, note }) }),
 };

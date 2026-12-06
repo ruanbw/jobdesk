@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import type { Job, MatchLevel } from '@/lib/api.ts'
+import type { Job, JobStage, MatchLevel } from '@/lib/api.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconArrowLeft, IconCheck, IconCopy, IconExternalLink, IconSearch, IconSparkles } from '../ui/icons.tsx'
 
@@ -12,6 +12,30 @@ interface Props {
 }
 
 type MatchFilter = 'all' | 'high' | 'medium' | 'low'
+type StageFilter = 'all' | 'active' | Exclude<JobStage, ''>
+
+const STAGE_FILTERS: { value: StageFilter; label: string }[] = [
+  { value: 'all', label: '全部阶段' },
+  { value: 'active', label: '进行中' },
+  { value: 'saved', label: '待投递' },
+  { value: 'greeted', label: '已打招呼' },
+  { value: 'applied', label: '已投递' },
+  { value: 'interviewing', label: '面试中' },
+  { value: 'offer', label: 'Offer' },
+  { value: 'rejected', label: '已挂' },
+  { value: 'ignored', label: '不合适' },
+]
+
+const STAGE_LABELS: Record<string, string> = {
+  '': '仅浏览',
+  saved: '待投递',
+  greeted: '已打招呼',
+  applied: '已投递',
+  interviewing: '面试中',
+  offer: 'Offer',
+  rejected: '已挂',
+  ignored: '不合适',
+}
 
 const MATCH_FILTERS: { value: MatchFilter; label: string }[] = [
   { value: 'all', label: '全部' },
@@ -49,6 +73,7 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all')
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all')
   const [copiedGreeting, setCopiedGreeting] = useState(false)
   const [copyError, setCopyError] = useState('')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -61,10 +86,14 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
     const q = query.trim().toLowerCase()
     return jobs.filter((job) => {
       if (matchFilter !== 'all' && (job.matchLevel || '') !== matchFilter) return false
+      const stage = job.stage || ''
+      if (stageFilter === 'active') {
+        if (!stage || stage === 'ignored') return false
+      } else if (stageFilter !== 'all' && stage !== stageFilter) return false
       if (!q) return true
       return [job.title, job.company, job.salary].some((item) => item?.toLowerCase().includes(q))
     })
-  }, [jobs, query, matchFilter])
+  }, [jobs, query, matchFilter, stageFilter])
 
   const copyGreeting = async (text: string) => {
     if (!text) return
@@ -145,6 +174,20 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
           <Hint className="text-[12px] tabular-nums">
             {formatTime(selected.lastSeen)} · 共 {selected.visits} 次 · 最近 {formatFull(selected.lastSeen)}
           </Hint>
+          {(selected.stage || '') !== '' || selected.pinned ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {(selected.stage || '') !== '' && (
+                <Badge tone="accent">{STAGE_LABELS[selected.stage || '']}</Badge>
+              )}
+              {selected.pinned && <Badge tone="neutral">📌 已保留</Badge>}
+            </div>
+          ) : null}
+          {selected.note?.trim() && (
+            <div className="mt-1 rounded-xl border border-line bg-surface px-3 py-2 text-[12.5px] leading-relaxed text-body2">
+              <span className="font-medium text-body">备注：</span>
+              <span className="whitespace-pre-wrap">{selected.note}</span>
+            </div>
+          )}
         </header>
 
         {(badge || lastGreeting) && (
@@ -239,6 +282,29 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
         })}
       </div>
 
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按求职阶段筛选">
+        {STAGE_FILTERS.map((item) => {
+          const active = stageFilter === item.value
+          return (
+            <button
+              key={item.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setStageFilter(item.value)}
+              className={cn(
+                'h-6 rounded-full px-2.5 text-[11px] transition-colors duration-150',
+                active
+                  ? 'bg-accent font-medium text-accent-fg'
+                  : 'border border-line bg-surface text-muted hover:text-body',
+              )}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
       <ul className="flex flex-col gap-1.5">
         {filtered.length === 0 && (
           <li className="py-6 text-center text-[13px] text-muted">没有匹配的历史岗位</li>
@@ -269,6 +335,12 @@ export function HistoryView({ jobs, offline, pending, onOpen }: Props) {
                       {badge.label}
                     </Badge>
                   )}
+                  {(job.stage || '') !== '' && (
+                    <span className="inline-flex items-center rounded-full bg-surface2 px-1.5 py-0 text-[11px] leading-4 text-body2">
+                      {STAGE_LABELS[job.stage || '']}
+                    </span>
+                  )}
+                  {job.pinned && <span className="text-[11px] text-muted">📌</span>}
                   {job.lastGreeting?.trim() && (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-surface2 px-1.5 py-0 text-[11px] leading-4 text-muted">
                       <IconSparkles size={10} className="text-accent" />

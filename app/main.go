@@ -124,6 +124,22 @@ func (d *DataService) SetActiveResume(id int64) error { return d.store.SetActive
 
 func (d *DataService) DeleteResume(id int64) error { return d.store.DeleteResume(id) }
 
+// ---- 求职进度：阶段、备注、保留与投递漏斗 ----
+
+func (d *DataService) UpdateJobStage(jobID, stage string) error {
+	return d.store.UpdateJobStage(jobID, stage, 0)
+}
+
+func (d *DataService) UpdateJobNote(jobID, note string) error { return d.store.UpdateJobNote(jobID, note) }
+
+func (d *DataService) SetJobPinned(jobID string, pinned bool) error {
+	return d.store.SetJobPinned(jobID, pinned)
+}
+
+func (d *DataService) JobEvents(jobID string) ([]store.JobEvent, error) { return d.store.ListJobEvents(jobID) }
+
+func (d *DataService) Funnel() (store.Funnel, error) { return d.store.Funnel() }
+
 func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, store.Job) (greet.Result, error) {
 	return func(ctx context.Context, job store.Job) (greet.Result, error) {
 		return greet.Generate(ctx, st, providers, greet.Brief{

@@ -150,3 +150,67 @@ func TestChatRequiresModel(t *testing.T) {
 		t.Fatal("缺模型应报错")
 	}
 }
+
+func TestChatOpenAIReasoningModelUsesMaxCompletionTokens(t *testing.T) {
+	var gotBody map[string]any
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "好"}}},
+		})
+	}))
+	defer server.Close()
+
+	for _, model := range []string{"o4-mini", "o3", "gpt-5", "gpt-5-mini"} {
+		gotBody = nil
+		if _, err := Chat(context.Background(), ChatRequest{
+			Kind: KindOpenAI, BaseURL: server.URL + "/v1", Model: model,
+			Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 900, Temperature: 0.7,
+		}); err != nil {
+			t.Fatalf("%s: chat: %v", model, err)
+		}
+		if gotBody["max_completion_tokens"] == nil {
+			t.Errorf("%s: 应发 max_completion_tokens，实际 body=%v", model, gotBody)
+		}
+		if _, ok := gotBody["max_tokens"]; ok {
+			t.Errorf("%s: 不应再发 max_tokens（o 系/gpt-5 会 400）", model)
+		}
+		if _, ok := gotBody["temperature"]; ok {
+			t.Errorf("%s: 不应发 temperature（只接受默认值 1）", model)
+		}
+	}
+}
+
+func TestChatOpenAIPlainModelKeepsLegacyParams(t *testing.T) {
+	var gotBody map[string]any
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		json.Unmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "好"}}},
+		})
+	}))
+	defer server.Close()
+
+	// 第三方 OpenAI 兼容网关不一定认 max_completion_tokens，普通模型必须保持原样
+	for _, model := range []string{"gpt-4o-mini", "deepseek-chat", "omni-moderation"} {
+		gotBody = nil
+		if _, err := Chat(context.Background(), ChatRequest{
+			Kind: KindOpenAI, BaseURL: server.URL + "/v1", Model: model,
+			Messages: []Message{{Role: "user", Content: "hi"}}, MaxTokens: 900, Temperature: 0.7,
+		}); err != nil {
+			t.Fatalf("%s: chat: %v", model, err)
+		}
+		if gotBody["max_tokens"] == nil {
+			t.Errorf("%s: 应发 max_tokens，实际 body=%v", model, gotBody)
+		}
+		if gotBody["temperature"] != 0.7 {
+			t.Errorf("%s: temperature = %v, want 0.7", model, gotBody["temperature"])
+		}
+	}
+}

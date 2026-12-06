@@ -70,12 +70,20 @@ func chatOpenAI(ctx context.Context, req ChatRequest, base string) (string, erro
 		}
 	}
 
-	resp, err := client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
-		Model:       shared.ChatModel(req.Model),
-		Messages:    messages,
-		MaxTokens:   openai.Int(int64(req.MaxTokens)),
-		Temperature: openai.Float(req.Temperature),
-	})
+	params := openai.ChatCompletionNewParams{
+		Model:    shared.ChatModel(req.Model),
+		Messages: messages,
+	}
+	// o 系与 gpt-5 只接受 max_completion_tokens，且不支持自定义 temperature；
+	// 其余模型仍发 max_tokens + temperature，避免第三方网关不认新参数。
+	if isReasoningChatModel(req.Model) {
+		params.MaxCompletionTokens = openai.Int(int64(req.MaxTokens))
+	} else {
+		params.MaxTokens = openai.Int(int64(req.MaxTokens))
+		params.Temperature = openai.Float(req.Temperature)
+	}
+
+	resp, err := client.Chat.Completions.New(ctx, params)
 	if err != nil {
 		return "", formatSDKError(err)
 	}
@@ -86,6 +94,20 @@ func chatOpenAI(ctx context.Context, req ChatRequest, base string) (string, erro
 		return "", errors.New("响应里没有 choices")
 	}
 	return strings.TrimSpace(resp.Choices[0].Message.Content), nil
+}
+
+// isReasoningChatModel 判断是否为 OpenAI 的 o 系 / gpt-5 系列：它们只接受
+// max_completion_tokens，且不接受自定义 temperature（非 1 直接 400）。
+func isReasoningChatModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if strings.HasPrefix(m, "gpt-5") {
+		return true
+	}
+	// o1 / o3 / o4-mini / o3-pro…；不误伤 omni、o200k 这类
+	if len(m) >= 2 && m[0] == 'o' && m[1] >= '1' && m[1] <= '9' {
+		return true
+	}
+	return false
 }
 
 func chatAnthropic(ctx context.Context, req ChatRequest, base string) (string, error) {

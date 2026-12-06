@@ -338,7 +338,7 @@ func main() {
 		BackgroundColour: application.NewRGB(22, 24, 29),
 		URL:              "/",
 		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 40,
+			InvisibleTitleBarHeight: 52,
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},

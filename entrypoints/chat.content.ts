@@ -342,6 +342,8 @@ interface PopoverState {
   anchor: HTMLButtonElement;
   activeScenario: ReplyScenario;
   requestSeq: number;
+  /** 生成中：同步置位，拦住 Enter/连点造成的并发模型调用 */
+  busy: boolean;
   cleanup: () => void;
 }
 
@@ -811,6 +813,7 @@ function openReplyPopover(anchor: HTMLButtonElement) {
     anchor,
     activeScenario: 'auto',
     requestSeq: 0,
+    busy: false,
     cleanup: () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
@@ -927,12 +930,17 @@ function openReplyPopover(anchor: HTMLButtonElement) {
   };
 
   const triggerGenerate = async (scenario: ReplyScenario) => {
+    // Enter / 连点必须在发请求前就被拦住：setBusy 只禁用了生成按钮，
+    // 补充提示框一直可编辑，回车会直接再发一次模型请求（每次最长 120s，真实计费）
+    if (state.busy) return;
+    state.busy = true;
     setActiveScenario(scenario);
     const seq = ++state.requestSeq;
 
     const ready = await checkModelReady();
     if (seq !== state.requestSeq || activePopover !== state) return;
     if (!ready) {
+      state.busy = false;
       renderError('还没有可用的模型：请先在 app 的「模型」页添加平台并选择默认模型。');
       return;
     }
@@ -940,6 +948,7 @@ function openReplyPopover(anchor: HTMLButtonElement) {
     const messages = extractChatMessages(16);
     updateBadge(messages);
     if (messages.length === 0) {
+      state.busy = false;
       renderError('未检测到当前窗口的聊天记录，请确认已打开具体对话后再试。');
       return;
     }
@@ -973,6 +982,7 @@ function openReplyPopover(anchor: HTMLButtonElement) {
       if (seq === state.requestSeq && activePopover === state) {
         setBusy(false);
       }
+      state.busy = false;
     }
   };
 

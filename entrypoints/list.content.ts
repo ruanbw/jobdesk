@@ -505,6 +505,19 @@ function lookupViewed(
   return null;
 }
 
+function decorationIntact(
+  card: HTMLElement,
+  flags: { hidden: boolean; flagged: boolean; viewed: boolean },
+  needsBar: boolean,
+): boolean {
+  return (
+    card.classList.contains(CLASS_HIDDEN) === flags.hidden &&
+    card.classList.contains(CLASS_FLAGGED_DIM) === flags.flagged &&
+    card.classList.contains(CLASS_VIEWED_DIM) === flags.viewed &&
+    (!needsBar || Boolean(card.querySelector(`:scope > .${BAR_CLASS}`)))
+  );
+}
+
 function applyCardDecoration(
   card: HTMLElement,
   opts: {
@@ -522,15 +535,27 @@ function applyCardDecoration(
     opts.dimViewed,
     opts.hidden,
   ]);
-  if (card.dataset.bossLfSig === sig) return;
+  const hiddenClass = opts.hidden;
+  const flaggedClass = !opts.hidden && opts.flagged;
+  const viewedClass = !opts.hidden && !opts.flagged && Boolean(opts.viewed) && opts.dimViewed;
+  const needsBar = Boolean(opts.viewed) || opts.reasons.length > 0;
+
+  // 页面重渲染可能把我们注入的节点与 class 抹掉，而 data-boss-lf-sig 还留在
+  // 这个 li 上。只看签名会永久短路，徐标/灰显/隐藏再也回不来。
+  const intact = decorationIntact(
+    card,
+    { hidden: hiddenClass, flagged: flaggedClass, viewed: viewedClass },
+    needsBar,
+  );
+
+  if (card.dataset.bossLfSig === sig && intact) return;
   card.dataset.bossLfSig = sig;
 
-  card.classList.toggle(CLASS_HIDDEN, opts.hidden);
-  card.classList.toggle(CLASS_FLAGGED_DIM, !opts.hidden && opts.flagged);
-  card.classList.toggle(CLASS_VIEWED_DIM, !opts.hidden && !opts.flagged && Boolean(opts.viewed) && opts.dimViewed);
+  card.classList.toggle(CLASS_HIDDEN, hiddenClass);
+  card.classList.toggle(CLASS_FLAGGED_DIM, flaggedClass);
+  card.classList.toggle(CLASS_VIEWED_DIM, viewedClass);
 
   let bar = card.querySelector<HTMLElement>(`:scope > .${BAR_CLASS}`);
-  const needsBar = Boolean(opts.viewed) || opts.reasons.length > 0;
 
   if (!needsBar) {
     bar?.remove();

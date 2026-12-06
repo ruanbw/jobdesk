@@ -12,6 +12,7 @@ import {
   watchFilterRulesChanges,
   type FilterRules,
 } from '@/lib/api.ts'
+import { MAX_MIN_SALARY_K } from '@/lib/boss/filter.ts'
 import { saveTheme, syncThemeFromApp, watchThemeChanges, type Theme } from '@/lib/theme.ts'
 import { Button, Notice, cn } from '@/entrypoints/sidepanel/ui'
 import { BrandMark, IconCheck, IconMonitor, IconMoon, IconSun } from '@/entrypoints/sidepanel/ui/icons.tsx'
@@ -410,12 +411,16 @@ export default function App() {
               <input
                 type="number"
                 min={0}
-                max={999}
+                max={MAX_MIN_SALARY_K}
                 step={1}
                 disabled={!filterRules.enabled}
                 value={filterRules.minSalaryK}
                 onChange={(event) => {
-                  const val = Math.max(0, Math.floor(Number(event.target.value) || 0))
+                  // HTML 的 max 对键入值不做约束，这里必须自己夹住上界
+                  const val = Math.min(
+                    MAX_MIN_SALARY_K,
+                    Math.max(0, Math.floor(Number(event.target.value) || 0)),
+                  )
                   setFilterRules((prev) => ({ ...prev, minSalaryK: val }))
                 }}
                 className="w-28"

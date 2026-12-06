@@ -53,10 +53,12 @@ export function normalizeFilterRules(input?: Partial<FilterRules> | null): Filte
       excludeKeywords: [...DEFAULT_FILTER_RULES.excludeKeywords],
     };
   }
-  const minSalaryK =
+  const rawSalaryK =
     typeof input.minSalaryK === 'number' && Number.isFinite(input.minSalaryK)
-      ? Math.max(0, Math.floor(input.minSalaryK))
+      ? Math.floor(input.minSalaryK)
       : DEFAULT_FILTER_RULES.minSalaryK;
+  // 上下界都要夹：只夹下界时，手填 5000 会让所有月薪岗位都被判「薪资过低」
+  const minSalaryK = Math.min(MAX_MIN_SALARY_K, Math.max(0, rawSalaryK));
 
   return {
     enabled: typeof input.enabled === 'boolean' ? input.enabled : DEFAULT_FILTER_RULES.enabled,
@@ -76,6 +78,9 @@ export function normalizeFilterRules(input?: Partial<FilterRules> | null): Filte
       typeof input.autoHideFlagged === 'boolean' ? input.autoHideFlagged : DEFAULT_FILTER_RULES.autoHideFlagged,
   };
 }
+
+/** 最低期望薪资上限：超过这个值只会让所有正常岗位都被判「薪资过低」 */
+export const MAX_MIN_SALARY_K = 999;
 
 /** 跳过日薪、时薪、周薪、次结、面议等非月薪 K 格式，避免误杀 */
 const NON_MONTHLY_SALARY_RE = /面议|\/\s*[天日时周次年]|元\s*\/\s*[天日时周次年]|日结|时薪|小时|按天|按次|年薪/i;

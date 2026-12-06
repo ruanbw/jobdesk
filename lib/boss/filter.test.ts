@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { evaluateJobCard, isInactiveHR, normalizeFilterRules, parseSalaryRangeK } from './filter.ts';
+import {
+  MAX_MIN_SALARY_K,
+  evaluateJobCard,
+  isInactiveHR,
+  normalizeFilterRules,
+  parseSalaryRangeK,
+} from './filter.ts';
 
 const range = (min: number, max: number) => ({ min, max });
 
@@ -47,6 +53,13 @@ test('规则归一化：去空去重', () => {
     excludeKeywords: [' 外包 ', '外包', '', '驻场'],
   });
   assert.deepEqual(rules.excludeKeywords, ['外包', '驻场']);
+});
+
+test('规则归一化：最低薪资上下界都夹住', () => {
+  // 只夹下界时，手填 5000 会让所有正常岗位都被判「薪资过低」
+  assert.equal(normalizeFilterRules({ minSalaryK: 5000 }).minSalaryK, MAX_MIN_SALARY_K);
+  assert.equal(normalizeFilterRules({ minSalaryK: -3 }).minSalaryK, 0);
+  assert.equal(normalizeFilterRules({ minSalaryK: 20 }).minSalaryK, 20);
 });
 
 test('岗位评估：薪资不达标会标出原因', () => {

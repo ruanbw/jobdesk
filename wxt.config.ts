@@ -9,6 +9,6 @@ export default defineConfig({
     description: '求职工作台：岗位匹配、打招呼语、智能回复与进度看板',
     permissions: ['sidePanel', 'storage', 'alarms'],
     host_permissions: ['*://*.zhipin.com/*', 'http://127.0.0.1/*'],
-    action: { default_title: 'boss' },
+    action: { default_title: 'JobDesk · 求职台' },
   },
 });

@@ -32,7 +32,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 	handler := New(st, providers, nil)
 
 	stageBody := `{"jobId":"j1","stage":"applied"}`
-	stageReq := httptest.NewRequest(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(stageBody))
+	stageReq := newReq(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(stageBody))
 	stageReq.Header.Set("Content-Type", "application/json")
 	stageRec := httptest.NewRecorder()
 	handler.ServeHTTP(stageRec, stageReq)
@@ -48,7 +48,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 		t.Errorf("stage = %q, want applied", job.Stage)
 	}
 
-	badReq := httptest.NewRequest(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(`{"jobId":"j1","stage":"bogus"}`))
+	badReq := newReq(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(`{"jobId":"j1","stage":"bogus"}`))
 	badReq.Header.Set("Content-Type", "application/json")
 	badRec := httptest.NewRecorder()
 	handler.ServeHTTP(badRec, badReq)
@@ -56,7 +56,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 		t.Errorf("invalid stage status=%d, want 400", badRec.Code)
 	}
 
-	missingReq := httptest.NewRequest(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(`{"stage":"saved"}`))
+	missingReq := newReq(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(`{"stage":"saved"}`))
 	missingReq.Header.Set("Content-Type", "application/json")
 	missingRec := httptest.NewRecorder()
 	handler.ServeHTTP(missingRec, missingReq)
@@ -65,7 +65,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 	}
 
 	noteBody := `{"jobId":"j1","note":"周三下午一面，HR 微信 abc"}`
-	noteReq := httptest.NewRequest(http.MethodPost, "/api/jobs/note", bytes.NewBufferString(noteBody))
+	noteReq := newReq(http.MethodPost, "/api/jobs/note", bytes.NewBufferString(noteBody))
 	noteReq.Header.Set("Content-Type", "application/json")
 	noteRec := httptest.NewRecorder()
 	handler.ServeHTTP(noteRec, noteReq)
@@ -78,7 +78,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 		t.Errorf("note = %q", job.Note)
 	}
 
-	unknownReq := httptest.NewRequest(http.MethodPost, "/api/jobs/note", bytes.NewBufferString(`{"jobId":"missing","note":"x"}`))
+	unknownReq := newReq(http.MethodPost, "/api/jobs/note", bytes.NewBufferString(`{"jobId":"missing","note":"x"}`))
 	unknownReq.Header.Set("Content-Type", "application/json")
 	unknownRec := httptest.NewRecorder()
 	handler.ServeHTTP(unknownRec, unknownReq)
@@ -86,7 +86,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 		t.Errorf("unknown job note status=%d, want 400", unknownRec.Code)
 	}
 
-	listReq := httptest.NewRequest(http.MethodGet, "/api/jobs", nil)
+	listReq := newReq(http.MethodGet, "/api/jobs", nil)
 	listRec := httptest.NewRecorder()
 	handler.ServeHTTP(listRec, listReq)
 	var parsed struct {

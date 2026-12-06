@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -41,7 +42,7 @@ func TestGuardAndCORSOrigins(t *testing.T) {
 		"moz-extension://1234-5678",
 	}
 	for _, origin := range allowed {
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req := newReq(http.MethodGet, "/healthz", nil)
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 		}
@@ -57,7 +58,7 @@ func TestGuardAndCORSOrigins(t *testing.T) {
 
 	blocked := []string{"https://evil.example", "http://localhost:3000", "null", "file://"}
 	for _, origin := range blocked {
-		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req := newReq(http.MethodGet, "/healthz", nil)
 		req.Header.Set("Origin", origin)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -67,11 +68,44 @@ func TestGuardAndCORSOrigins(t *testing.T) {
 	}
 }
 
+// newReq 构造指向本机回环地址的请求。guard 会校验 Host（防 DNS rebinding），
+// httptest 默认的 example.com 会被拒绝，因此测试统一走这个 helper。
+func newReq(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Host = "127.0.0.1:7382"
+	return req
+}
+
+func TestGuardRejectsRebindingHost(t *testing.T) {
+	handler := newTestServer(t, nil)
+
+	// 攻击者域名 rebind 到 127.0.0.1：浏览器视为同源，不发 Origin。
+	for _, host := range []string{"evil.example:7382", "evil.example", "10.0.0.2:7382"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/resume", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("host %q: status=%d, want 403", host, rec.Code)
+		}
+	}
+
+	for _, host := range []string{"127.0.0.1:7382", "localhost:7382", "[::1]:7382", "127.0.0.1"} {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("host %q: status=%d, want 200", host, rec.Code)
+		}
+	}
+}
+
 func TestPostSettingsTriggersThemeCallback(t *testing.T) {
 	var notified string
 	handler := newTestServer(t, func(theme string) { notified = theme })
 
-	req := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"dark"}`))
+	req := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"dark"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -87,7 +121,7 @@ func TestPostSettingsTriggersThemeCallback(t *testing.T) {
 func TestJobsVisitsAndValidation(t *testing.T) {
 	handler := newTestServer(t, nil)
 
-	optReq := httptest.NewRequest(http.MethodOptions, "/api/jobs", nil)
+	optReq := newReq(http.MethodOptions, "/api/jobs", nil)
 	optReq.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
 	optReq.Header.Set("Access-Control-Request-Method", "POST")
 	optRec := httptest.NewRecorder()
@@ -99,7 +133,7 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 		t.Errorf("options ACAO=%q", optRec.Header().Get("Access-Control-Allow-Origin"))
 	}
 
-	postReq := httptest.NewRequest(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
+	postReq := newReq(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
 	postReq.Header.Set("Content-Type", "application/json")
 	postRec := httptest.NewRecorder()
 	handler.ServeHTTP(postRec, postReq)
@@ -107,7 +141,7 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 		t.Fatalf("post job status=%d body=%s", postRec.Code, postRec.Body.String())
 	}
 
-	badVisit := httptest.NewRequest(http.MethodPost, "/api/visits", bytes.NewBufferString(`{}`))
+	badVisit := newReq(http.MethodPost, "/api/visits", bytes.NewBufferString(`{}`))
 	badVisit.Header.Set("Content-Type", "application/json")
 	badVisitRec := httptest.NewRecorder()
 	handler.ServeHTTP(badVisitRec, badVisit)
@@ -115,7 +149,7 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 		t.Fatalf("bad visit status=%d, want 400", badVisitRec.Code)
 	}
 
-	badTheme := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"neon"}`))
+	badTheme := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"neon"}`))
 	badTheme.Header.Set("Content-Type", "application/json")
 	badThemeRec := httptest.NewRecorder()
 	handler.ServeHTTP(badThemeRec, badTheme)
@@ -123,7 +157,7 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 		t.Fatalf("bad theme status=%d, want 400", badThemeRec.Code)
 	}
 
-	plainReq := httptest.NewRequest(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{}`))
+	plainReq := newReq(http.MethodPost, "/api/jobs", bytes.NewBufferString(`{}`))
 	plainReq.Header.Set("Content-Type", "text/plain")
 	plainRec := httptest.NewRecorder()
 	handler.ServeHTTP(plainRec, plainReq)
@@ -134,7 +168,7 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 
 func TestPostReplyEndpoint(t *testing.T) {
 	disabled := newTestServer(t, nil)
-	req503 := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}]}`))
+	req503 := newReq(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}]}`))
 	req503.Header.Set("Content-Type", "application/json")
 	rec503 := httptest.NewRecorder()
 	disabled.ServeHTTP(rec503, req503)
@@ -167,7 +201,7 @@ func TestPostReplyEndpoint(t *testing.T) {
 		}, nil
 	}))
 
-	emptyReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[],"scenario":"interview"}`))
+	emptyReq := newReq(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[],"scenario":"interview"}`))
 	emptyReq.Header.Set("Content-Type", "application/json")
 	emptyRec := httptest.NewRecorder()
 	handler.ServeHTTP(emptyRec, emptyReq)
@@ -176,7 +210,7 @@ func TestPostReplyEndpoint(t *testing.T) {
 	}
 
 	okBody := `{"job":{"id":"j1","title":"Go 工程师"},"messages":[{"role":"hr","text":"方便约面试吗？"}],"scenario":"interview","hint":"周三下午"}`
-	okReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(okBody))
+	okReq := newReq(http.MethodPost, "/api/reply", bytes.NewBufferString(okBody))
 	okReq.Header.Set("Content-Type", "application/json")
 	okRec := httptest.NewRecorder()
 	handler.ServeHTTP(okRec, okReq)
@@ -194,7 +228,7 @@ func TestPostReplyEndpoint(t *testing.T) {
 		t.Errorf("unexpected response: %+v", parsed)
 	}
 
-	errReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}],"hint":"fail"}`))
+	errReq := newReq(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}],"hint":"fail"}`))
 	errReq.Header.Set("Content-Type", "application/json")
 	errRec := httptest.NewRecorder()
 	handler.ServeHTTP(errRec, errReq)
@@ -211,7 +245,7 @@ func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
 		lastTheme = theme
 	})
 
-	getReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getReq := newReq(http.MethodGet, "/api/settings", nil)
 	getRec := httptest.NewRecorder()
 	handler.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
@@ -228,7 +262,7 @@ func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
 		t.Fatalf("unexpected initial settings: %+v", initial)
 	}
 
-	postPrefs := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{
+	postPrefs := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{
 		"greetPrefs": {
 			"tone": "story",
 			"maxChars": 180,
@@ -261,7 +295,7 @@ func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
 		t.Fatalf("unexpected updated settings: %+v", updated)
 	}
 
-	postTheme := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
+	postTheme := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
 	postTheme.Header.Set("Content-Type", "application/json")
 	themeRec := httptest.NewRecorder()
 	handler.ServeHTTP(themeRec, postTheme)
@@ -272,7 +306,7 @@ func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
 		t.Errorf("theme callback = (%d, %q), want (1, light)", themeCalls, lastTheme)
 	}
 
-	getReq2 := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getReq2 := newReq(http.MethodGet, "/api/settings", nil)
 	getRec2 := httptest.NewRecorder()
 	handler.ServeHTTP(getRec2, getReq2)
 	var after struct {
@@ -286,7 +320,7 @@ func TestSettingsGreetPrefsGetAndPost(t *testing.T) {
 		t.Fatalf("unexpected persisted settings: %+v", after)
 	}
 
-	emptyReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
+	emptyReq := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
 	emptyReq.Header.Set("Content-Type", "application/json")
 	emptyRec := httptest.NewRecorder()
 	handler.ServeHTTP(emptyRec, emptyReq)
@@ -334,7 +368,7 @@ func TestPostGreetingWithOptionsAndBackwardsCompatibility(t *testing.T) {
 		}, nil
 	}))
 
-	legacyReq := httptest.NewRequest(http.MethodPost, "/api/greeting", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
+	legacyReq := newReq(http.MethodPost, "/api/greeting", bytes.NewBufferString(`{"id":"j1","title":"Go 工程师","company":"ACME"}`))
 	legacyReq.Header.Set("Content-Type", "application/json")
 	legacyRec := httptest.NewRecorder()
 	handler.ServeHTTP(legacyRec, legacyReq)
@@ -353,7 +387,7 @@ func TestPostGreetingWithOptionsAndBackwardsCompatibility(t *testing.T) {
 	}
 
 	optsBody := `{"id":"j2","title":"架构师","description":"负责高并发架构","options":{"tone":"concise","maxChars":80,"extraNote":"随时到岗","variants":3}}`
-	optsReq := httptest.NewRequest(http.MethodPost, "/api/greeting", bytes.NewBufferString(optsBody))
+	optsReq := newReq(http.MethodPost, "/api/greeting", bytes.NewBufferString(optsBody))
 	optsReq.Header.Set("Content-Type", "application/json")
 	optsRec := httptest.NewRecorder()
 	handler.ServeHTTP(optsRec, optsReq)
@@ -376,7 +410,7 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 	themeCalls := 0
 	handler := newTestServer(t, func(string) { themeCalls++ })
 
-	getReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	getReq := newReq(http.MethodGet, "/api/settings", nil)
 	getRec := httptest.NewRecorder()
 	handler.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
@@ -393,7 +427,7 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 		t.Fatalf("unexpected default settings response: %+v", got)
 	}
 
-	emptyReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
+	emptyReq := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{}`))
 	emptyReq.Header.Set("Content-Type", "application/json")
 	emptyRec := httptest.NewRecorder()
 	handler.ServeHTTP(emptyRec, emptyReq)
@@ -402,7 +436,7 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 	}
 
 	filterBody := `{"filterRules":{"enabled":true,"excludeCompanies":["某外包公司"],"excludeKeywords":[],"minSalaryK":20,"hideInactiveHR":true,"dimViewed":false,"autoHideFlagged":true}}`
-	postReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(filterBody))
+	postReq := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(filterBody))
 	postReq.Header.Set("Content-Type", "application/json")
 	postRec := httptest.NewRecorder()
 	handler.ServeHTTP(postRec, postReq)
@@ -413,7 +447,7 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 		t.Errorf("theme callback should not fire when only updating filterRules, got %d", themeCalls)
 	}
 
-	themeReq := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
+	themeReq := newReq(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"theme":"light"}`))
 	themeReq.Header.Set("Content-Type", "application/json")
 	themeRec := httptest.NewRecorder()
 	handler.ServeHTTP(themeRec, themeReq)
@@ -424,7 +458,7 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 		t.Errorf("theme callback count=%d, want 1", themeCalls)
 	}
 
-	verifyReq := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	verifyReq := newReq(http.MethodGet, "/api/settings", nil)
 	verifyRec := httptest.NewRecorder()
 	handler.ServeHTTP(verifyRec, verifyReq)
 	if err := json.Unmarshal(verifyRec.Body.Bytes(), &got); err != nil {

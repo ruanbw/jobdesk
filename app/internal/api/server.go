@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -378,9 +379,33 @@ func isExtensionOrigin(origin string) bool {
 	return strings.HasPrefix(origin, "chrome-extension://") || strings.HasPrefix(origin, "moz-extension://")
 }
 
-// guard：本机接口不需要 token，但拒绝一切非浏览器扩展的 Origin（含同主机网页、null、file://），并要求 JSON 请求体
+// isLoopbackHost 判断 Host 头是否指向本机（允许带端口与 IPv6 字面量）。
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// guard：本机接口不需要 token，但只接受浏览器扩展的 Origin，且 Host 必须指向本机。
+//
+// 只校验 Origin 不够：攻击者把自己域名 rebind 到 127.0.0.1 后，浏览器视其为同源请求、
+// 根本不发 Origin，于是 GET /api/resume 能直接读走姓名/手机/邮箱。要求 Host 是回环地址
+// 就能拦住这类请求（此时 Host 头是攻击者域名）。
 func (s *Server) guard() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if !isLoopbackHost(c.Request.Host) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "host not allowed"})
+			return
+		}
 		origin := c.GetHeader("Origin")
 		if origin != "" && !isExtensionOrigin(origin) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin not allowed"})

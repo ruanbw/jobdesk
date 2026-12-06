@@ -170,6 +170,8 @@ export default function Chat({
   const skipNextHistoryRef = useRef<string | null>(null)
   const handledJobChatNonceRef = useRef<number | null>(null)
   const startingJobChatRef = useRef(false)
+  // 发送已开始（含新建会话的 window）就用它封住重入，state 要等 await 之后才置位
+  const sendingRef = useRef(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   activeIdRef.current = activeId
 
@@ -455,7 +457,10 @@ export default function Chat({
 
   const sendText = async (rawText: string) => {
     const text = rawText.trim()
-    if (!text || streaming) return
+    // streaming 是 state，NewSession() 之前还没置位；用 ref 立即封住重入，
+    // 否则连点 Enter 会建两个会话、并在两边各发一次
+    if (!text || streaming || sendingRef.current) return
+    sendingRef.current = true
     setDraft('')
     setError('')
 
@@ -470,6 +475,7 @@ export default function Chat({
         setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
         await applyPendingModel(targetId)
       } catch (err) {
+        sendingRef.current = false
         setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
         return
       }
@@ -483,6 +489,9 @@ export default function Chat({
     } catch (err) {
       setStreaming(false)
       setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      // 发送请求已返回；后续回复走事件流，因此这里就允许下一次发送
+      sendingRef.current = false
     }
   }
 

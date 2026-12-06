@@ -601,7 +601,7 @@ export default function JobsView({
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {current ? (
-            <article className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-9 pb-14 pt-4">
+            <article className="flex w-full flex-col gap-6 px-9 pb-14 pt-4">
               <header className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-3">
                   <h2 className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-body">

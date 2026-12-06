@@ -634,7 +634,7 @@ export default function Chat({
           }}
           className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
         >
-          <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
+          <div className="flex w-full flex-col gap-5">
             {messages.length === 0 && !streaming && (
               <div className="flex flex-col items-center justify-center pt-16 pb-8">
                 <EmptyState
@@ -716,7 +716,7 @@ export default function Chat({
         </div>
 
         {error && (
-          <div className="mx-auto w-full max-w-[720px] px-6 pb-2">
+          <div className="w-full px-6 pb-2">
             <Notice>{error}</Notice>
           </div>
         )}
@@ -724,7 +724,7 @@ export default function Chat({
         {/* 输入区：始终可直接输入，首次发送自动新建会话 */}
         <div className="shrink-0 px-6 pb-5 pt-2">
           {contextSummary && (
-            <div className="mx-auto mb-2 flex w-full max-w-[720px] items-center justify-between gap-2 px-1">
+            <div className="mb-2 flex w-full items-center justify-between gap-2 px-1">
               <div
                 title="简历与最近浏览的岗位会作为上下文提供给助手"
                 className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[12px] text-muted"
@@ -761,7 +761,7 @@ export default function Chat({
               </div>
             </div>
           )}
-          <div className="mx-auto flex w-full max-w-[720px] flex-col rounded-2xl bg-surface p-2.5 shadow-[var(--shadow-xs)] ring-1 ring-sheet-ring transition-all duration-150 focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/35">
+          <div className="flex w-full flex-col rounded-2xl bg-surface p-2.5 shadow-[var(--shadow-xs)] ring-1 ring-sheet-ring transition-all duration-150 focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/35">
             <textarea
               ref={textareaRef}
               value={draft}

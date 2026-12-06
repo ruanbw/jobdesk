@@ -118,7 +118,7 @@ export function SettingRow({
   className?: string
 }) {
   return (
-    <div className={cn('flex items-center justify-between gap-4 px-4 py-3.5', className)}>
+    <div className={cn('flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3.5', className)}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-[14px] font-medium text-body">{title}</span>
         {description && <span className="text-[13px] leading-snug text-muted">{description}</span>}
@@ -195,7 +195,7 @@ export function SegmentedControl<T extends string>({
             aria-checked={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'flex-1 rounded-lg px-3 py-1.5 text-[13px] transition-all duration-150',
+              'flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] transition-all duration-150',
               active
                 ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
                 : 'text-muted hover:text-body',
@@ -308,7 +308,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex min-w-[20px] items-center justify-center rounded-full px-2 py-0.5 text-[12px] font-medium leading-4 tabular-nums',
+        'inline-flex min-w-[20px] items-center justify-center whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium leading-4 tabular-nums',
         styles,
         className,
       )}

@@ -200,7 +200,7 @@ export default function Models() {
 
       {status && <Notice kind={status.error ? 'error' : 'ok'}>{status.text}</Notice>}
 
-      {draft ? (
+      {draft && (
         <Card className="gap-4 p-5">
           <div className="flex items-center justify-between pb-1">
             <h3 className="text-[15px] font-semibold text-body">{draft.id ? '编辑平台配置' : '新增模型平台'}</h3>
@@ -309,7 +309,9 @@ export default function Models() {
             </Button>
           </div>
         </Card>
-      ) : providers.length === 0 ? (
+      )}
+
+      {!draft && providers.length === 0 && (
         <div className="rounded-2xl bg-surface">
           <EmptyState
             icon={<IconCpu size={20} />}
@@ -330,7 +332,9 @@ export default function Models() {
             配置 OpenAI 兼容、Anthropic 或 Gemini 平台后，即可在聊天和扩展打招呼语中使用 AI 能力。
           </EmptyState>
         </div>
-      ) : (
+      )}
+
+      {!draft && providers.length > 0 && (
         <ul className="flex flex-col gap-2.5">
           {providers.map((provider) => (
             <li key={provider.id}>

@@ -89,7 +89,7 @@ export default function Settings({
       <div className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
         <div className="h-[24px] shrink-0 [--wails-draggable:drag]" />
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[660px] flex-col gap-6 px-9 pb-14 pt-3">
+          <div className="flex w-full flex-col gap-6 px-9 pb-14 pt-3">
             {section === 'appearance' && <Appearance />}
             {section === 'greet' && <GreetSettings />}
             {section === 'filter' && <FilterSettings />}

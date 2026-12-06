@@ -133,6 +133,8 @@ export default function JobBoard({
           return (
             <div
               key={column.label}
+              role="group"
+              aria-label={column.label}
               onDragOver={(event) => {
                 event.preventDefault()
                 setDragOver(column.stage)
@@ -146,7 +148,7 @@ export default function JobBoard({
                 if (job) void moveJob(job, column.stage)
               }}
               className={cn(
-                'flex w-[228px] shrink-0 flex-col gap-2 rounded-2xl p-2 transition-colors duration-150',
+                'flex min-w-[220px] flex-1 flex-col gap-2 rounded-2xl p-2 transition-colors duration-150',
                 active ? 'bg-accent-soft/70 ring-1 ring-accent/35' : 'bg-surface/70',
               )}
             >
@@ -225,6 +227,8 @@ export default function JobBoard({
 
         {/* 未进入流程的岗位：也接受拖放，否则一旦进了流程就再也拖不回来 */}
         <div
+          role="group"
+          aria-label="未进入流程"
           onDragOver={(event) => {
             event.preventDefault()
             setDragOver('untracked')
@@ -238,7 +242,7 @@ export default function JobBoard({
             if (job) void moveJob(job, '')
           }}
           className={cn(
-            'flex w-[228px] shrink-0 flex-col gap-2 rounded-2xl p-2 transition-colors duration-150',
+            'flex min-w-[220px] flex-1 flex-col gap-2 rounded-2xl p-2 transition-colors duration-150',
             dragOver === 'untracked' ? 'bg-accent-soft/70 ring-1 ring-accent/35' : 'bg-surface/50',
           )}
         >

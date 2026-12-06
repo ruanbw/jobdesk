@@ -136,13 +136,13 @@ export default function Appearance() {
         description="统一控制桌面端与浏览器扩展的配色主题与视觉风格。"
       />
 
-      <section className="flex flex-col gap-3">
+      <section className="@container flex flex-col gap-3">
         <div className="flex flex-col gap-0.5 px-1">
           <h3 className="text-[13px] font-semibold text-body2">主题模式</h3>
           <p className="text-[13px] text-muted">支持浅色、深色以及跟随操作系统外观自动切换。</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="主题模式">
+        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3" role="radiogroup" aria-label="主题模式">
           {OPTIONS.map((option) => {
             const active = currentTheme === option.value
             return (

@@ -1267,7 +1267,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
               支持直接导入本地 PDF / Markdown 附件简历，或在浏览器打开 BOSS 直聘「在线简历」页点击扩展「同步简历」，用于生成打招呼语和 AI 对话。
             </EmptyState>
           ) : compareMode && baseResume && targetResume ? (
-            <div className="mx-auto flex w-full max-w-[820px] flex-col gap-5 px-8 pb-14 pt-5">
+            <div className="flex w-full flex-col gap-5 px-8 pb-14 pt-5">
               {/* 基本信息差异 */}
               {metaChanges.length > 0 && (
                 <section className="flex flex-col gap-2">
@@ -1364,7 +1364,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
               )}
             </div>
           ) : current ? (
-            <div className="mx-auto flex w-full max-w-[740px] flex-col gap-6 px-9 pb-14 pt-4">
+            <div className="flex w-full flex-col gap-6 px-9 pb-14 pt-4">
               <header className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-body">

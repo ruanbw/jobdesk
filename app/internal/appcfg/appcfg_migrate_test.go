@@ -65,8 +65,8 @@ func TestWriteModelsWritesUsableProviderAndDedupes(t *testing.T) {
 	}
 	var cfg struct {
 		Providers map[string]struct {
-			API    string `json:"api"`
-			APIKey string `json:"apiKey"`
+			API     string `json:"api"`
+			APIKey  string `json:"apiKey"`
 			Options struct {
 				APIKey string `json:"apiKey"`
 			} `json:"options"`

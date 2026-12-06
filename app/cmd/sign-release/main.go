@@ -35,6 +35,9 @@ func main() {
 	notes := flag.String("notes", "", "更新说明")
 	baseURL := flag.String("base-url", "", "产物下载地址前缀")
 	out := flag.String("out", "latest.json", "清单输出路径")
+	runtimeVersion := flag.String("runtime-version", "", "内置运行时标识（bun+pi），可选")
+	var mirrors stringList
+	flag.Var(&mirrors, "mirror", "下载镜像前缀（如 https://ghfast.top/），可重复；镜像只搬字节，可信性靠 digest/签名")
 	flag.Parse()
 
 	if *genkey != "" {
@@ -46,7 +49,7 @@ func main() {
 	}
 
 	if *keyPath == "" || *version == "" || flag.NArg() == 0 {
-		fmt.Fprintln(os.Stderr, "用法: sign-release -key <pem> -version <ver> [-base-url URL] [-notes 文本] -out latest.json platform/arch/file...")
+		fmt.Fprintln(os.Stderr, "用法: sign-release -key <pem> -version <ver> [-base-url URL] [-notes 文本] [-runtime-version 文本] [-mirror 前缀]... -out latest.json platform/arch/file...")
 		os.Exit(2)
 	}
 
@@ -66,7 +69,13 @@ func main() {
 		artifacts = append(artifacts, update.Artifact{Platform: parts[0], Arch: parts[1], File: parts[2]})
 	}
 
-	manifest, err := update.BuildManifest(*version, *notes, *baseURL, artifacts, key)
+	manifest, err := update.BuildManifest(update.ManifestOptions{
+		Version:        *version,
+		Notes:          *notes,
+		BaseURL:        *baseURL,
+		RuntimeVersion: *runtimeVersion,
+		Mirrors:        mirrors,
+	}, artifacts, key)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "生成清单失败:", err)
 		os.Exit(1)
@@ -78,8 +87,21 @@ func main() {
 	fmt.Printf("已写入 %s（%d 个产物）\n", *out, len(artifacts))
 }
 
-func generateKeypair(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+// stringList 是可重复的字符串 flag（-mirror a -mirror b）。
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+func (s *stringList) Set(v string) error {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return fmt.Errorf("镜像前缀不能为空")
+	}
+	*s = append(*s, v)
+	return nil
+}
+
+func generateKeypair(dir string) error {	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

@@ -21,6 +21,7 @@ import (
 	"github.com/pkg/browser"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/updater"
 
 	"jobdesk/internal/api"
 	"jobdesk/internal/appcfg"
@@ -28,6 +29,7 @@ import (
 	"jobdesk/internal/config"
 	"jobdesk/internal/greet"
 	"jobdesk/internal/llm"
+	"jobdesk/internal/piagent"
 	"jobdesk/internal/resume"
 	"jobdesk/internal/store"
 	"jobdesk/internal/update"
@@ -409,6 +411,17 @@ func (d *DataService) Connection() map[string]string {
 }
 
 func main() {
+	// 更新助手模式必须最先处理，其它活都不能先跑。
+	//
+	// Wails 的 updater 会以 WAILS_UPDATER_HELPER=1 重启本二进制，让它在父进程
+	// 退出后把下载好的新版本换到位（application.New 内部也会调一次，但那太晚）：
+	// 若在这里先跑 config.Load / store.Open+迁移 / 监听 4321 / 复制 121MB runtime，
+	// 更新瞬间就会多出一个也开库、也迁移、也抢端口的"第二个 JobDesk"。
+	// HandleHelperMode 在非助手模式下是空操作，正常启动不受影响。
+	if os.Getenv("WAILS_UPDATER_HELPER") == "1" {
+		updater.HandleHelperMode() // 完成替换/回滚/重启后会 os.Exit，不返回
+	}
+
 	cfg, err := config.Load(7382)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
@@ -464,7 +477,7 @@ func main() {
 		log.Printf("警告：准备运行时失败: %v", err)
 	}
 	runtime := runtimeDir(cfg.Dir, bundled)
-	if _, err := os.Stat(filepath.Join(runtime, "bun")); err != nil {
+	if !hasRuntime(runtime) {
 		log.Printf("警告：找不到运行时（%s），聊天功能不可用", runtime)
 	} else {
 		log.Printf("运行时: %s", runtime)
@@ -601,17 +614,25 @@ func bundledRuntimeDir() string {
 		filepath.Join(base, "..", "runtime"),
 		filepath.Join(base, "..", "Resources", "runtime"),
 	} {
-		if _, err := os.Stat(filepath.Join(candidate, "bun")); err == nil {
+		if hasRuntime(candidate) {
 			return candidate
 		}
 	}
 	return filepath.Join(base, "runtime")
 }
 
+// hasRuntime 报告 dir 里有没有 bun 可执行文件。
+// 用 piagent.RuntimePaths 解析文件名：macOS/Linux 是 bun，Windows 是 bun.exe。
+func hasRuntime(dir string) bool {
+	bun, _ := piagent.RuntimePaths(dir)
+	info, err := os.Stat(bun)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
 // runtimeDir 运行时优先用 app data 里的副本（更新只替换 .app，不动这里）
 func runtimeDir(appData, bundled string) string {
 	installed := filepath.Join(appData, "runtime")
-	if _, err := os.Stat(filepath.Join(installed, "bun")); err == nil {
+	if hasRuntime(installed) {
 		return installed
 	}
 	return bundled
@@ -622,8 +643,10 @@ func runtimeDir(appData, bundled string) string {
 // 永远不生效（runtimeDir 总是优先返回 app data 里的旧副本）。
 func runtimeMarker(bundled string) string {
 	marker := version
-	if info, err := os.Stat(filepath.Join(bundled, "bun")); err == nil {
-		marker += fmt.Sprintf("|%d", info.Size())
+	if bun, _ := piagent.RuntimePaths(bundled); true {
+		if info, err := os.Stat(bun); err == nil {
+			marker += fmt.Sprintf("|%d", info.Size())
+		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(bundled, "pi", "package.json")); err == nil {
 		var pkg struct {
@@ -638,7 +661,7 @@ func runtimeMarker(bundled string) string {
 
 func ensureRuntime(appData, bundled string) error {
 	installed := filepath.Join(appData, "runtime")
-	if _, err := os.Stat(filepath.Join(bundled, "bun")); err != nil {
+	if !hasRuntime(bundled) {
 		return nil // 薄包里没有运行时，等更新流程补齐
 	}
 

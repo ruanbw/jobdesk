@@ -50,8 +50,11 @@ export default function UpdateCard() {
       Events.On('wails:updater:verifying', () => setStatus({ text: '正在校验签名…', kind: 'muted' })),
       Events.On('wails:updater:installing', () => setStatus({ text: '正在安装更新，应用即将重启…', kind: 'muted' })),
       Events.On('wails:updater:error', (payload: any) => {
+        const data = payload?.data ?? payload
         setBusy(false)
-        setStatus({ text: `更新失败：${payload?.data?.error ?? payload?.data ?? '未知错误'}`, kind: 'error' })
+        // Wails 的 ErrorInfo 字段是 stage/message（不是 error）；拿不到就把整个对象说给人看
+        const msg = data?.message ?? (typeof data === 'string' ? data : JSON.stringify(data ?? {}))
+        setStatus({ text: `更新失败：${msg || '未知错误'}`, kind: 'error' })
       }),
       Events.On(EVENTS.updateAvailable, (payload: any) => {
         const info = payload?.data ?? payload

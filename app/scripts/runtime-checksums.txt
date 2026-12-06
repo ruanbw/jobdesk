@@ -6,7 +6,11 @@
 #
 # 更新步骤：
 #   1. 改 fetch-runtime.sh 里的 BUN_VERSION
-#   2. ARCH=arm64 ./scripts/fetch-runtime.sh && ARCH=x86_64 ./scripts/fetch-runtime.sh
+#   2. ARCH=arm64 ./scripts/fetch-runtime.sh && ARCH=x86_64 ./scripts/fetch-runtime.sh \
+#      && OS=windows ARCH=x86_64 ./scripts/fetch-runtime.sh
 #   3. 用新二进制的 shasum -a 256 结果更新下面的行
 88f97645b270aef20f9f9442f1658461cab3e7128e658af4615144e3396f084a  bun-x86_64
 e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f  bun-arm64
+# bun-windows-x64 是 bun-windows-x64.zip 里的 bun.exe（Windows 只支持 amd64：
+# bun 1.4.5 没有 bun-windows-arm64.zip）
+e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1  bun-windows-x64.exe

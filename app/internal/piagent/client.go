@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -318,8 +319,20 @@ func (c *Client) Close() error {
 	}
 }
 
+// bunFileName 是运行时目录里 bun 可执行文件的名字。
+// Windows 上必须是 bun.exe：CreateProcess 不会像 shell 那样补扩展名。
+// 用运行时判断而不是 build tag：这个包被 main 和 chat 共用到，
+// 值只有一个，没必要分成两个文件。
+var bunFileName = func() string {
+	if runtime.GOOS == "windows" {
+		return "bun.exe"
+	}
+	return "bun"
+}()
+
+// RuntimePaths 返回运行时目录里的 bun 可执行文件与 pi 入口。
 func RuntimePaths(base string) (bun string, entry string) {
-	return filepath.Join(base, "bun"), filepath.Join(base, "pi", "dist", "bundle", "cli.js")
+	return filepath.Join(base, bunFileName), filepath.Join(base, "pi", "dist", "bundle", "cli.js")
 }
 
 func EnsureAgentDir(dir string) error {

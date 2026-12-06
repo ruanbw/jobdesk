@@ -154,6 +154,10 @@ type manifestArtifact struct {
 	Digest        string `json:"digest"`
 	SignatureAlgo string `json:"signatureAlgo"`
 	Signature     string `json:"signature"`
+	// Mirrors 是下载镜像前缀（如 https://ghfast.top/），拼在 url 前面；
+	// 镜像只负责搬运字节，可信性仍来自 digest/signature，所以镜像列表
+	// 可以随手加。Wails 的 endpoint provider 会忽略这个字段。
+	Mirrors []string `json:"mirrors,omitempty"`
 }
 
 type manifest struct {
@@ -161,20 +165,35 @@ type manifest struct {
 	Version       string             `json:"version"`
 	Notes         string             `json:"notes,omitempty"`
 	PublishedAt   string             `json:"publishedAt"`
-	Artifacts     []manifestArtifact `json:"artifacts"`
+	// RuntimeVersion 标识这次发布附带的内置运行时（bun + pi）。
+	// 客户端用它判断自己 app data 里的运行时副本要不要换：
+	// 薄包（thin）不含 runtime，所以只有 "本次需要升运行时" 时才该去下 full 包。
+	// 目前客户端不消费这个字段（M2），但先落到清单里，避免两端口径不一致。
+	RuntimeVersion string             `json:"runtimeVersion,omitempty"`
+	Artifacts      []manifestArtifact `json:"artifacts"`
+}
+
+// ManifestOptions 是 BuildManifest 的元信息。
+type ManifestOptions struct {
+	Version        string
+	Notes          string
+	BaseURL        string   // 产物下载地址前缀（GitHub Release 地址）
+	RuntimeVersion string   // 可选，见 manifest.RuntimeVersion
+	Mirrors        []string // 可选，下载镜像前缀，写进每个产物
 }
 
 // 与 Wails updater 的 ed25519 校验约定一致（签名对象是 digest，不是整文件）。
-func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed25519.PrivateKey) ([]byte, error) {
+func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.PrivateKey) ([]byte, error) {
 	if len(artifacts) == 0 {
 		return nil, fmt.Errorf("没有产物")
 	}
 
 	out := manifest{
-		SchemaVersion: 1,
-		Version:       version,
-		Notes:         notes,
-		PublishedAt:   time.Now().UTC().Format(time.RFC3339),
+		SchemaVersion:  1,
+		Version:        opts.Version,
+		Notes:          opts.Notes,
+		PublishedAt:    time.Now().UTC().Format(time.RFC3339),
+		RuntimeVersion: opts.RuntimeVersion,
 	}
 
 	for _, artifact := range artifacts {
@@ -187,8 +206,8 @@ func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed2
 		if url == "" {
 			url = filepath.Base(artifact.File)
 		}
-		if baseURL != "" {
-			url = strings.TrimRight(baseURL, "/") + "/" + strings.TrimLeft(url, "/")
+		if opts.BaseURL != "" {
+			url = strings.TrimRight(opts.BaseURL, "/") + "/" + strings.TrimLeft(url, "/")
 		}
 
 		out.Artifacts = append(out.Artifacts, manifestArtifact{
@@ -202,6 +221,7 @@ func BuildManifest(version, notes, baseURL string, artifacts []Artifact, key ed2
 			Digest:        base64.StdEncoding.EncodeToString(digest[:]),
 			SignatureAlgo: "ed25519",
 			Signature:     base64.StdEncoding.EncodeToString(ed25519.Sign(key, digest[:])),
+			Mirrors:       opts.Mirrors,
 		})
 	}
 

@@ -60,3 +60,29 @@ jobs:
       # 根包的 //go:embed all:frontend/dist 在 production tag 下才生效，
       # 这里的测试构建不需要先跑前端，干净 clone 就能过。
       - run: go test -race ./...
+
+  windows:
+    name: 桌面端 · Windows 构建
+    # Windows 是自己要发的平台，不能只靠 macOS 上的 vet 担保：
+    # 历史上 renameio/google 在 windows 上是空的（//go:build !windows），
+    # 整仓在 Windows 目标下根本编不过，而 macOS 的测试全都绿。
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache: true
+          cache-dependency-path: app/go.sum
+
+      - run: go vet ./...
+
+      # 不带 production tag 就没有 //go:embed all:frontend/dist 的要求，
+      # 干净 clone 直接能编；这里只验证“Windows 目标能编译”。
+      - run: go build ./...
+
+      - run: go test ./...

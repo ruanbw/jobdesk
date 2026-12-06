@@ -27,8 +27,15 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw, err := BuildManifest("0.2.0", "测试", "https://example.test/download", []Artifact{
+	raw, err := BuildManifest(ManifestOptions{
+		Version:        "0.2.0",
+		Notes:          "测试",
+		BaseURL:        "https://example.test/download",
+		RuntimeVersion: "bun1.4.5+pi1.8.0",
+		Mirrors:        []string{"https://ghfast.top/"},
+	}, []Artifact{
 		{Platform: "darwin", Arch: "amd64", File: artifact},
+		{Platform: "windows", Arch: "amd64", File: artifact},
 	}, priv)
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -38,8 +45,11 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Version != "0.2.0" || len(parsed.Artifacts) != 1 {
+	if parsed.Version != "0.2.0" || len(parsed.Artifacts) != 2 {
 		t.Fatalf("清单结构不对: %+v", parsed)
+	}
+	if parsed.RuntimeVersion != "bun1.4.5+pi1.8.0" {
+		t.Errorf("runtimeVersion = %q", parsed.RuntimeVersion)
 	}
 
 	art := parsed.Artifacts[0]
@@ -48,6 +58,12 @@ func TestBuildManifestSignsDigest(t *testing.T) {
 	}
 	if art.Size != int64(len(payload)) {
 		t.Errorf("size = %d", art.Size)
+	}
+	if len(art.Mirrors) != 1 || art.Mirrors[0] != "https://ghfast.top/" {
+		t.Errorf("mirrors = %v", art.Mirrors)
+	}
+	if parsed.Artifacts[1].Platform != "windows" {
+		t.Errorf("Windows 产物没进清单: %+v", parsed.Artifacts[1])
 	}
 
 	digest, err := base64.StdEncoding.DecodeString(art.Digest)
@@ -84,7 +100,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 	if err := os.WriteFile(artifact, []byte("payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	manifestJSON, err := BuildManifest("0.2.0", "修复若干问题", "", []Artifact{
+	manifestJSON, err := BuildManifest(ManifestOptions{Version: "0.2.0", Notes: "修复若干问题"}, []Artifact{
 		{Platform: "darwin", Arch: "amd64", File: artifact},
 		{Platform: "darwin", Arch: "arm64", File: artifact},
 	}, priv)

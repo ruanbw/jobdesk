@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/renameio/v2"
+	"jobdesk/internal/atomicfile"
 	"github.com/google/uuid"
 	"github.com/pkg/browser"
 	"golang.org/x/sync/singleflight"
@@ -499,7 +499,7 @@ func (s *Service) SaveMCP(text string) error {
 	if err := os.MkdirAll(s.agentDir(), 0o755); err != nil {
 		return err
 	}
-	return renameio.WriteFile(s.mcpPath(), []byte(text), 0o600)
+	return atomicfile.WriteFile(s.mcpPath(), []byte(text), 0o600)
 }
 
 func (s *Service) OpenDir(path string) error {

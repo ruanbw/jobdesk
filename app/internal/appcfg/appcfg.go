@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/renameio/v2"
+	"jobdesk/internal/atomicfile"
 	"github.com/google/uuid"
 
 	"jobdesk/internal/store"
@@ -459,12 +459,14 @@ func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	_ = p.saveLocked(list)
 }
 
-// writeFileAtomic 使用 google/renameio 原子写文件，避免并发读写或崩溃留下半截 JSON。
+// writeFileAtomic 原子写文件（同目录临时文件 + fsync + rename），
+// 避免并发读写或崩溃留下半截 JSON。用 internal/atomicfile 而非 google/renameio：
+// 后者带 `//go:build !windows`，Windows 目标编译不过。
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return renameio.WriteFile(path, data, perm)
+	return atomicfile.WriteFile(path, data, perm)
 }
 
 func apiKeyOrPlaceholder(key string) string {

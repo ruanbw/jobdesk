@@ -1,0 +1,142 @@
+# 发版手册（macOS + Windows）
+
+> 这份文档只讲**打包、签名清单、发布**，以及更新链路里已经固定下来的约定。
+> 更新机制的取舍与后续计划见最后一节「已知限制」。
+
+## 1. 支持矩阵
+
+| 平台 | 架构 | 产物 | 更新包（thin） | 首装包（full） |
+| --- | --- | --- | --- | --- |
+| macOS 12+ | Apple Silicon | `jobdesk_<v>_darwin_arm64.zip` | 只含 `JobDesk.app` | `.app` + 内置 runtime |
+| macOS 12+ | Intel | `jobdesk_<v>_darwin_x86_64.zip` | 同上 | 同上 |
+| Windows 10+ | amd64 | `jobdesk_<v>_windows_amd64.zip` | 只含 `JobDesk.exe` | `JobDesk.exe` + `runtime/` |
+
+- **Windows arm64 暂不支持**：内置的 bun 1.4.5 没有 `bun-windows-arm64.zip`。
+  `fetch-runtime.sh` 遇到 `OS=windows ARCH=arm64` 会直接失败，而不是打一个跑不起来的包。
+- macOS 不做 universal：runtime 里有一个 90 MB 级的 bun，每架构各一份，合并只会让包翻倍。
+
+## 2. 产物与更新链条的硬约束
+
+Wails updater（`app/internal/update` 包的就是它）在安装时：
+
+1. 把 zip 解压到目标同目录的临时目录；
+2. 取**唯一的顶层条目**当 payload；
+3. 备份现有 app → 换入 payload → 校验结构与 codesign → 启动新版本；
+   失败自动 `restoreFromBackup`，成功后删掉 `.bak`。
+
+因此：
+
+- **更新包（thin）只能有一个顶层条目**。macOS 是 `JobDesk.app/`，Windows 是 `JobDesk.exe`。
+  多一个 `runtime/` 就成了非法 payload——`release.sh` 因此让 full 包只用于首装。
+- thin 包里没有 runtime，所以**运行时的升级必须靠 full 包**（见 §4）。
+- 更新包的内容就是"整个 App"，不是补丁：macOS 的 codesign 是对整包封签的，改一个字节都要重签。
+
+## 3. 一次发布（本地，macOS 机器上跑）
+
+```sh
+cd app
+# 1) 版本号 + 更新说明
+export VERSION=0.2.0
+export NOTES='- 修复简历解析
+- 支持 Windows'
+
+# 2) 私钥（一次性生成，之后放 CI secret）
+go run ./cmd/sign-release -genkey dist/keys   # 产出 dist/keys/signing.key / signing.pub
+
+# 3) 可选的下载镜像（国内用户；只搬字节，可信性仍来自 digest + 签名）
+export MIRRORS="https://ghfast.top/ https://gh-proxy.com/"
+
+# 4) 出全部产物 + 签名清单
+SIGNING_KEY=dist/keys/signing.key ./scripts/release.sh
+
+# 5) 发布 + 同步更新源
+gh release create "v$VERSION" dist/release/*.zip dist/release/latest.json dist/release/checksums.txt --notes "$NOTES"
+git add updates/latest.json && git commit -m "release v$VERSION" && git push
+```
+
+`release.sh` 依次做：
+
+| 步骤 | 说明 |
+| --- | --- |
+| `build-app.sh`（每架构） | Go 二进制 + 前端 + 内置 runtime，组装 `JobDesk.app`，ad-hoc 签名并校验 |
+| full zip | `ditto --norsrc`（不加 `--norsrc` 会带 AppleDouble 条目，解封签名） |
+| thin zip | `THIN=1` 重新构建一遍，确保签名覆盖最终内容 |
+| `build-win.sh` | 交叉编译 `JobDesk.exe`（`-H windowsgui`）+ `runtime/`，`wails3 generate syso` 注入图标与版本信息 |
+| Windows zip | full = `JobDesk.exe` + `runtime/`；thin = 只有 `JobDesk.exe` |
+| `sign-release` | 每个产物算 sha256、用 ed25519 签 digest，写 `latest.json` |
+| 同步 | 把 `latest.json` 拷到仓库的 `updates/` 目录（feed 读这里） |
+
+只想验一条链路时：
+
+```sh
+PLATFORMS=windows ./scripts/release.sh          # 只出 Windows
+ARCHS=arm64      ./scripts/release.sh           # 只出 Apple Silicon
+VERSION=0.0.0-smoke ./scripts/build-win.sh      # 不签名、只验证能打包
+```
+
+## 4. 运行时版本（bun + pi）
+
+- `runtime/pi` 是平台无关的 JS 包，`runtime/bun*` 每平台、每架构各一份。
+- 首次启动时 `ensureRuntime` 把内置 runtime 复制到 `~/.jobdesk/runtime`，
+  用 `.ready` 里的标记判断是否需要刷新；标记 = `版本|bun 大小|pi 版本`。
+- thin 更新包不含 runtime，所以**只要 bun/pi 变了，就必须把它随一个 full 包发出去**，
+  并且版本号要往前走——老用户这次拿到的是 thin，runtime 不会变。
+- 清单里的 `runtimeVersion`（`bun1.4.5+pi1.8.0`）就是给客户端做这个判断用的字段。
+  目前客户端还不消费它（见 §6），发布时已经写入，避免以后改口径。
+
+## 5. 更新清单（`updates/latest.json`）
+
+```json
+{
+  "schemaVersion": 1,
+  "version": "0.2.0",
+  "notes": "…",
+  "publishedAt": "2026-12-07T02:00:00Z",
+  "runtimeVersion": "bun1.4.5+pi1.8.0",
+  "artifacts": [
+    {
+      "url": "https://github.com/ruanbw/jobdesk/releases/download/v0.2.0/jobdesk_0.2.0_windows_amd64.zip",
+      "filename": "jobdesk_0.2.0_windows_amd64.zip",
+      "filetype": "zip",
+      "size": 74372608,
+      "platform": "windows",
+      "arch": "amd64",
+      "digestAlgo": "sha256",
+      "digest": "…",
+      "signatureAlgo": "ed25519",
+      "signature": "…",
+      "mirrors": ["https://ghfast.top/"]
+    }
+  ]
+}
+```
+
+- 客户端按 `platform` + `arch` 选条目；`arch` 用 Go 的 `GOARCH`（`amd64`/`arm64`）。
+- 签名对象是 **sha256 digest**，不是整个文件；公钥在构建时通过
+  `-X main.updatePublicKey=` 注入，缺公钥的构建会**拒绝安装**（`UpdateAPI.Install`）。
+- `mirrors` 是前缀（拼在 `url` 前）。镜像不可信也没关系：digest 与签名都来自清单本身。
+  （客户端 M2 才使用这个字段。）
+
+## 6. 已知限制（按优先级）
+
+1. **macOS 是 ad-hoc 签名、未公证**：用户首次安装要「右键 → 打开」或在隐私设置里放行；
+   换 Developer ID 之后，updater 仍能平滑接受新签名的包（它不校验团队 ID）。
+2. **Windows 未做代码签名**：SmartScreen 会警告；企业机器上的 Smart App Control
+   可能直接拒绝运行（表现为"装完打不开"）。
+3. **更新后崩溃无回滚**：updater 只在换包当下验证"新版本能启动"，成功即删备份。
+   新版能启动但随后崩溃（例如数据库迁移 bug）需要人工装回旧版。
+4. **没有失败记忆与节流**：同一台机器会每轮重下装不上的包；`AutoDownload` 每次都整包下载。
+5. **重启不等待空闲**：`AutoDownload` 打开时，下载完立刻重启，会切断正在流式输出的对话。
+6. **feed 与产物都在 GitHub**：`raw.githubusercontent.com` 在部分网络下不可达；
+   `mirrors` 字段已预留，客户端尚未实现降级。
+7. **helper 模式的启动成本**：`main()` 首行已处理（`WAILS_UPDATER_HELPER`），
+   但更新助手仍然是"再跑一遍同一个二进制"，启动越重、替换越慢。
+
+## 7. 回滚手册（人工）
+
+- macOS：`/Applications/JobDesk.app` 换回旧版 zip 里的 `.app` 即可；
+  更新期间的备份是 `JobDesk.app.bak`（换包成功后会被删）。
+- Windows：`%LOCALAPPDATA%\Programs\JobDesk\JobDesk.exe`（或你放 exe 的目录）换回旧 exe；
+  updater 失败留下的 `JobDesk.exe.old.<时间戳>` 就是上一版，可以直接改名回来。
+- 数据：`~/.jobdesk`（macOS/Linux）与 `%USERPROFILE%\.jobdesk`（Windows）里的 SQLite
+  **可能已经被新版本迁移过**。回滚前先复制一份 `jobdesk.db`。

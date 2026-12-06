@@ -51,3 +51,6 @@ app/sign-release
 .taste-skill
 .impeccable/decision-surface.json
 .impeccable/surface-product.md
+
+# build-win.sh 生成的 Windows 资源文件（wails3 generate syso，trap 清理，防手滑提交）
+app/rsrc_windows_*.syso

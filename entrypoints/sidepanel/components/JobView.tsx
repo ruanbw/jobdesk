@@ -11,6 +11,7 @@ import {
 } from '@/lib/api.ts'
 import type { JobInfo } from '@/lib/boss/messages.ts'
 import { jobId } from '@/lib/boss/url.ts'
+import { describeFetchError } from '@/lib/errors.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
 
@@ -48,9 +49,11 @@ interface Props {
   onRefresh: () => void
   onGenerated?: () => void
   modelReady: boolean
+  /** 桌面端连不上：与「模型没配好」是两回事，提示文案必须分开 */
+  modelOffline: boolean
 }
 
-export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: Props) {
+export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, modelOffline }: Props) {
   const [copiedAll, setCopiedAll] = useState(false)
   const [copiedGreeting, setCopiedGreeting] = useState(false)
   const [greeting, setGreeting] = useState(() => savedJob?.lastGreeting?.trim() ?? '')
@@ -190,7 +193,8 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
       onGenerated?.()
     } catch (err) {
       if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      setError(describeFetchError(msg) || msg)
     } finally {
       if (mountedRef.current) setBusy(false)
     }
@@ -339,7 +343,13 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
             variant={greeting ? 'ghost' : 'primary'}
             onClick={() => void generate()}
             disabled={busy || !modelReady}
-            title={modelReady ? '' : '请先在桌面端「设置 → 模型提供商」添加平台并选择默认模型'}
+            title={
+              modelOffline
+                ? '桌面端未运行：启动 JobDesk 桌面端后即可生成'
+                : modelReady
+                  ? ''
+                  : '请先在桌面端「设置 → 模型提供商」添加平台并选择默认模型'
+            }
           >
             <IconSparkles size={13} />
             {busy ? '生成中…' : greeting ? '重新生成' : '生成'}
@@ -479,7 +489,9 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady }: P
           <Hint>
             {busy
               ? '正在结合你的简历与当前岗位要求生成打招呼语…'
-              : modelReady
+              : modelOffline
+                ? '桌面端未运行：启动 JobDesk 桌面端后即可生成打招呼语。'
+                : modelReady
                   ? '结合「我的」里的简历与当前岗位描述，生成一句真诚且有针对性的打招呼语。'
                   : '尚未配置可用模型：请先在桌面端「设置 → 模型提供商」中添加平台并选择默认模型。'}
           </Hint>

@@ -20,7 +20,7 @@ export default function App() {
   const { job, status, refresh } = useActiveJob()
   const { jobs, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs()
   const { resume, notice, syncing, offline: resumeOffline, sync } = useResume()
-  const { ready: modelReady } = useModelStatus()
+  const { ready: modelReady, offline: modelOffline } = useModelStatus()
   const { state: syncState, retrying, retry } = useSyncState()
   const [view, setView] = useState<View>('current')
 
@@ -39,6 +39,7 @@ export default function App() {
         onRefresh={() => void refresh()}
         onGenerated={() => void refreshJobs()}
         modelReady={modelReady}
+        modelOffline={modelOffline}
       />
     ) : (
       <div className="flex flex-col items-start gap-3 rounded-xl border border-line bg-surface p-4 text-[14px] text-muted">

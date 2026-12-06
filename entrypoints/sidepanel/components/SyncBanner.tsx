@@ -1,4 +1,5 @@
 import type { SyncState } from '@/lib/boss/outbox.ts'
+import { describeFetchError } from '@/lib/errors.ts'
 
 import { Button } from '../ui'
 import { IconAlert, IconRefresh } from '../ui/icons.tsx'
@@ -9,14 +10,7 @@ interface Props {
   onRetry: () => void
 }
 
-const hint = (error?: string) => {
-  if (!error) return ''
-  if (/Failed to fetch|NetworkError|Load failed|ERR_/i.test(error)) {
-    return '连接不到桌面端：请确认 JobDesk 桌面端正在运行且端口配置一致。'
-  }
-  if (/\b403\b/.test(error)) return '请求来源被拒绝：请检查是否有其他页面在访问本机接口。'
-  return ''
-}
+const hint = (error?: string) => describeFetchError(error)
 
 export function SyncBanner({ state, retrying, onRetry }: Props) {
   if (!state || state.ok) return null

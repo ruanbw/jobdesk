@@ -21,7 +21,7 @@ export function isOfflineError(error?: string): boolean {
 export function describeFetchError(error?: string): string {
   switch (classifyFetchError(error)) {
     case 'offline':
-      return '连接不到桌面端：请确认 JobDesk 桌面端正在运行且端口配置一致。'
+      return '连接不到桌面端：请确认 JobDesk 桌面端正在运行。'
     case 'forbidden':
       return '请求来源被拒绝：请检查是否有其他页面在访问本机接口。'
     default:

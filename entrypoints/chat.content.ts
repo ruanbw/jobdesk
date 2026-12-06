@@ -1,3 +1,5 @@
+import { browser } from 'wxt/browser';
+import { defineContentScript } from 'wxt/utils/define-content-script';
 import type { ChatTurn, ReplyResult, ReplyScenario } from '@/lib/api.ts';
 import { extractJobInfo } from '@/lib/jobdesk/extract.ts';
 import type { JobInfo } from '@/lib/jobdesk/messages.ts';
@@ -244,11 +246,11 @@ function extractTurnText(item: HTMLElement): string {
     ) ?? item;
 
   const clone = textTarget.cloneNode(true) as HTMLElement;
-  clone
-    .querySelectorAll(
-      '[class*="status"], [class*="read"], [class*="time"], [class*="avatar"], [class*="figure"], button, svg, style, script',
-    )
-    .forEach((node) => node.remove());
+  for (const node of clone.querySelectorAll(
+    '[class*="status"], [class*="read"], [class*="time"], [class*="avatar"], [class*="figure"], button, svg, style, script',
+  )) {
+    node.remove();
+  }
 
   const text = cleanMessageText(clone.textContent ?? '');
   if (!text || PURE_TIME_RE.test(text) || SYSTEM_TEXT_RE.test(text)) return '';
@@ -869,7 +871,7 @@ function openReplyPopover(anchor: HTMLButtonElement) {
       return '生成超时（超过 120 秒）。可以换一个更快的模型，或点「重试」。';
     }
     if (/Failed to fetch|NetworkError|Load failed|ERR_|fetch failed/i.test(raw)) {
-      return '连接不到桌面端：请确认 JobDesk 桌面端正在运行且端口配置一致。';
+      return '连接不到桌面端：请确认 JobDesk 桌面端正在运行。';
     }
     if (/HTTP 5\d\d/.test(raw)) return '桌面端处理失败（上游模型异常），请稍后重试。';
     if (/HTTP 4\d\d/.test(raw)) return `请求被拒绝：${raw}`;
@@ -1138,18 +1140,18 @@ function ensureButton() {
         | undefined;
       if (result?.text) {
         const ok = insertText(result.text);
-        if (!ok) {
-          greetButton.textContent = '未找到输入框';
-          greetButton.title = '请先打开聊天输入框再试';
-        } else {
+        if (ok) {
           const low = result.assessment?.level === 'low';
           const violations = result.violations ?? [];
-          greetButton.textContent = violations.length ? '已填入（需检查）' : low ? '已填入（跨栈自荐）' : '已填入';
-          greetButton.title = violations.length
-            ? `内容里仍提到 ${violations.join('、')}，请手动改掉再发`
-            : low
-              ? `简历缺：${(result.assessment?.gaps ?? []).join('、')}`
-              : '';
+          greetButton.textContent = '已填入';
+          if (low) greetButton.textContent = '已填入（跨栈自荐）';
+          if (violations.length) greetButton.textContent = '已填入（需检查）';
+          greetButton.title = '';
+          if (low) greetButton.title = `简历缺：${(result.assessment?.gaps ?? []).join('、')}`;
+          if (violations.length) greetButton.title = `内容里仍提到 ${violations.join('、')}，请手动改掉再发`;
+        } else {
+          greetButton.textContent = '未找到输入框';
+          greetButton.title = '请先打开聊天输入框再试';
         }
       } else {
         const reason = result?.error ?? '没有返回内容';

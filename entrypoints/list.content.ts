@@ -228,7 +228,7 @@ export default defineContentScript({
           }
           scanAllCards();
           if (manual) {
-            showTip(state.online ? '规则与浏览记录已刷新' : '桌面端离线，已使用本地缓存规则');
+            showTip(state.online ? '规则与浏览记录已刷新' : '桌面端未连接，已使用上次的规则');
           }
           return;
         }
@@ -250,7 +250,7 @@ export default defineContentScript({
       }
       scanAllCards();
       if (manual) {
-        showTip('已使用本地缓存规则');
+        showTip('已使用上次的规则');
       }
     }
 
@@ -892,7 +892,7 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
     } else if (!state.online) {
       const offline = document.createElement('span');
       offline.className = 'tag-muted';
-      offline.textContent = '离线缓存';
+      offline.textContent = '离线';
       titleWrap.appendChild(offline);
     }
 

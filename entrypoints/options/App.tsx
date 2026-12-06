@@ -311,7 +311,7 @@ export default function App() {
       const { rules, synced } = await saveFilterRules(defaults)
       setFilterRules(rules)
       setFilterStatus({
-        text: synced ? '已恢复默认排雷规则并同步至桌面端' : '已恢复默认排雷规则（保存在本地缓存）',
+        text: synced ? '已恢复默认排雷规则并同步至桌面端' : '已恢复默认排雷规则，桌面端连上后会同步',
         kind: synced ? 'ok' : 'muted',
       })
     } finally {
@@ -336,15 +336,14 @@ export default function App() {
           <p className="text-[13px] text-muted">支持浅色、深色与跟随系统，切换后与桌面端共用同一设置。</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="主题模式">
+        <div className="grid grid-cols-3 gap-3" role="group" aria-label="主题模式">
           {THEME_OPTIONS.map((option) => {
             const active = theme === option.value
             return (
               <button
                 key={option.value}
                 type="button"
-                role="radio"
-                aria-checked={active}
+                aria-pressed={active}
                 onClick={() => void onPickTheme(option.value)}
                 className={cn(
                   'flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-all duration-150',
@@ -509,19 +508,19 @@ export default function App() {
         <div className="flex flex-col gap-0.5 px-0.5">
           <h2 className="text-[13px] font-semibold text-body2">本机桌面端连接</h2>
           <p className="text-[13px] text-muted">
-            扩展不将岗位和简历留在浏览器里，统一通过本机接口写入 JobDesk 桌面端的 SQLite 数据库。
+            岗位与简历只保存在这台电脑上，由桌面端统一管理。
           </p>
         </div>
 
         <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-4">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[13px] font-medium text-body2">本机 API 地址</span>
+            <span className="text-[13px] font-medium text-body2">桌面端地址</span>
             <input
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
               placeholder={DEFAULT_BASE_URL}
             />
-            <span className="text-[12px] text-muted">默认端口为 7382，通常无需修改。</span>
+            <span className="text-[12px] text-muted">默认地址即可，通常无需修改。</span>
           </label>
 
           <div className="flex items-center gap-2.5">

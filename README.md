@@ -24,9 +24,24 @@ pnpm icons
 cd app && wails3 dev
 cd app && go test ./...
 
-# 桌面端：打包 .app
-cd app && ./scripts/build-app.sh
+# 桌面端：打包 .app（macOS，ARCH=arm64 或 x86_64）
+cd app && ARCH=arm64 ./scripts/build-app.sh
+
+# 桌面端：打包 Windows（可在 macOS 上交叉编译，产物 dist/win/）
+cd app && ./scripts/build-win.sh
 ```
+
+## 安装与更新
+
+桌面端不签名（也不做公证、不走商店），只从 GitHub 发布：
+
+- **macOS**：首次打开若提示“无法验证开发者”，右键 JobDesk.app → 打开，
+  或到「系统设置 → 隐私与安全性」点“仍要打开”，放行一次即可。
+- **Windows**：SmartScreen 点「更多信息 → 仍要运行」；启用了智能应用控制（SAC）的
+  企业电脑会直接拒绝未签名程序。
+
+之后的更新由应用自己完成：下载 → 校 sha256 与清单签名 → 换包 → 重启。
+清单签名验的是“安装包没被篡改”，与代码签名无关。
 
 ## 本地数据
 

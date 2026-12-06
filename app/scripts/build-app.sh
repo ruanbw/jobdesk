@@ -83,6 +83,13 @@ PLIST
 # 内嵌的 bun 必须可执行，且整个包要 ad-hoc 签名才能在本机直接双击运行
 chmod +x "$OUT/Contents/MacOS/$APP_NAME"
 [ "${THIN:-0}" = "1" ] || chmod +x "$OUT/Contents/Resources/runtime/bun"
-codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "warning: codesign 失败（仍可本机运行）"
+# 签名失败不能当 warning：未封签的包下载后会被 Gatekeeper 拦（「已损坏」），
+# 而 wails updater 对 linker-signed-only 只记一条 note，问题会一路带到用户侧。
+# 包内没有标准位置的嵌套 code bundle，所以不用已弃用的 --deep 签名。
+codesign --force --sign - "$OUT"
+codesign --verify --deep --strict "$OUT" || {
+  echo "错误：codesign --verify 未通过，产物不可发布"
+  exit 1
+}
 
 echo "done: $OUT ($(du -sh "$OUT" | cut -f1))"

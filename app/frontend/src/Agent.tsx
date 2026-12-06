@@ -124,7 +124,7 @@ export default function Agent() {
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea
-            className="min-h-[160px] bg-canvas font-mono text-[13px] leading-relaxed"
+            className="min-h-[160px] bg-canvas font-mono text-[13px] leading-relaxed shadow-[var(--shadow-xs)]"
             value={prompt}
             spellCheck={false}
             onChange={(event) => setPrompt(event.target.value)}
@@ -143,7 +143,7 @@ export default function Agent() {
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea
-            className="min-h-[200px] bg-canvas font-mono text-[13px] leading-relaxed"
+            className="min-h-[200px] bg-canvas font-mono text-[13px] leading-relaxed shadow-[var(--shadow-xs)]"
             value={mcp}
             spellCheck={false}
             onChange={(event) => setMcp(event.target.value)}

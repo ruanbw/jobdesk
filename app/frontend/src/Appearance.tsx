@@ -15,33 +15,33 @@ interface ThemeOption {
 }
 
 const OPTIONS: ThemeOption[] = [
-  { value: 'auto', label: '跟随系统', desc: '自动匹配 macOS 外观', icon: <IconMonitor size={15} /> },
-  { value: 'light', label: '浅色', desc: '清爽明亮纸面', icon: <IconSun size={15} /> },
-  { value: 'dark', label: '深色', desc: '低眩光石墨深色', icon: <IconMoon size={15} /> },
+  { value: 'auto', label: '跟随系统', desc: '自动匹配 macOS 外观', icon: <IconMonitor size={14} /> },
+  { value: 'light', label: '浅色', desc: '清爽明亮纸面', icon: <IconSun size={14} /> },
+  { value: 'dark', label: '深色', desc: '低眩光石墨深色', icon: <IconMoon size={14} /> },
 ]
 
 function ThemePreview({ mode }: { mode: Theme }) {
   if (mode === 'auto') {
     return (
-      <div className="relative flex h-[74px] w-full overflow-hidden rounded-lg border border-line">
+      <div className="relative flex h-[76px] w-full overflow-hidden rounded-xl bg-[#f3f4f6]">
         {/* 左半浅色 */}
-        <div className="flex w-1/2 bg-[#ffffff]">
-          <div className="flex w-3.5 flex-col items-center gap-1 border-r border-[#e5e7ec] bg-[#f4f5f7] py-2">
+        <div className="flex w-1/2 bg-[#f3f4f6] p-1.5 pr-0">
+          <div className="flex w-3 flex-col items-center gap-1 py-2">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0d9488]" />
             <span className="h-1.5 w-1.5 rounded-full bg-[#d1d5df]" />
           </div>
-          <div className="flex flex-1 flex-col gap-1.5 p-2">
-            <span className="h-1.5 w-9 rounded bg-[#14171f]/80" />
-            <span className="h-1.5 w-12 rounded bg-[#e5e7ec]" />
-            <span className="mt-auto h-3 w-8 rounded bg-[#0d9488]" />
+          <div className="flex flex-1 flex-col gap-1.5 rounded-l-lg bg-[#ffffff] p-2 shadow-[0_1px_2px_rgba(15,23,42,0.06)]">
+            <span className="h-1.5 w-8 rounded-full bg-[#14171f]/80" />
+            <span className="h-1.5 w-11 rounded-full bg-[#e6e8ee]" />
+            <span className="mt-auto h-2.5 w-7 rounded-md bg-[#0d9488]" />
           </div>
         </div>
         {/* 右半深色 */}
-        <div className="flex w-1/2 border-l border-line bg-[#13161b]">
-          <div className="flex flex-1 flex-col gap-1.5 p-2">
-            <span className="h-1.5 w-9 rounded bg-[#eceff4]/85" />
-            <span className="h-1.5 w-12 rounded bg-[#272d38]" />
-            <span className="mt-auto h-3 w-8 rounded bg-[#2dd4bf]" />
+        <div className="flex w-1/2 bg-[#0d0f14] p-1.5 pl-0">
+          <div className="flex flex-1 flex-col gap-1.5 rounded-r-lg bg-[#14171d] p-2">
+            <span className="h-1.5 w-8 rounded-full bg-[#eceff4]/85" />
+            <span className="h-1.5 w-11 rounded-full bg-[#272d38]" />
+            <span className="mt-auto h-2.5 w-7 rounded-md bg-[#2dd4bf]" />
           </div>
         </div>
       </div>
@@ -52,35 +52,32 @@ function ThemePreview({ mode }: { mode: Theme }) {
   return (
     <div
       className={cn(
-        'flex h-[74px] w-full overflow-hidden rounded-lg border',
-        dark ? 'border-[#272d38] bg-[#13161b]' : 'border-[#e5e7ec] bg-[#ffffff]',
+        'flex h-[76px] w-full overflow-hidden rounded-xl p-1.5',
+        dark ? 'bg-[#0d0f14]' : 'bg-[#f3f4f6]',
       )}
     >
-      <div
-        className={cn(
-          'flex w-4 flex-col items-center gap-1.5 border-r py-2',
-          dark ? 'border-[#272d38] bg-[#0e1015]' : 'border-[#e5e7ec] bg-[#f4f5f7]',
-        )}
-      >
+      <div className="flex w-3.5 flex-col items-center gap-1.5 py-2">
         <span className={cn('h-1.5 w-1.5 rounded-full', dark ? 'bg-[#2dd4bf]' : 'bg-[#0d9488]')} />
         <span className={cn('h-1.5 w-1.5 rounded-full', dark ? 'bg-[#374050]' : 'bg-[#d1d5df]')} />
         <span className={cn('h-1.5 w-1.5 rounded-full', dark ? 'bg-[#374050]' : 'bg-[#d1d5df]')} />
       </div>
+      <div className="flex w-8 flex-col gap-1.5 px-1 py-2">
+        <span className={cn('h-1.5 w-5 rounded-full', dark ? 'bg-[#374050]' : 'bg-[#d1d5df]')} />
+        <span className={cn('h-1.5 w-6 rounded-full', dark ? 'bg-[#242934]' : 'bg-[#e4e7ed]')} />
+      </div>
       <div
         className={cn(
-          'flex w-9 flex-col gap-1 border-r p-1.5',
-          dark ? 'border-[#272d38] bg-[#1a1e25]' : 'border-[#e5e7ec] bg-[#f8f9fb]',
+          'flex flex-1 flex-col gap-1.5 rounded-lg p-2',
+          dark
+            ? 'bg-[#14171d] ring-1 ring-white/[0.06]'
+            : 'bg-[#ffffff] shadow-[0_1px_2px_rgba(15,23,42,0.06)]',
         )}
       >
-        <span className={cn('h-1.5 w-5 rounded', dark ? 'bg-[#374050]' : 'bg-[#d1d5df]')} />
-        <span className={cn('h-1.5 w-6 rounded', dark ? 'bg-[#272d38]' : 'bg-[#e5e7ec]')} />
-      </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-2">
-        <span className={cn('h-1.5 w-12 rounded', dark ? 'bg-[#eceff4]/85' : 'bg-[#14171f]/80')} />
-        <span className={cn('h-1.5 w-16 rounded', dark ? 'bg-[#272d38]' : 'bg-[#e5e7ec]')} />
+        <span className={cn('h-1.5 w-12 rounded-full', dark ? 'bg-[#eceff4]/85' : 'bg-[#14171f]/80')} />
+        <span className={cn('h-1.5 w-16 rounded-full', dark ? 'bg-[#272d38]' : 'bg-[#e6e8ee]')} />
         <div className="mt-auto flex items-center gap-1.5">
-          <span className={cn('h-3 w-8 rounded', dark ? 'bg-[#2dd4bf]' : 'bg-[#0d9488]')} />
-          <span className={cn('h-3 w-6 rounded border', dark ? 'border-[#374050]' : 'border-[#d1d5df]')} />
+          <span className={cn('h-2.5 w-8 rounded-md', dark ? 'bg-[#2dd4bf]' : 'bg-[#0d9488]')} />
+          <span className={cn('h-2.5 w-5 rounded-md', dark ? 'bg-[#242934]' : 'bg-[#eceef2]')} />
         </div>
       </div>
     </div>
@@ -101,7 +98,8 @@ export default function Appearance() {
         applyTheme(normalized)
       })
       .catch((err) => {
-        setStatus({ text: `读取设置失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+        const msg = err instanceof Error ? err.message : String(err ?? '')
+        setStatus({ text: `读取设置失败：${msg || '无法连接本地服务'}`, error: true })
       })
     const off = Events.On('boss:settings:theme', (payload: any) => {
       const next = typeof payload?.data === 'string' ? payload.data : typeof payload === 'string' ? payload : ''
@@ -125,7 +123,8 @@ export default function Appearance() {
       await SaveSettings(next)
       setStatus({ text: '主题已保存，浏览器扩展将在打开时自动同步。' })
     } catch (err) {
-      setStatus({ text: `保存失败：${err instanceof Error ? err.message : String(err)}`, error: true })
+      const msg = err instanceof Error ? err.message : String(err ?? '')
+      setStatus({ text: `保存失败：${msg || '无法连接本地服务'}`, error: true })
     }
   }
 
@@ -153,16 +152,16 @@ export default function Appearance() {
                 aria-checked={active}
                 onClick={() => void pick(option.value)}
                 className={cn(
-                  'group flex flex-col gap-2.5 rounded-xl border p-3 text-left transition-all duration-150',
+                  'group flex flex-col gap-2.5 rounded-2xl p-2.5 text-left transition-all duration-150 active:scale-[0.985]',
                   active
-                    ? 'border-accent bg-accent-soft/60 ring-1 ring-accent/30'
-                    : 'border-line bg-surface hover:border-line-strong hover:bg-surface2/60',
+                    ? 'bg-accent-soft/55 ring-2 ring-accent'
+                    : 'bg-surface hover:bg-surface2/80',
                 )}
               >
                 <ThemePreview mode={option.value} />
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2 px-1 pb-0.5">
                   <div className="flex flex-col gap-0.5">
-                    <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-body">
+                    <span className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-body">
                       <span className={active ? 'text-accent' : 'text-muted'}>{option.icon}</span>
                       {option.label}
                     </span>
@@ -170,13 +169,13 @@ export default function Appearance() {
                   </div>
                   <span
                     className={cn(
-                      'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors',
+                      'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors',
                       active
-                        ? 'border-accent bg-accent text-accent-fg'
-                        : 'border-line-strong bg-canvas',
+                        ? 'bg-accent text-accent-fg'
+                        : 'bg-surface2',
                     )}
                   >
-                    {active && <IconCheck size={11} strokeWidth={2.5} />}
+                    {active && <IconCheck size={10.5} strokeWidth={2.75} />}
                   </span>
                 </div>
               </button>
@@ -189,7 +188,7 @@ export default function Appearance() {
         <SettingRow
           title="默认字体大小"
           description="桌面端与扩展面板统一采用清晰的 14px 基准字号。"
-          control={<span className="rounded-md bg-surface2 px-2.5 py-1 font-mono text-[13px] text-body2">14 px</span>}
+          control={<span className="rounded-lg bg-surface2 px-2.5 py-1 font-mono text-[12.5px] text-body2">14 px</span>}
         />
         <SettingRow
           title="双端主题同步"

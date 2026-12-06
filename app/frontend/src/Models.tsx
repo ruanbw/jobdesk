@@ -2,7 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { Catalog, DeleteProvider, FetchModels, Providers, SaveProvider } from '../bindings/bossapp/dataservice'
 import { Provider } from '../bindings/bossapp/internal/store/models'
-import { Badge, Button, Card, EmptyState, Field, Notice, PageHeader, Select, TextInput } from './ui'
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmButton,
+  EmptyState,
+  Field,
+  Notice,
+  PageHeader,
+  SegmentedControl,
+  TextInput,
+} from './ui'
+import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import { IconCpu, IconEdit, IconEye, IconEyeOff, IconPlus, IconRefresh, IconTrash } from './ui/icons'
 
 interface Preset {
@@ -36,12 +48,17 @@ const blank: Draft = {
   defaultModel: '',
 }
 
+const PROTOCOL_OPTIONS = [
+  { value: 'openai', label: 'OpenAI 兼容' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'gemini', label: 'Gemini' },
+]
+
 export default function Models() {
   const [providers, setProviders] = useState<Provider[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
   const [syncedAt, setSyncedAt] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [search, setSearch] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -57,20 +74,30 @@ export default function Models() {
     void reload().catch(() => {})
   }, [])
 
-  const matched = useMemo(() => {
-    const needle = search.trim().toLowerCase()
-    if (!needle) return presets.slice(0, 40)
-    return presets
-      .filter(
-        (preset) =>
-          preset.name.toLowerCase().includes(needle) ||
-          preset.id.toLowerCase().includes(needle) ||
-          preset.baseUrl.toLowerCase().includes(needle),
-      )
-      .slice(0, 40)
-  }, [presets, search])
+  const presetOptions: MenuOption[] = useMemo(
+    () => [
+      { value: '', label: '自定义平台（手动填写 Base URL）', description: '任意 OpenAI / Anthropic / Gemini 兼容服务' },
+      ...presets.map((preset) => ({
+        value: preset.id,
+        label: preset.name,
+        badge: preset.kind,
+        description: preset.baseUrl,
+        searchText: `${preset.id} ${preset.name} ${preset.kind} ${preset.baseUrl}`,
+      })),
+    ],
+    [presets],
+  )
+
+  const modelOptions: MenuOption[] = useMemo(
+    () => (draft?.models ?? []).map((model) => ({ value: model, label: model })),
+    [draft?.models],
+  )
 
   const pickPreset = (presetId: string) => {
+    if (!presetId) {
+      setDraft((current) => ({ ...(current ?? blank), presetId: '' }))
+      return
+    }
     const preset = presets.find((item) => item.id === presetId)
     if (!preset) return
     setDraft((current) => ({
@@ -139,7 +166,6 @@ export default function Models() {
   }
 
   const remove = async (id: string) => {
-    if (!confirm('删除这个平台配置？')) return
     setBusy(true)
     try {
       await DeleteProvider(id)
@@ -156,7 +182,7 @@ export default function Models() {
     <>
       <PageHeader
         title="模型提供商"
-        description={`目录来自 models.dev 快照（${syncedAt || '未同步'}，共 ${presets.length} 个预设），密钥仅保存在本机。`}
+        description={`内置 ${presets.length} 个 models.dev 预设（${syncedAt || '未同步'}），API 密钥仅保存在本机。`}
         action={
           !draft && (
             <Button
@@ -178,47 +204,42 @@ export default function Models() {
 
       {draft ? (
         <Card className="gap-4 p-5">
-          <div className="flex items-center justify-between border-b border-line pb-3">
+          <div className="flex items-center justify-between pb-1">
             <h3 className="text-[15px] font-semibold text-body">{draft.id ? '编辑平台配置' : '新增模型平台'}</h3>
             <Button size="sm" variant="subtle" onClick={() => setDraft(null)}>
               返回列表
             </Button>
           </div>
 
-          <Field label={`从预设目录选择（${matched.length}）`}>
-            <div className="flex flex-col gap-2">
-              <TextInput
-                placeholder="搜索平台名称 / ID / Base URL"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              <Select value={draft.presetId} onChange={(event) => pickPreset(event.target.value)}>
-                <option value="">— 自定义（手动填写 Base URL）—</option>
-                {matched.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name} · {preset.kind} · {preset.baseUrl}
-                  </option>
-                ))}
-              </Select>
-            </div>
+          <Field label="从预设目录快速填充">
+            <SelectMenu
+              searchable
+              searchPlaceholder="搜索平台名称、ID 或 Base URL…"
+              placeholder="选择预设平台或自定义"
+              value={draft.presetId}
+              options={presetOptions}
+              minMenuWidth={340}
+              maxMenuWidth={560}
+              onChange={pickPreset}
+            />
           </Field>
 
-          <div className="grid grid-cols-2 gap-3.5">
-            <Field label="显示名称">
-              <TextInput
-                placeholder="例如 OpenAI / DeepSeek"
-                value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-            </Field>
-            <Field label="接口协议">
-              <Select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value })}>
-                <option value="openai">OpenAI 兼容</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="gemini">Gemini</option>
-              </Select>
-            </Field>
-          </div>
+          <Field label="接口协议">
+            <SegmentedControl
+              value={draft.kind}
+              options={PROTOCOL_OPTIONS}
+              onChange={(kind) => setDraft({ ...draft, kind })}
+              className="w-full"
+            />
+          </Field>
+
+          <Field label="显示名称">
+            <TextInput
+              placeholder="例如 OpenAI / DeepSeek"
+              value={draft.name}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            />
+          </Field>
 
           <Field label="Base URL">
             <TextInput
@@ -228,7 +249,7 @@ export default function Models() {
             />
           </Field>
 
-          <Field label="API Key" hint="本地 Ollama / 代理网关可留空">
+          <Field label="API Key" hint="本地 Ollama 或免密代理网关可留空">
             <div className="relative flex items-center">
               <TextInput
                 type={showKey ? 'text' : 'password'}
@@ -241,7 +262,7 @@ export default function Models() {
                 type="button"
                 aria-label={showKey ? '隐藏密钥' : '显示密钥'}
                 onClick={() => setShowKey((prev) => !prev)}
-                className="absolute right-2 flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-surface2 hover:text-body"
+                className="absolute right-2 flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-body"
               >
                 {showKey ? <IconEyeOff size={15} /> : <IconEye size={15} />}
               </button>
@@ -260,16 +281,16 @@ export default function Models() {
 
           {draft.models.length > 0 ? (
             <Field label="默认对话模型">
-              <Select
+              <SelectMenu
+                searchable={draft.models.length > 6}
+                searchPlaceholder="搜索模型 ID…"
+                placeholder="选择默认模型"
                 value={draft.defaultModel}
-                onChange={(event) => setDraft({ ...draft, defaultModel: event.target.value })}
-              >
-                {draft.models.map((model) => (
-                  <option key={model} value={model}>
-                    {model}
-                  </option>
-                ))}
-              </Select>
+                options={modelOptions}
+                minMenuWidth={300}
+                maxMenuWidth={560}
+                onChange={(defaultModel) => setDraft({ ...draft, defaultModel })}
+              />
             </Field>
           ) : (
             <Field label="默认对话模型（手动填写）" hint="如果该平台未开放 /models 接口，可直接填写模型 ID">
@@ -281,15 +302,17 @@ export default function Models() {
             </Field>
           )}
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-line pt-3.5">
-            <Button onClick={() => setDraft(null)}>取消</Button>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button variant="subtle" onClick={() => setDraft(null)}>
+              取消
+            </Button>
             <Button variant="primary" onClick={() => void save()} disabled={busy}>
               保存配置
             </Button>
           </div>
         </Card>
       ) : providers.length === 0 ? (
-        <div className="rounded-xl border border-line bg-surface">
+        <div className="rounded-2xl bg-surface">
           <EmptyState
             icon={<IconCpu size={20} />}
             title="还没有配置模型平台"
@@ -313,14 +336,14 @@ export default function Models() {
         <ul className="flex flex-col gap-2.5">
           {providers.map((provider) => (
             <li key={provider.id}>
-              <div className="flex items-start justify-between gap-4 rounded-xl border border-line bg-surface px-4 py-3.5 transition-colors hover:border-line-strong">
+              <div className="flex items-start justify-between gap-4 rounded-2xl bg-surface px-4 py-3.5 transition-colors hover:bg-surface2/60">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-[14px] font-semibold text-body">{provider.name || '未命名平台'}</span>
                     <Badge tone="accent">{provider.kind}</Badge>
                   </div>
                   <p className="truncate font-mono text-[12px] text-muted">{provider.baseUrl}</p>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted">
                     <span>
                       默认模型：<span className="font-mono text-body2">{provider.defaultModel || '未选择'}</span>
                     </span>
@@ -328,14 +351,21 @@ export default function Models() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <Button size="sm" onClick={() => edit(provider)}>
+                  <Button size="sm" variant="subtle" onClick={() => edit(provider)}>
                     <IconEdit size={13} />
                     编辑
                   </Button>
-                  <Button size="sm" variant="danger" onClick={() => void remove(provider.id)}>
+                  <ConfirmButton
+                    title="删除平台"
+                    confirmLabel="确认删除"
+                    disabled={busy}
+                    onConfirm={() => void remove(provider.id)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                    confirmClassName="h-7 rounded-lg px-2.5 text-[12.5px]"
+                  >
                     <IconTrash size={13} />
                     删除
-                  </Button>
+                  </ConfirmButton>
                 </div>
               </div>
             </li>

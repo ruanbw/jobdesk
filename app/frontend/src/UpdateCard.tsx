@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import { Check, Install, SaveSettings, Settings, State, Version } from '../bindings/bossapp/updateapi'
 import type { Settings as UpdateSettings } from '../bindings/bossapp/internal/appcfg/models'
-import { Badge, Button, Notice, PageHeader, Select, SettingGroup, SettingRow, Switch } from './ui'
+import { Badge, Button, Notice, PageHeader, SettingGroup, SettingRow, Switch } from './ui'
+import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import { BrandMark, IconRefresh } from './ui/icons'
 
 const INTERVALS = [
@@ -24,6 +25,11 @@ export default function UpdateCard() {
   const [progress, setProgress] = useState<{ written: number; total: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [settings, setSettings] = useState<UpdateSettings | null>(null)
+
+  const intervalOptions: MenuOption[] = useMemo(
+    () => INTERVALS.map((item) => ({ value: String(item.hours), label: item.label })),
+    [],
+  )
 
   useEffect(() => {
     void Version()
@@ -114,7 +120,7 @@ export default function UpdateCard() {
     <>
       <PageHeader title="版本与更新" description="管理 boss 桌面端的版本检查与自动更新策略。" />
 
-      <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-5">
+      <div className="flex flex-col gap-4 rounded-2xl bg-surface p-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <BrandMark size={44} className="shrink-0" />
@@ -144,7 +150,7 @@ export default function UpdateCard() {
         </div>
 
         {notes && available && (
-          <div className="rounded-lg border border-line bg-canvas px-3.5 py-2.5 text-[13px] leading-relaxed text-body2">
+          <div className="rounded-xl bg-canvas px-3.5 py-2.5 text-[13px] leading-relaxed text-body2">
             {notes}
           </div>
         )}
@@ -200,18 +206,16 @@ export default function UpdateCard() {
             title="检测频率"
             description="设置后台轮询检查的时间间隔。"
             control={
-              <Select
-                className="w-[128px] py-1.5 text-[13px]"
-                value={settings.intervalHours}
+              <SelectMenu
+                align="right"
+                value={String(settings.intervalHours)}
+                options={intervalOptions}
                 disabled={!settings.autoCheck}
-                onChange={(event) => void saveSettings({ ...settings, intervalHours: Number(event.target.value) })}
-              >
-                {INTERVALS.map((item) => (
-                  <option key={item.hours} value={item.hours}>
-                    {item.label}
-                  </option>
-                ))}
-              </Select>
+                minMenuWidth={140}
+                maxMenuWidth={180}
+                className="h-8 w-[124px] rounded-lg px-2.5 text-[13px]"
+                onChange={(val) => void saveSettings({ ...settings, intervalHours: Number(val) })}
+              />
             }
           />
         </SettingGroup>

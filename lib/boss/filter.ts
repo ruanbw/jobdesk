@@ -84,6 +84,13 @@ export function parseSalaryRangeK(salaryText: string): { min: number; max: numbe
   const text = (salaryText || '').replace(/\u00a0/g, ' ').trim();
   if (!text || NON_MONTHLY_SALARY_RE.test(text)) return null;
 
+  // 「8千-1.2万」这类跨单位区间：左侧是千、右侧是万。必须先于 kRange/wanRange
+  // 判定，否则 wanRange 会把「8千」的 8 当成 8 万，得出 12-80K（放大近 7 倍）。
+  const qianWanRange = /(\d+(?:\.\d+)?)\s*千\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*万/.exec(text);
+  if (qianWanRange) {
+    return makeRange(Number(qianWanRange[1]), Number(qianWanRange[2]) * 10);
+  }
+
   const kRange = /(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*(?:[kK](?![a-zA-Z])|千)/.exec(text);
   if (kRange) {
     return makeRange(Number(kRange[1]), Number(kRange[2]));

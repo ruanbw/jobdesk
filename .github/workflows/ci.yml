@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    name: 扩展 · 类型检查 / 单测 / 构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm compile
+
+      - run: pnpm test
+
+      # 两个 MV 目标都构建，防止 manifest 在某一侧失效（如缺 gecko.id）
+      - run: pnpm build
+
+      - run: pnpm build:firefox
+
+  desktop:
+    name: 桌面端 · vet / race 单测
+    # Wails v3 的 application 包在 Linux 上要 cgo + webkit2gtk 头文件，
+    # macos runner 原生 cgo，和实际发版平台一致，代价是多花几分钟。
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache: true
+          cache-dependency-path: app/go.sum
+
+      - run: go vet ./...
+
+      # 根包的 //go:embed all:frontend/dist 在 production tag 下才生效，
+      # 这里的测试构建不需要先跑前端，干净 clone 就能过。
+      - run: go test -race ./...

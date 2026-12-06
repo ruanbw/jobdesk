@@ -116,6 +116,14 @@ func (c *ChatAPI) Sessions() ([]chat.Session, error) { return c.service.Sessions
 
 func (c *ChatAPI) NewSession() (chat.Session, error) { return c.service.NewSession() }
 
+func (c *ChatAPI) NewJobSession(jobID string) (chat.Session, error) {
+	return c.service.NewJobSession(jobID)
+}
+
+func (c *ChatAPI) ContextSummary() (chat.ContextSummary, error) {
+	return c.service.ContextSummary()
+}
+
 func (c *ChatAPI) DeleteSession(id string) error { return c.service.DeleteSession(id) }
 
 func (c *ChatAPI) History(id string) (json.RawMessage, error) { return c.service.History(id) }
@@ -259,6 +267,7 @@ func main() {
 	}
 
 	chatService := chat.New(providers, runtime, nil)
+	chatService.SetStore(st)
 
 	updateService, err := update.New(version, envOr("BOSS_UPDATE_URL", updateManifest), updatePublicKey,
 		func(name string, payload any) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,17 +20,25 @@ import (
 
 	"bossapp/internal/appcfg"
 	"bossapp/internal/piagent"
+	"bossapp/internal/store"
 )
 
 // DefaultChatPrompt 是聊天默认的人设：岗位/简历助手，而不是 pi 自带的编程助手。
 const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位信息与在线简历工具的聊天面板。
 
+当前会话的工作目录下已经自动挂载了用户的本地求职数据快照（每次发消息前会自动刷新为最新）：
+- context/resume.md：用户最近同步的在线简历全文（姓名、联系方式与各分区经历）
+- context/jobs.md：用户最近浏览的 BOSS 直聘岗位汇总目录（含岗位 ID、职位、公司、薪资、条件、浏览次数、最近查看时间及详细文件路径）
+- context/jobs/*.md：最近浏览岗位的完整 JD 详情文件
+- context/current-job.md：当用户从某个岗位详情页发起对话时存在，包含当前聚焦岗位的完整 JD
+
 要求：
 - 用中文回答，先给结论再给理由，能落到具体动作就给步骤。
+- 当用户问到「我的简历」「最近浏览的岗位」「这个岗位」「当前岗位」「帮我分析」「模拟面试」等涉及本地数据的问题时，应主动使用 read / ls / grep 读取 context/ 下对应的文件，不要让用户手动复制粘贴简历或 JD。
 - 用户问岗位时，帮他拆解岗位要求、判断关键门槛、指出简历里的缺口与可迁移点。
 - 用户问简历时，帮他改成可投递的表述：动词开头、带数字结果、不编造经历。
 - 需要读文件或搜索时可以使用只读工具；不要修改文件、不要执行有副作用的命令。
-- 不知道的信息不要猜，直接说明缺什么。`
+- 不知道的信息不要猜；若 context/resume.md 提示暂未同步或缺少信息，直接说明缺什么。`
 
 // Service 管聊天会话与它们背后的 pi 子进程。
 // emit 由宿主注入（Wails 里推到前端事件；测试里收集）。
@@ -39,18 +48,21 @@ type Service struct {
 	runtime   string // app/runtime：bun + pi
 	emit      func(event string, payload any)
 
-	mu         sync.Mutex
-	clients    map[string]*piagent.Client
-	startGroup singleflight.Group
+	mu          sync.Mutex
+	store       *store.Store
+	focusedJobs map[string]string
+	clients     map[string]*piagent.Client
+	startGroup  singleflight.Group
 }
 
 func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, any)) *Service {
 	return &Service{
-		providers: providers,
-		paths:     providers.Paths(),
-		runtime:   runtimeDir,
-		emit:      emit,
-		clients:   map[string]*piagent.Client{},
+		providers:   providers,
+		paths:       providers.Paths(),
+		runtime:     runtimeDir,
+		emit:        emit,
+		focusedJobs: map[string]string{},
+		clients:     map[string]*piagent.Client{},
 	}
 }
 
@@ -133,12 +145,40 @@ func (s *Service) NewSession() (Session, error) {
 	return Session{ID: id, Title: "新会话", UpdatedAt: time.Now().UnixMilli()}, nil
 }
 
+// NewJobSession 创建一个绑定指定岗位的新会话，并立即写入 context/current-job.md。
+func (s *Service) NewJobSession(jobID string) (Session, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return s.NewSession()
+	}
+
+	id := uuid.NewString()
+	conversationDir := s.ConversationDir(id)
+	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
+		return Session{}, err
+	}
+	s.setFocusedJob(id, jobID)
+	if err := s.SyncContext(conversationDir, jobID); err != nil {
+		return Session{}, err
+	}
+	if _, err := s.client(id); err != nil {
+		return Session{}, err
+	}
+
+	title := "新会话"
+	if job := s.findJob(jobID); job != nil && strings.TrimSpace(job.Title) != "" {
+		title = truncate(strings.TrimSpace(job.Title), 32)
+	}
+	return Session{ID: id, Title: title, UpdatedAt: time.Now().UnixMilli()}, nil
+}
+
 // DeleteSession 删掉 pi 的会话文件与它的工作目录。
 func (s *Service) DeleteSession(id string) error {
 	if !validSessionID(id) {
 		return errors.New("无效的会话 ID")
 	}
 	s.stop(id)
+	s.setFocusedJob(id, "")
 
 	_ = filepath.Walk(s.paths.SessionsDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
@@ -174,6 +214,10 @@ func (s *Service) Send(id, text string) error {
 	client, err := s.client(id)
 	if err != nil {
 		return err
+	}
+	// 每次发送前刷新本地上下文快照，确保最新同步的简历或岗位立刻可见
+	if err := s.SyncContext(s.ConversationDir(id), s.focusedJob(id)); err != nil {
+		log.Printf("刷新聊天上下文失败: %v", err)
 	}
 	if err := client.Prompt(text); err != nil {
 		return err
@@ -265,6 +309,10 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 	conversationDir := s.ConversationDir(id)
 	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
 		return nil, err
+	}
+	// 启动 pi 之前挂载最新简历与岗位库快照到 context/
+	if err := s.SyncContext(conversationDir, s.focusedJob(id)); err != nil {
+		log.Printf("同步聊天上下文失败: %v", err)
 	}
 	// 会话记录统一放 ~/.boss/.pi/sessions（Sessions() 从这里扫），
 	// 工作目录只放工具产生的文件

@@ -1,16 +1,17 @@
 /** 窗口主界面：无边框 macOS Chrome（左侧图标栏 + 上下文侧栏）+ 悬浮主工作区。 */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import { Connection, Jobs, Resume } from '../bindings/bossapp/dataservice'
 import type { Job, Resume as ResumeModel } from '../bindings/bossapp/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/bossapp/updateapi'
-import Chat from './Chat'
+import Chat, { type PendingJobChat } from './Chat'
 import Settings, { type SettingsSection } from './Settings'
 import { applyTheme, normalizeTheme } from './theme'
 import { Badge, Button, EmptyState, Notice, cn } from './ui'
 import {
   BrandMark,
+  IconBrain,
   IconChat,
   IconCheck,
   IconCopy,
@@ -19,6 +20,7 @@ import {
   IconResume,
   IconSearch,
   IconSettings,
+  IconSparkles,
   IconX,
 } from './ui/icons'
 
@@ -139,6 +141,8 @@ export default function App() {
   const [selected, setSelected] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState('')
   const [error, setError] = useState('')
+  const [pendingJobChat, setPendingJobChat] = useState<PendingJobChat | null>(null)
+  const jobChatNonceRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(() => {
@@ -235,6 +239,21 @@ export default function App() {
     setTab('settings')
   }
 
+  const startJobChat = (job: Job, mode: 'analyze' | 'interview') => {
+    jobChatNonceRef.current += 1
+    setPendingJobChat({
+      jobId: job.id,
+      jobTitle: job.title || job.company || '当前岗位',
+      mode,
+      nonce: jobChatNonceRef.current,
+    })
+    setTab('chat')
+  }
+
+  const handlePendingJobChatConsumed = useCallback((nonce: number) => {
+    setPendingJobChat((prev) => (prev?.nonce === nonce ? null : prev))
+  }, [])
+
   const jumpToResumeSection = (key: string) => {
     setActiveResumeSection(key)
     const el = document.getElementById(`resume-section-${key}`)
@@ -285,7 +304,14 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'chat' && <Chat onOpenModelSettings={openModelSettings} />}
+        {tab === 'chat' && (
+          <Chat
+            onOpenModelSettings={openModelSettings}
+            onOpenResume={() => setTab('resume')}
+            pendingJobChat={pendingJobChat}
+            onPendingJobChatConsumed={handlePendingJobChatConsumed}
+          />
+        )}
 
         {tab === 'jobs' && (
           <div className="flex min-h-0 flex-1">
@@ -368,12 +394,20 @@ export default function App() {
 
             {/* 岗位详情悬浮工作区 */}
             <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
-              <header className="flex h-[44px] shrink-0 items-center justify-between px-6 [-webkit-app-region:drag]">
-                <span className="truncate text-[12.5px] text-muted tabular-nums">
+              <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-6 [-webkit-app-region:drag]">
+                <span className="min-w-0 truncate text-[12.5px] text-muted tabular-nums">
                   {current ? `最近查看于 ${formatTime(current.lastSeen)}` : '岗位详情'}
                 </span>
                 {current && (
-                  <div className="flex items-center gap-1.5 [-webkit-app-region:no-drag]">
+                  <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+                    <Button size="sm" variant="ghost" onClick={() => startJobChat(current, 'analyze')}>
+                      <IconSparkles size={13} className="text-accent" />
+                      AI 分析岗位
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => startJobChat(current, 'interview')}>
+                      <IconBrain size={13} />
+                      模拟面试
+                    </Button>
                     <Button
                       size="sm"
                       variant="subtle"

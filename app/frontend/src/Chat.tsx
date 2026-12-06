@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import {
+  ContextSummary as fetchContextSummary,
   DeleteSession,
   History,
   Models,
+  NewJobSession,
   NewSession,
   Send,
   Sessions,
@@ -14,7 +16,7 @@ import {
   Thinking,
 } from '../bindings/bossapp/chatapi'
 import { Providers } from '../bindings/bossapp/dataservice'
-import type { ModelOption, Session } from '../bindings/bossapp/internal/chat/models'
+import type { ContextSummary, ModelOption, Session } from '../bindings/bossapp/internal/chat/models'
 import type { Provider } from '../bindings/bossapp/internal/store/models'
 import ModelPicker from './ModelPicker'
 import { Button, ConfirmButton, EmptyState, Notice, cn } from './ui'
@@ -29,6 +31,41 @@ import {
   IconStop,
   IconTrash,
 } from './ui/icons'
+
+export interface PendingJobChat {
+  jobId: string
+  jobTitle: string
+  mode: 'analyze' | 'interview'
+  nonce: number
+}
+
+interface ChatProps {
+  onOpenModelSettings?: () => void
+  onOpenResume?: () => void
+  pendingJobChat?: PendingJobChat | null
+  onPendingJobChatConsumed?: (nonce: number) => void
+}
+
+function buildJobChatPrompt(req: PendingJobChat): string {
+  const title = req.jobTitle.trim() || '当前岗位'
+  if (req.mode === 'interview') {
+    return [
+      `请先读取 context/current-job.md（目标岗位：${title}）和 context/resume.md（我的简历），接下来作为该岗位的面试官对我进行模拟面试。`,
+      '',
+      '规则：',
+      '1. 结合该岗位 JD 与我简历里的真实经历，由浅入深出题，覆盖项目深挖、核心能力与业务场景题。',
+      '2. 每次只提 1 道题，等我回答后先给出简明点评（亮点、不足与改进方向），再根据情况追问或进入下一题。',
+      '3. 请先简短开场，然后直接提出第 1 道面试题。',
+    ].join('\n')
+  }
+  return [
+    `请读取 context/current-job.md（目标岗位：${title}）和 context/resume.md（我的简历），帮我做一次完整的岗位分析：`,
+    '1. 拆解核心门槛与关键要求（硬性要求 vs 加分项）',
+    '2. 对照我的简历，梳理最直接的匹配点与可迁移亮点',
+    '3. 指出当前明显的缺口或潜在风险点',
+    '4. 给出具体的投递建议、简历微调重点和沟通切入点',
+  ].join('\n')
+}
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -107,7 +144,12 @@ function formatSessionTime(ts?: number) {
   return new Date(ts).toLocaleDateString()
 }
 
-export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: () => void }) {
+export default function Chat({
+  onOpenModelSettings,
+  onOpenResume,
+  pendingJobChat,
+  onPendingJobChatConsumed,
+}: ChatProps) {
   const [conversations, setConversations] = useState<Session[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -120,20 +162,34 @@ export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: ()
   const [levels, setLevels] = useState<string[]>([])
   const [thinking, setThinking] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null)
 
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const pendingModelRef = useRef<string>('')
   const skipNextHistoryRef = useRef<string | null>(null)
+  const handledJobChatNonceRef = useRef<number | null>(null)
+  const startingJobChatRef = useRef(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   activeIdRef.current = activeId
+
+  const loadContextSummary = useCallback(async () => {
+    try {
+      const summary = await fetchContextSummary()
+      setContextSummary(summary ?? null)
+    } catch {
+      // ignore context summary errors
+    }
+  }, [])
 
   const loadConversations = useCallback(async () => {
     const list = await Sessions()
     const next = list ?? []
     setConversations(next)
-    setActiveId((current) => current ?? next[0]?.id ?? null)
+    if (!startingJobChatRef.current) {
+      setActiveId((current) => current ?? next[0]?.id ?? null)
+    }
   }, [])
 
   const loadHistory = useCallback(async (id: string) => {
@@ -165,15 +221,25 @@ export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: ()
 
   useEffect(() => {
     void loadConfiguredProviders()
+    void loadContextSummary()
     void loadConversations().catch(() => {})
     const off = Events.On('chat:sessions', () => {
       void loadConversations().catch(() => {})
     })
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadContextSummary()
+    }, 10_000)
+    const onVisible = () => {
+      if (!document.hidden) void loadContextSummary()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       if (typeof off === 'function') off()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
       clearTimeout(copyTimerRef.current)
     }
-  }, [loadConfiguredProviders, loadConversations])
+  }, [loadConfiguredProviders, loadContextSummary, loadConversations])
 
   const loadModelState = useCallback(async (id: string) => {
     const [modelsRes, thinkingRes] = await Promise.allSettled([Models(id), Thinking(id)])
@@ -341,6 +407,40 @@ export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: ()
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [create])
+
+  // 从岗位详情页触发：自动创建绑定该岗位的新会话并发送首条消息
+  useEffect(() => {
+    if (!pendingJobChat) return
+    if (handledJobChatNonceRef.current === pendingJobChat.nonce) return
+    handledJobChatNonceRef.current = pendingJobChat.nonce
+    onPendingJobChatConsumed?.(pendingJobChat.nonce)
+
+    const prompt = buildJobChatPrompt(pendingJobChat)
+    const run = async () => {
+      startingJobChatRef.current = true
+      setError('')
+      setDraft('')
+      setMessages([{ role: 'user', text: prompt }])
+      setStreaming(true)
+      try {
+        const conversation = await NewJobSession(pendingJobChat.jobId)
+        activeIdRef.current = conversation.id
+        skipNextHistoryRef.current = conversation.id
+        setActiveId(conversation.id)
+        setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
+        await applyPendingModel(conversation.id)
+        await Send(conversation.id, prompt)
+        await loadConversations()
+        void loadContextSummary()
+      } catch (err) {
+        setStreaming(false)
+        setError(`发起岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        startingJobChatRef.current = false
+      }
+    }
+    void run()
+  }, [applyPendingModel, loadContextSummary, loadConversations, onPendingJobChatConsumed, pendingJobChat])
 
   const remove = async (id: string) => {
     setError('')
@@ -587,6 +687,44 @@ export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: ()
 
         {/* 输入区：始终可直接输入，首次发送自动新建会话 */}
         <div className="shrink-0 px-6 pb-5 pt-2">
+          {contextSummary && (
+            <div className="mx-auto mb-2 flex w-full max-w-[720px] items-center justify-between gap-2 px-1">
+              <div
+                title="Agent 可自动读取本地简历与最近浏览岗位（context/resume.md、context/jobs.md）"
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[12px] text-muted"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'h-1.5 w-1.5 shrink-0 rounded-full',
+                    contextSummary.hasResume ? 'bg-success' : 'bg-muted/60',
+                  )}
+                />
+                {contextSummary.hasResume ? (
+                  <span className="truncate">
+                    已挂载：{contextSummary.resumeName ? `我的简历（${contextSummary.resumeName}）` : '我的简历'}
+                    {' · '}
+                    {contextSummary.jobCount > 0 ? `${contextSummary.jobCount} 个岗位` : '暂无岗位'}
+                  </span>
+                ) : (
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    <span className="truncate">
+                      未同步简历{contextSummary.jobCount > 0 ? ` · 已挂载 ${contextSummary.jobCount} 个岗位` : ''}
+                    </span>
+                    {onOpenResume && (
+                      <button
+                        type="button"
+                        onClick={onOpenResume}
+                        className="shrink-0 font-medium text-accent transition-colors hover:underline"
+                      >
+                        去同步
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <div className="mx-auto flex w-full max-w-[720px] flex-col rounded-2xl bg-surface p-2.5 shadow-[var(--shadow-xs)] ring-1 ring-sheet-ring transition-all duration-150 focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/35">
             <textarea
               ref={textareaRef}

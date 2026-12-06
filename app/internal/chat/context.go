@@ -1,0 +1,418 @@
+package chat
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/renameio/v2"
+
+	"bossapp/internal/store"
+)
+
+const (
+	maxContextJobsIndex = 200
+	maxContextJobFiles  = 50
+	focusedJobMetaFile  = ".focused-job"
+)
+
+// ContextSummary 汇总当前可挂载到聊天工作目录的本地数据状态。
+type ContextSummary struct {
+	HasResume      bool   `json:"hasResume"`
+	ResumeName     string `json:"resumeName"`
+	ResumeSyncedAt int64  `json:"resumeSyncedAt"`
+	JobCount       int    `json:"jobCount"`
+}
+
+// SetStore 注入本地 SQLite store，用于导出聊天上下文快照（允许为 nil，优雅降级）。
+func (s *Service) SetStore(st *store.Store) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.store = st
+}
+
+func (s *Service) getStore() *store.Store {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.store
+}
+
+func (s *Service) setFocusedJob(sessionID, jobID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.focusedJobs == nil {
+		s.focusedJobs = map[string]string{}
+	}
+	if jobID == "" {
+		delete(s.focusedJobs, sessionID)
+		return
+	}
+	s.focusedJobs[sessionID] = jobID
+}
+
+func (s *Service) focusedJob(sessionID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.focusedJobs[sessionID]
+}
+
+// ContextSummary 返回当前本地简历与岗位数量，供前端展示上下文挂载状态。
+func (s *Service) ContextSummary() (ContextSummary, error) {
+	st := s.getStore()
+	if st == nil {
+		return ContextSummary{}, nil
+	}
+
+	resume, err := st.LatestResume()
+	if err != nil {
+		return ContextSummary{}, err
+	}
+	jobs, err := st.ListJobs(maxContextJobsIndex)
+	if err != nil {
+		return ContextSummary{}, err
+	}
+
+	summary := ContextSummary{
+		JobCount: len(jobs),
+	}
+	if resume != nil {
+		summary.HasResume = true
+		summary.ResumeName = strings.TrimSpace(resume.Name)
+		summary.ResumeSyncedAt = resume.SyncedAt
+	}
+	return summary, nil
+}
+
+// SyncContext 把 SQLite 中的最新简历与岗位列表导出为只读 Markdown 文件到 <conversationDir>/context/ 下。
+// 当 store 为 nil 时优雅降级，不报错。
+func (s *Service) SyncContext(conversationDir string, focusedJobID string) error {
+	conversationDir = strings.TrimSpace(conversationDir)
+	if conversationDir == "" {
+		return errors.New("会话目录不能为空")
+	}
+
+	st := s.getStore()
+	if st == nil {
+		return nil
+	}
+
+	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
+		return err
+	}
+
+	focusedJobID = strings.TrimSpace(focusedJobID)
+	metaPath := filepath.Join(conversationDir, focusedJobMetaFile)
+	if focusedJobID != "" {
+		if err := renameio.WriteFile(metaPath, []byte(focusedJobID+"\n"), 0o644); err != nil {
+			return err
+		}
+	} else if raw, err := os.ReadFile(metaPath); err == nil {
+		focusedJobID = strings.TrimSpace(string(raw))
+	}
+
+	contextDir := filepath.Join(conversationDir, "context")
+	jobsDir := filepath.Join(contextDir, "jobs")
+	if err := os.MkdirAll(jobsDir, 0o755); err != nil {
+		return err
+	}
+
+	resume, err := st.LatestResume()
+	if err != nil {
+		return err
+	}
+	jobs, err := st.ListJobs(maxContextJobsIndex)
+	if err != nil {
+		return err
+	}
+
+	if err := renameio.WriteFile(filepath.Join(contextDir, "resume.md"), []byte(formatResumeMarkdown(resume)), 0o644); err != nil {
+		return err
+	}
+
+	usedNames := make(map[string]int, minInt(len(jobs), maxContextJobFiles))
+	detailPaths := make(map[string]string, minInt(len(jobs), maxContextJobFiles))
+	keepFiles := make(map[string]bool, minInt(len(jobs), maxContextJobFiles))
+
+	exportCount := minInt(len(jobs), maxContextJobFiles)
+	for i := 0; i < exportCount; i++ {
+		job := jobs[i]
+		filename := uniqueSafeJobFilename(job.ID, usedNames) + ".md"
+		relPath := "context/jobs/" + filename
+		detailPaths[job.ID] = relPath
+		keepFiles[filename] = true
+
+		content := formatJobMarkdown(job, false)
+		if err := renameio.WriteFile(filepath.Join(jobsDir, filename), []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+
+	// 清理已过期/已删除岗位的旧详情文件
+	if entries, err := os.ReadDir(jobsDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+				continue
+			}
+			if !keepFiles[entry.Name()] {
+				_ = os.Remove(filepath.Join(jobsDir, entry.Name()))
+			}
+		}
+	}
+
+	jobsIndex := formatJobsIndexMarkdown(jobs, detailPaths, exportCount)
+	if err := renameio.WriteFile(filepath.Join(contextDir, "jobs.md"), []byte(jobsIndex), 0o644); err != nil {
+		return err
+	}
+
+	if focusedJobID != "" {
+		var focused *store.Job
+		for i := range jobs {
+			if jobs[i].ID == focusedJobID {
+				focused = &jobs[i]
+				break
+			}
+		}
+		var currentContent string
+		if focused != nil {
+			currentContent = formatJobMarkdown(*focused, true)
+		} else {
+			currentContent = fmt.Sprintf("# 当前聚焦岗位\n\n未在本地岗位库中找到 ID 为 `%s` 的岗位记录（可能已被清理或尚未同步）。\n", escapeInlineCode(focusedJobID))
+		}
+		if err := renameio.WriteFile(filepath.Join(contextDir, "current-job.md"), []byte(currentContent), 0o644); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (s *Service) findJob(jobID string) *store.Job {
+	st := s.getStore()
+	if st == nil || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	jobs, err := st.ListJobs(maxContextJobsIndex)
+	if err != nil {
+		return nil
+	}
+	for i := range jobs {
+		if jobs[i].ID == jobID {
+			return &jobs[i]
+		}
+	}
+	return nil
+}
+
+// safeJobFilename 把岗位 ID 转成安全的单层文件名（不含扩展名与路径分隔符）。
+func safeJobFilename(id string) string {
+	raw := strings.TrimSpace(id)
+	var b strings.Builder
+	b.Grow(len(raw))
+	prevUnderscore := false
+	for _, r := range raw {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
+		if ok {
+			b.WriteRune(r)
+			prevUnderscore = false
+			continue
+		}
+		if !prevUnderscore {
+			b.WriteByte('_')
+			prevUnderscore = true
+		}
+	}
+	cleaned := strings.Trim(b.String(), "_-")
+	if len(cleaned) > 80 {
+		cleaned = strings.TrimRight(cleaned[:80], "_-")
+	}
+	if cleaned == "" {
+		if raw == "" {
+			return "job"
+		}
+		sum := sha256.Sum256([]byte(raw))
+		return fmt.Sprintf("job-%x", sum[:6])
+	}
+	return cleaned
+}
+
+func uniqueSafeJobFilename(id string, used map[string]int) string {
+	base := safeJobFilename(id)
+	count := used[base]
+	used[base] = count + 1
+	if count == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s-%d", base, count+1)
+}
+
+func formatResumeMarkdown(resume *store.Resume) string {
+	var b strings.Builder
+	b.WriteString("# 我的在线简历\n\n")
+	if resume == nil {
+		b.WriteString("暂未同步在线简历。\n\n")
+		b.WriteString("提示：请在浏览器打开 BOSS 直聘「在线简历」页面，并在侧边栏点击「同步简历」，同步后此处会自动更新。\n")
+		return b.String()
+	}
+
+	if name := strings.TrimSpace(resume.Name); name != "" {
+		b.WriteString("- 姓名：" + name + "\n")
+	}
+	if phone := strings.TrimSpace(resume.Phone); phone != "" {
+		b.WriteString("- 电话：" + phone + "\n")
+	}
+	if email := strings.TrimSpace(resume.Email); email != "" {
+		b.WriteString("- 邮箱：" + email + "\n")
+	}
+	if resume.SyncedAt > 0 {
+		b.WriteString("- 同步时间：" + formatTimestamp(resume.SyncedAt) + "\n")
+	}
+	if url := strings.TrimSpace(resume.URL); url != "" {
+		b.WriteString("- 来源链接：" + url + "\n")
+	}
+
+	wroteSection := false
+	for _, section := range resume.Sections {
+		text := strings.TrimSpace(section.Text)
+		if text == "" {
+			continue
+		}
+		label := strings.TrimSpace(section.Label)
+		if label == "" {
+			label = strings.TrimSpace(section.Key)
+		}
+		if label == "" {
+			label = "未命名分区"
+		}
+		b.WriteString("\n## " + label + "\n\n")
+		b.WriteString(text + "\n")
+		wroteSection = true
+	}
+
+	if !wroteSection {
+		if text := strings.TrimSpace(resume.Text); text != "" {
+			b.WriteString("\n## 简历全文\n\n")
+			b.WriteString(text + "\n")
+		} else {
+			b.WriteString("\n（简历正文为空）\n")
+		}
+	}
+
+	return b.String()
+}
+
+func formatJobsIndexMarkdown(jobs []store.Job, detailPaths map[string]string, exportedCount int) string {
+	var b strings.Builder
+	b.WriteString("# 最近浏览的岗位目录\n\n")
+	if len(jobs) == 0 {
+		b.WriteString("暂无已同步的岗位记录。\n\n")
+		b.WriteString("提示：在浏览器打开 BOSS 直聘岗位详情页时，扩展会自动将职位信息同步到本地。\n")
+		return b.String()
+	}
+
+	b.WriteString(fmt.Sprintf("共 %d 个已同步岗位（最近 %d 个已导出完整 JD 到 `context/jobs/` 目录，按最近查看时间倒序排列）。\n\n", len(jobs), exportedCount))
+	b.WriteString("| 岗位 ID | 职位 | 公司 | 薪资 | 条件 | 浏览次数 | 最近查看时间 | 详细文件 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+
+	for _, job := range jobs {
+		title := fallbackText(job.Title, "未命名岗位")
+		company := fallbackText(job.Company, "—")
+		salary := fallbackText(job.Salary, "—")
+		meta := fallbackText(strings.Join(job.Meta, " / "), "—")
+		lastSeen := fallbackText(formatTimestamp(job.LastSeen), "—")
+		fileCell := "—"
+		if path, ok := detailPaths[job.ID]; ok {
+			fileCell = "`" + path + "`"
+		}
+		b.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %d | %s | %s |\n",
+			escapeTableCell(escapeInlineCode(job.ID)),
+			escapeTableCell(title),
+			escapeTableCell(company),
+			escapeTableCell(salary),
+			escapeTableCell(meta),
+			job.Visits,
+			escapeTableCell(lastSeen),
+			fileCell,
+		))
+	}
+
+	return b.String()
+}
+
+func formatJobMarkdown(job store.Job, focused bool) string {
+	var b strings.Builder
+	title := fallbackText(job.Title, "未命名岗位")
+	if focused {
+		b.WriteString("# 当前聚焦岗位：" + title + "\n\n")
+	} else {
+		b.WriteString("# " + title + "\n\n")
+	}
+
+	b.WriteString("- 岗位 ID：`" + escapeInlineCode(job.ID) + "`\n")
+	if company := strings.TrimSpace(job.Company); company != "" {
+		b.WriteString("- 公司：" + company + "\n")
+	}
+	if salary := strings.TrimSpace(job.Salary); salary != "" {
+		b.WriteString("- 薪资：" + salary + "\n")
+	}
+	if len(job.Meta) > 0 {
+		b.WriteString("- 条件：" + strings.Join(job.Meta, " / ") + "\n")
+	}
+	if len(job.Tags) > 0 {
+		b.WriteString("- 标签：" + strings.Join(job.Tags, "、") + "\n")
+	}
+	b.WriteString(fmt.Sprintf("- 浏览次数：%d\n", job.Visits))
+	if job.FirstSeen > 0 {
+		b.WriteString("- 首次查看：" + formatTimestamp(job.FirstSeen) + "\n")
+	}
+	if job.LastSeen > 0 {
+		b.WriteString("- 最近查看：" + formatTimestamp(job.LastSeen) + "\n")
+	}
+	if url := strings.TrimSpace(job.URL); url != "" {
+		b.WriteString("- 原页面链接：" + url + "\n")
+	}
+
+	b.WriteString("\n## 职位描述\n\n")
+	if desc := strings.TrimSpace(job.Description); desc != "" {
+		b.WriteString(desc + "\n")
+	} else {
+		b.WriteString("（暂无职位描述）\n")
+	}
+
+	return b.String()
+}
+
+func formatTimestamp(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Local().Format("2006-01-02 15:04:05")
+}
+
+func escapeTableCell(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	return strings.TrimSpace(s)
+}
+
+func escapeInlineCode(s string) string {
+	return strings.ReplaceAll(strings.TrimSpace(s), "`", "'")
+}
+
+func fallbackText(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(s)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

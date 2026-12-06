@@ -42,6 +42,17 @@ echo "==> 4/4 组装 .app"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp /tmp/boss-bin "$OUT/Contents/MacOS/$APP_NAME"
+# 图标：macOS 只认 .icns（Finder/Dock 不读 png）；appicon.png 更新过就先重新生成
+if [ -f build/darwin/icons.icns ] && [ build/appicon.png -nt build/darwin/icons.icns ] && command -v wails3 >/dev/null 2>&1; then
+  (cd build && wails3 generate icons -input appicon.png -macfilename darwin/icons.icns) >/dev/null 2>&1 || true
+fi
+if [ -f build/darwin/icons.icns ]; then
+  cp build/darwin/icons.icns "$OUT/Contents/Resources/icons.icns"
+  ICON_FILE=icons
+else
+  cp build/appicon.png "$OUT/Contents/Resources/appicon.png"
+  ICON_FILE=appicon
+fi
 if [ "${THIN:-0}" = "1" ]; then
   echo "    （thin 包：不打包 runtime）"
 else
@@ -49,7 +60,6 @@ else
   cp -R runtime/pi "$OUT/Contents/Resources/runtime/pi"
   cp "runtime/bun-$ARCH" "$OUT/Contents/Resources/runtime/bun"
 fi
-cp build/appicon.png "$OUT/Contents/Resources/appicon.png"
 
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -60,7 +70,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>boss</string>
   <key>CFBundleIdentifier</key><string>com.ruanbw.boss</string>
   <key>CFBundleExecutable</key><string>$APP_NAME</string>
-  <key>CFBundleIconFile</key><string>appicon</string>
+  <key>CFBundleIconFile</key><string>$ICON_FILE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>1</string>

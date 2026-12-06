@@ -84,7 +84,29 @@ func TestWriteModelsMapsProtocolAndIncludesDefault(t *testing.T) {
 		}
 	}
 
+	// 仅填写 Models 未显式选 DefaultModel 时，也应自动回退到第一项并生成 models.json
+	if _, err := ps.UpsertProvider(store.Provider{
+		ID:      "p2",
+		Name:    "fallback",
+		Kind:    "openai",
+		BaseURL: "https://api.example.test/v1",
+		APIKey:  "sk-test",
+		Models:  []string{"gpt-4o-mini", "gpt-4o"},
+	}); err != nil {
+		t.Fatalf("upsert fallback provider: %v", err)
+	}
+	got, ok := ps.DefaultModel()
+	if !ok || got.DefaultModel != "gpt-4o-mini" {
+		t.Fatalf("DefaultModel() = (%+v, %v), want gpt-4o-mini", got, ok)
+	}
+	if _, err := os.Stat(ps.Paths().ModelsJSON); err != nil {
+		t.Fatalf("models.json should be created from Models fallback: %v", err)
+	}
+
 	// 删除最后一个提供商后应移除旧 models.json，不残留过期配置
+	if err := ps.DeleteProvider("p2"); err != nil {
+		t.Fatalf("delete p2: %v", err)
+	}
 	if err := ps.DeleteProvider("p1"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}

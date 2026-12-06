@@ -177,14 +177,27 @@ func (p *ProviderStore) DeleteProvider(id string) error {
 	return p.saveLocked(kept)
 }
 
-// DefaultModel 返回最近保存、且选了默认模型的提供商配置。
+func effectiveDefaultModel(provider store.Provider) string {
+	if m := strings.TrimSpace(provider.DefaultModel); m != "" {
+		return m
+	}
+	for _, id := range provider.Models {
+		if m := strings.TrimSpace(id); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// DefaultModel 返回最近保存、且有可用模型的提供商配置（缺省回退到 Models 第一项）。
 func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 	list, err := p.ListProviders()
 	if err != nil {
 		return store.Provider{}, false
 	}
 	for _, provider := range list {
-		if provider.DefaultModel != "" {
+		if model := effectiveDefaultModel(provider); model != "" {
+			provider.DefaultModel = model
 			return provider, true
 		}
 	}
@@ -204,7 +217,8 @@ func (p *ProviderStore) writeModelsLocked(list []store.Provider) error {
 	}
 	provider := store.Provider{}
 	for _, item := range list {
-		if item.DefaultModel != "" && strings.TrimSpace(item.BaseURL) != "" {
+		if model := effectiveDefaultModel(item); model != "" && strings.TrimSpace(item.BaseURL) != "" {
+			item.DefaultModel = model
 			provider = item
 			break
 		}

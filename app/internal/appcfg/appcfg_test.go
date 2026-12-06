@@ -259,35 +259,6 @@ func TestFilterRulesDefaultsNormalizationAndExplicitClear(t *testing.T) {
 	}
 }
 
-func TestResolveMigratesLegacyHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	legacy := filepath.Join(home, legacyHomeDirName)
-	if err := os.MkdirAll(filepath.Join(legacy, ".pi", "sessions"), 0o755); err != nil {
-		t.Fatalf("准备旧目录失败: %v", err)
-	}
-	marker := filepath.Join(legacy, "providers.json")
-	if err := os.WriteFile(marker, []byte("[]"), 0o644); err != nil {
-		t.Fatalf("准备旧 providers.json 失败: %v", err)
-	}
-
-	paths, err := Resolve()
-	if err != nil {
-		t.Fatalf("Resolve 失败: %v", err)
-	}
-
-	if want := filepath.Join(home, homeDirName); paths.Root != want {
-		t.Errorf("Root = %q, 期望 %q", paths.Root, want)
-	}
-	if _, err := os.Stat(filepath.Join(paths.Root, "providers.json")); err != nil {
-		t.Errorf("providers.json 未迁移过来: %v", err)
-	}
-	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
-		t.Errorf("旧目录应已搬走，仍存在: %v", err)
-	}
-}
-
 func TestLoadSettingsBacksUpBrokenJSON(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

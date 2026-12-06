@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, type Resume } from '@/lib/api.ts';
-import { isResumeUrl } from '@/lib/boss/resume.ts';
+import { isResumeUrl } from '@/lib/jobdesk/resume.ts';
 
 export function useResume() {
   const [resume, setResume] = useState<Resume | null>(null);

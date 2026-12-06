@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isJobDetailUrl, type JobInfo } from '@/lib/boss/messages.ts';
+import { isJobDetailUrl, type JobInfo } from '@/lib/jobdesk/messages.ts';
 
 export type JobStatus = 'loading' | 'ready' | 'not-job-page' | 'no-data';
 

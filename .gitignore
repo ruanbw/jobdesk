@@ -26,9 +26,8 @@ stats-*.json
 
 # Go / Wails app
 app/bin
-# 直接 go build 会落在模块根目录（app/jobdesk），bossapp 是改名前的模板产物
+# 直接 go build 会落在模块根目录（app/jobdesk）
 app/jobdesk
-app/bossapp
 app/frontend/node_modules
 app/frontend/dist
 app/frontend/bindings

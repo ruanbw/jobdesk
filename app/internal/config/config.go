@@ -14,9 +14,6 @@ type Config struct {
 const (
 	appDirName = "jobdesk-app"
 	dbFileName = "jobdesk.db"
-
-	legacyAppDirName = "boss-app"
-	legacyDBFileName = "boss.db"
 )
 
 func Dir() (string, error) {
@@ -25,12 +22,6 @@ func Dir() (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(base, appDirName)
-	// 从 boss 改名过来：整目录搬过去，本地岗位/简历库不丢
-	if _, statErr := os.Stat(dir); os.IsNotExist(statErr) {
-		if legacy := filepath.Join(base, legacyAppDirName); exists(legacy) {
-			_ = os.Rename(legacy, dir)
-		}
-	}
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
@@ -40,19 +31,9 @@ func Load(port int) (*Config, error) {
 		return nil, err
 	}
 	dbPath := filepath.Join(dir, dbFileName)
-	if _, statErr := os.Stat(dbPath); os.IsNotExist(statErr) {
-		if legacy := filepath.Join(dir, legacyDBFileName); exists(legacy) {
-			_ = os.Rename(legacy, dbPath)
-		}
-	}
 	return &Config{
 		Dir:    dir,
 		DBPath: dbPath,
 		Port:   port,
 	}, nil
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

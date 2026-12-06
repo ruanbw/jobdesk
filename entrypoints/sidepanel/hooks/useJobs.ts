@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, type Job } from '@/lib/api.ts';
-import { pendingCount } from '@/lib/boss/outbox.ts';
+import { pendingCount } from '@/lib/jobdesk/outbox.ts';
 
 export function useJobs() {
   const [jobs, setJobs] = useState<Job[]>([]);

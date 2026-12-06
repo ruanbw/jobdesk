@@ -13,9 +13,9 @@ import {
   type Resume,
   type ViewedJobSummary,
 } from '@/lib/api.ts';
-import type { JobInfo } from '@/lib/boss/messages.ts';
-import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
-import { jobId } from '@/lib/boss/url.ts';
+import type { JobInfo } from '@/lib/jobdesk/messages.ts';
+import { enqueue, flushAndReport, pendingCount } from '@/lib/jobdesk/outbox.ts';
+import { jobId } from '@/lib/jobdesk/url.ts';
 import { pushPendingTheme } from '@/lib/theme.ts';
 
 type Message =

@@ -1,12 +1,10 @@
 import { browser } from 'wxt/browser'
 
 import { api } from './api.ts'
-import { migrateKey } from './storage.ts'
 
 export type Theme = 'auto' | 'light' | 'dark'
 
 const KEY = 'jobdesk:theme'
-const LEGACY_KEY = 'boss:theme'
 // 离线时选的主题还没推给桌面端
 const DIRTY_KEY = 'jobdesk:themeDirty'
 const THEMES: Theme[] = ['auto', 'light', 'dark']
@@ -25,7 +23,6 @@ export function applyTheme(theme: Theme) {
 }
 
 export async function loadTheme(): Promise<Theme> {
-  await migrateKey(KEY, LEGACY_KEY)
   const stored = await browser.storage.local.get(KEY)
   return normalizeTheme(stored[KEY] as string | undefined)
 }

@@ -129,7 +129,7 @@ function modelsFromProviders(providers: Provider[]): {
   }
   return {
     options: ids.map((id) => ({ provider: 'jobdesk', id, name: id })),
-    defaultKey: primary ? `boss/${primary}` : '',
+    defaultKey: primary ? `jobdesk/${primary}` : '',
     providerLabel: active.name?.trim() || active.kind || '默认平台',
   }
 }
@@ -294,7 +294,7 @@ export default function Chat({
     const modelId = rest.join('/')
     if (!modelId) return
     try {
-      await SetModel(sessionId, provider ?? 'boss', modelId)
+      await SetModel(sessionId, provider ?? 'jobdesk', modelId)
     } catch {
       // ignore if session already uses it or fails
     }

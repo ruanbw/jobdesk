@@ -12,7 +12,7 @@ import {
   watchFilterRulesChanges,
   type FilterRules,
 } from '@/lib/api.ts'
-import { MAX_MIN_SALARY_K } from '@/lib/boss/filter.ts'
+import { MAX_MIN_SALARY_K } from '@/lib/jobdesk/filter.ts'
 import { saveTheme, syncThemeFromApp, watchThemeChanges, type Theme } from '@/lib/theme.ts'
 import { Button, Notice, cn } from '@/entrypoints/sidepanel/ui'
 import { BrandMark, IconCheck, IconMonitor, IconMoon, IconSun } from '@/entrypoints/sidepanel/ui/icons.tsx'

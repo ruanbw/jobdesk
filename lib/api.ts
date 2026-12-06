@@ -2,8 +2,7 @@ import {
   DEFAULT_FILTER_RULES,
   normalizeFilterRules,
   type FilterRules,
-} from '@/lib/boss/filter.ts';
-import { migrateKey } from '@/lib/storage.ts';
+} from '@/lib/jobdesk/filter.ts';
 import { browser } from 'wxt/browser';
 
 export { DEFAULT_FILTER_RULES, normalizeFilterRules, type FilterRules };
@@ -156,14 +155,11 @@ export interface Settings {
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:7382';
 const SETTINGS_KEY = 'jobdesk:settings';
-const LEGACY_SETTINGS_KEY = 'boss:settings';
 const FILTER_RULES_KEY = 'jobdesk:filterRules';
-const LEGACY_FILTER_RULES_KEY = 'boss:filterRules';
 // 离线期间改过规则、还没推给桌面端
 const FILTER_RULES_DIRTY_KEY = 'jobdesk:filterRulesDirty';
 
 export async function getSettings(): Promise<Settings> {
-  await migrateKey(SETTINGS_KEY, LEGACY_SETTINGS_KEY);
   const stored = await browser.storage.local.get(SETTINGS_KEY);
   const value = (stored[SETTINGS_KEY] as Partial<Settings> | undefined) ?? {};
   return { baseUrl: value.baseUrl || DEFAULT_BASE_URL };
@@ -174,7 +170,6 @@ export async function saveSettings(settings: Settings): Promise<void> {
 }
 
 export async function loadCachedFilterRules(): Promise<FilterRules> {
-  await migrateKey(FILTER_RULES_KEY, LEGACY_FILTER_RULES_KEY);
   const stored = await browser.storage.local.get(FILTER_RULES_KEY);
   const value = stored[FILTER_RULES_KEY] as Partial<FilterRules> | undefined;
   return normalizeFilterRules(value);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { SYNC_KEY, type SyncState } from '@/lib/boss/outbox.ts';
+import { SYNC_KEY, type SyncState } from '@/lib/jobdesk/outbox.ts';
 
 export function useSyncState() {
   const [state, setState] = useState<SyncState | null>(null);

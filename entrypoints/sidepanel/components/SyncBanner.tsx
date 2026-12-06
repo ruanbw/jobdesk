@@ -1,4 +1,4 @@
-import type { SyncState } from '@/lib/boss/outbox.ts'
+import type { SyncState } from '@/lib/jobdesk/outbox.ts'
 import { describeFetchError } from '@/lib/errors.ts'
 
 import { Button } from '../ui'

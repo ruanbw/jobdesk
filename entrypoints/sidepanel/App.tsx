@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { jobId } from '@/lib/boss/url.ts'
+import { jobId } from '@/lib/jobdesk/url.ts'
 import { Diagnose } from './components/Diagnose.tsx'
 import { HistoryView } from './components/HistoryView.tsx'
 import { JobView } from './components/JobView.tsx'

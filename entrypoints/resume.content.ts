@@ -1,5 +1,5 @@
-import type { ContentMessage } from '@/lib/boss/messages.ts';
-import { extractResume } from '@/lib/boss/resume.ts';
+import type { ContentMessage } from '@/lib/jobdesk/messages.ts';
+import { extractResume } from '@/lib/jobdesk/resume.ts';
 
 export default defineContentScript({
   matches: ['*://*.zhipin.com/web/geek/resume*', '*://*.zhipin.com/geek/resume*'],

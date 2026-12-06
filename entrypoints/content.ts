@@ -1,5 +1,5 @@
-import { diagnose, extractJobInfo } from '@/lib/boss/extract.ts';
-import type { ContentMessage, JobInfo } from '@/lib/boss/messages.ts';
+import { diagnose, extractJobInfo } from '@/lib/jobdesk/extract.ts';
+import type { ContentMessage, JobInfo } from '@/lib/jobdesk/messages.ts';
 
 export default defineContentScript({
   matches: ['*://*.zhipin.com/job_detail/*'],

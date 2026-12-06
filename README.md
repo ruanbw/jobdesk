@@ -35,13 +35,11 @@ cd app && ./scripts/build-app.sh
 | `~/.jobdesk/` | providers.json、settings.json、`.pi/`（模型、会话、技能） |
 | `~/Library/Application Support/jobdesk-app/` | `jobdesk.db`（岗位、简历、进度） |
 
-旧版本（`boss`）的 `~/.boss/` 与 `boss-app/` 目录在首次启动时自动迁移。
-
 ## 目录
 
 ```text
 entrypoints/    扩展：background、content scripts、sidepanel、options
-lib/            扩展共享逻辑（api、主题、storage、lib/boss/ 为 BOSS 页面适配）
+lib/            扩展共享逻辑（api、主题、storage、lib/jobdesk/ 为 BOSS 页面适配）
 app/            桌面端：Go 内部包 + Wails 前端
 public/icon.svg 品牌图标源文件（唯一来源）
 scripts/        gen-icons.sh

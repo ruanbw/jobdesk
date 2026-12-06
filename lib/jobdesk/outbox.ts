@@ -1,6 +1,5 @@
 import { browser } from 'wxt/browser';
 
-import { migrateKey } from '../storage.ts';
 import { api, type JobInput, type Resume } from '../api.ts';
 
 export type OutboxOp =
@@ -23,9 +22,6 @@ export interface SyncState extends FlushResult {
 export const SYNC_KEY = 'jobdesk:sync';
 
 const KEY = 'jobdesk:outbox';
-// 品牌改名前的键：不搬过来，旧版没补传的岗位/简历就永远读不到了
-const LEGACY_KEY = 'boss:outbox';
-const LEGACY_SYNC_KEY = 'boss:sync';
 const MAX_OPS = 300;
 
 // 同一时间只允许一个 flush 在跑，避免重复上报
@@ -49,8 +45,6 @@ function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function read(): Promise<OutboxOp[]> {
-  // 一次性把旧键队列搬过来（migrateKey 自身按 key 记忆，重复调用几乎无开销）
-  await migrateKey(KEY, LEGACY_KEY);
   const stored = await browser.storage.local.get(KEY);
   return (stored[KEY] as OutboxOp[] | undefined) ?? [];
 }
@@ -145,7 +139,6 @@ export async function enqueueAndFlush(op: OutboxOp): Promise<FlushResult> {
 }
 
 export async function flushAndReport(): Promise<FlushResult> {
-  await migrateKey(SYNC_KEY, LEGACY_SYNC_KEY);
   const result = await flush();
   if (result.sent === 0 && result.pending === 0 && !result.error) {
     const stored = await browser.storage.local.get(SYNC_KEY);

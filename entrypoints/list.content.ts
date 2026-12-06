@@ -7,15 +7,15 @@ import {
   type ListContext,
   type ViewedJobSummary,
 } from '@/lib/api.ts';
-import { evaluateJobCard } from '@/lib/boss/filter.ts';
-import { jobId } from '@/lib/boss/url.ts';
+import { evaluateJobCard } from '@/lib/jobdesk/filter.ts';
+import { jobId } from '@/lib/jobdesk/url.ts';
 
-const STYLE_ID = 'boss-list-filter-style';
-const HOST_ID = 'boss-list-filter-host';
-const BAR_CLASS = 'boss-lf-bar';
-const CLASS_VIEWED_DIM = 'boss-lf-viewed-dim';
-const CLASS_FLAGGED_DIM = 'boss-lf-flagged-dim';
-const CLASS_HIDDEN = 'boss-lf-hidden';
+const STYLE_ID = 'jobdesk-list-filter-style';
+const HOST_ID = 'jobdesk-list-filter-host';
+const BAR_CLASS = 'jobdesk-lf-bar';
+const CLASS_VIEWED_DIM = 'jobdesk-lf-viewed-dim';
+const CLASS_FLAGGED_DIM = 'jobdesk-lf-flagged-dim';
+const CLASS_HIDDEN = 'jobdesk-lf-hidden';
 
 const PRIMARY_CARD_SELECTORS = [
   'li.job-card-wrapper',
@@ -540,7 +540,7 @@ function applyCardDecoration(
   const viewedClass = !opts.hidden && !opts.flagged && Boolean(opts.viewed) && opts.dimViewed;
   const needsBar = Boolean(opts.viewed) || opts.reasons.length > 0;
 
-  // 页面重渲染可能把我们注入的节点与 class 抹掉，而 data-boss-lf-sig 还留在
+  // 页面重渲染可能把我们注入的节点与 class 抹掉，而 data-jobdesk-lf-sig 还留在
   // 这个 li 上。只看签名会永久短路，徐标/灰显/隐藏再也回不来。
   const intact = decorationIntact(
     card,
@@ -548,8 +548,8 @@ function applyCardDecoration(
     needsBar,
   );
 
-  if (card.dataset.bossLfSig === sig && intact) return;
-  card.dataset.bossLfSig = sig;
+  if (card.dataset.jobdeskLfSig === sig && intact) return;
+  card.dataset.jobdeskLfSig = sig;
 
   card.classList.toggle(CLASS_HIDDEN, hiddenClass);
   card.classList.toggle(CLASS_FLAGGED_DIM, flaggedClass);
@@ -572,14 +572,14 @@ function applyCardDecoration(
 
   if (opts.viewed) {
     const badge = document.createElement('span');
-    badge.className = 'boss-lf-badge boss-lf-badge-viewed';
+    badge.className = 'jobdesk-lf-badge jobdesk-lf-badge-viewed';
     badge.textContent = `已看 ${opts.viewed.visits} 次`;
     bar.appendChild(badge);
   }
 
   for (const reason of opts.reasons) {
     const badge = document.createElement('span');
-    badge.className = 'boss-lf-badge boss-lf-badge-flag';
+    badge.className = 'jobdesk-lf-badge jobdesk-lf-badge-flag';
     badge.textContent = reason;
     bar.appendChild(badge);
   }
@@ -622,7 +622,7 @@ function ensurePageStyles() {
       line-height: 1.35;
       pointer-events: auto;
     }
-    .${BAR_CLASS} .boss-lf-badge {
+    .${BAR_CLASS} .jobdesk-lf-badge {
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -636,12 +636,12 @@ function ensurePageStyles() {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .${BAR_CLASS} .boss-lf-badge-viewed {
+    .${BAR_CLASS} .jobdesk-lf-badge-viewed {
       background: rgba(13, 148, 136, 0.11);
       color: #0f766e;
       border: 1px solid rgba(13, 148, 136, 0.28);
     }
-    .${BAR_CLASS} .boss-lf-badge-flag {
+    .${BAR_CLASS} .jobdesk-lf-badge-flag {
       background: rgba(220, 38, 38, 0.1);
       color: #dc2626;
       border: 1px solid rgba(220, 38, 38, 0.28);

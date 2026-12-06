@@ -7,7 +7,7 @@
     <title>JobDesk · 求职台</title>
     <script>
       try {
-        var t = localStorage.getItem('jobdesk:theme') || localStorage.getItem('boss:theme');
+        var t = localStorage.getItem('jobdesk:theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>

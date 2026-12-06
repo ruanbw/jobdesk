@@ -9,8 +9,8 @@ import {
   type Job,
   type JobStage,
 } from '@/lib/api.ts'
-import type { JobInfo } from '@/lib/boss/messages.ts'
-import { jobId } from '@/lib/boss/url.ts'
+import type { JobInfo } from '@/lib/jobdesk/messages.ts'
+import { jobId } from '@/lib/jobdesk/url.ts'
 import { describeFetchError } from '@/lib/errors.ts'
 import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'

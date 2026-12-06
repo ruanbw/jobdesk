@@ -91,7 +91,7 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 }
 
 func (s *Server) health(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "boss-app"})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "jobdesk-app"})
 }
 
 func (s *Server) postJob(c *gin.Context) {

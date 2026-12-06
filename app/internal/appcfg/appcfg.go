@@ -19,10 +19,7 @@ import (
 	"jobdesk/internal/store"
 )
 
-const (
-	homeDirName       = ".jobdesk"
-	legacyHomeDirName = ".boss"
-)
+const homeDirName = ".jobdesk"
 
 type Paths struct {
 	Root          string
@@ -42,13 +39,6 @@ func Resolve() (Paths, error) {
 		return Paths{}, err
 	}
 	root := filepath.Join(home, homeDirName)
-	// 品牌改名（boss → JobDesk）：旧目录整体搬过来，providers/settings/会话都不丢
-	if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
-		legacy := filepath.Join(home, legacyHomeDirName)
-		if _, legacyErr := os.Stat(legacy); legacyErr == nil {
-			_ = os.Rename(legacy, root)
-		}
-	}
 	piDir := filepath.Join(root, ".pi")
 
 	paths := Paths{

@@ -1,11 +1,11 @@
 import type { ChatTurn, ReplyResult, ReplyScenario } from '@/lib/api.ts';
-import { extractJobInfo } from '@/lib/boss/extract.ts';
-import type { JobInfo } from '@/lib/boss/messages.ts';
+import { extractJobInfo } from '@/lib/jobdesk/extract.ts';
+import type { JobInfo } from '@/lib/jobdesk/messages.ts';
 
-const ACTIONS_ID = 'boss-chat-actions';
-const BUTTON_ID = 'boss-greeting-button';
-const REPLY_BUTTON_ID = 'boss-reply-button';
-const POPOVER_ID = 'boss-reply-popover';
+const ACTIONS_ID = 'jobdesk-chat-actions';
+const BUTTON_ID = 'jobdesk-greeting-button';
+const REPLY_BUTTON_ID = 'jobdesk-reply-button';
+const POPOVER_ID = 'jobdesk-reply-popover';
 
 const SCENARIOS: { key: ReplyScenario; label: string }[] = [
   { key: 'auto', label: '智能续聊' },
@@ -394,7 +394,7 @@ const POPOVER_CSS = `
   overflow: hidden;
   font-size: 13px;
   line-height: 1.5;
-  animation: boss-pop-in 0.14s ease-out;
+  animation: jobdesk-pop-in 0.14s ease-out;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -418,7 +418,7 @@ const POPOVER_CSS = `
   }
 }
 
-@keyframes boss-pop-in {
+@keyframes jobdesk-pop-in {
   from { opacity: 0; transform: translateY(4px) scale(0.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
@@ -602,10 +602,10 @@ const POPOVER_CSS = `
   border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: boss-spin 0.7s linear infinite;
+  animation: jobdesk-spin 0.7s linear infinite;
 }
 
-@keyframes boss-spin {
+@keyframes jobdesk-spin {
   to { transform: rotate(360deg); }
 }
 

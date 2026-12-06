@@ -32,7 +32,8 @@ function daysSince(ts?: number) {
 export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
   if (!funnel) return null
   const steps = [
-    { label: '浏览', value: funnel.total, rate: '' },
+    // 「浏览」用仅浏览计数，不能拿岗位库总数顶替（否则首段永远是全库数，看着像全谈过了）
+    { label: '仅浏览', value: funnel.viewed, rate: '' },
     { label: '打招呼', value: funnel.greeted, rate: formatRate(funnel.greetRate) },
     { label: '投递', value: funnel.applied, rate: formatRate(funnel.applyRate) },
     { label: '面试', value: funnel.interviewing, rate: formatRate(funnel.interviewRate) },
@@ -41,6 +42,7 @@ export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
   const max = Math.max(1, ...steps.map((step) => step.value))
 
   return (
+    <>
     <div className="flex items-end gap-1.5 rounded-2xl bg-surface px-4 py-3">
       {steps.map((step, idx) => {
         const height = Math.max(6, Math.round((step.value / max) * 34))
@@ -63,6 +65,10 @@ export function FunnelBar({ funnel }: { funnel: Funnel | null }) {
         )
       })}
     </div>
+    <p className="px-1 text-[10.5px] leading-relaxed text-muted/80">
+      各阶段为累计口径（含后续阶段）；转化率分母不含「不合适」，共 {funnel.total} 个岗位
+    </p>
+    </>
   )
 }
 

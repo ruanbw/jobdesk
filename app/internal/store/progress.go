@@ -71,13 +71,14 @@ func (JobEvent) TableName() string { return "job_events" }
 
 // Funnel 是投递漏斗统计，所有计数都是「进入该阶段及以后」的岗位数。
 type Funnel struct {
-	Total         int     `json:"total"`         // 岗位库总数
+	Total         int     `json:"total"`         // 岗位库总数（含「不合适」）
+	Considered    int     `json:"considered"`    // 排除「不合适」后的有效基数
 	Viewed        int     `json:"viewed"`        // 仅浏览
 	Greeted       int     `json:"greeted"`       // 已打招呼及以后
 	Applied       int     `json:"applied"`       // 已投简历及以后
 	Interviewing  int     `json:"interviewing"`  // 面试中及以后
 	Offer         int     `json:"offer"`         // Offer
-	GreetRate     float64 `json:"greetRate"`     // 打招呼 / 总数
+	GreetRate     float64 `json:"greetRate"`     // 打招呼 / 有效基数
 	ApplyRate     float64 `json:"applyRate"`     // 投递 / 打招呼
 	InterviewRate float64 `json:"interviewRate"` // 面试 / 投递
 	OfferRate     float64 `json:"offerRate"`     // Offer / 面试
@@ -190,16 +191,20 @@ func (s *Store) Funnel() (Funnel, error) {
 	}
 
 	f := Funnel{}
-	for _, count := range stats {
+	for stage, count := range stats {
+		// 「不合适」不进漏斗：它既不是推进也没有转化，算进总数只会把所有比率拉低
 		f.Total += count
+		if stage != StageIgnored {
+			f.Considered += count
+		}
 	}
-	f.Viewed = f.Total
+	f.Viewed = stats[StageNone]
 	f.Greeted = stats[StageGreeted] + stats[StageApplied] + stats[StageInterview] + stats[StageOffer] + stats[StageRejected]
 	f.Applied = stats[StageApplied] + stats[StageInterview] + stats[StageOffer] + stats[StageRejected]
 	f.Interviewing = stats[StageInterview] + stats[StageOffer]
 	f.Offer = stats[StageOffer]
 
-	f.GreetRate = ratio(f.Greeted, f.Total)
+	f.GreetRate = ratio(f.Greeted, f.Considered)
 	f.ApplyRate = ratio(f.Applied, f.Greeted)
 	f.InterviewRate = ratio(f.Interviewing, f.Applied)
 	f.OfferRate = ratio(f.Offer, f.Interviewing)

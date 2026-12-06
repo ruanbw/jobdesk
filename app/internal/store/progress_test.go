@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -261,6 +262,18 @@ func TestFunnelAndStageStats(t *testing.T) {
 	}
 	if funnel.GreetRate <= 0 || funnel.OfferRate <= 0 {
 		t.Errorf("unexpected rates: %+v", funnel)
+	}
+
+	// 「仅浏览」是独立字段，不能等于 Total（否则漏斗首段永远是岗位库总数）
+	if funnel.Viewed != 1 {
+		t.Errorf("viewed = %d, want 1", funnel.Viewed)
+	}
+	// 转化率分母排除「不合适」，否则标一个 ignored 就会把所有比率拉低
+	if funnel.Considered != 7 {
+		t.Errorf("considered = %d, want 7", funnel.Considered)
+	}
+	if want := 5.0 / 7.0; math.Abs(funnel.GreetRate-want) > 1e-9 {
+		t.Errorf("greetRate = %v, want %v", funnel.GreetRate, want)
 	}
 }
 

@@ -69,19 +69,23 @@ function findSendButton(): HTMLElement | null {
   );
 }
 
+const CHAT_CONTAINER_SELECTORS =
+  '[class*="chat"], [class*="dialog"], [class*="window"], [class*="conversation"]';
+
 function findEditor(): HTMLElement | null {
   const candidates = Array.from(
     document.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea'),
   ).filter(isVisible);
   if (!candidates.length) return null;
 
+  // 输入框必须与发送按钮同属一个对话容器。脚本匹配整个 zhipin.com，
+  // 原先用「全文档最后一个可见输入框」兜底，会把回复写进反馈/备注/搜索框，
+  // 而 insertText 仍返回成功、浮层显示「已填入」。宁可报「未找到输入框」。
   const send = findSendButton();
-  const container = send?.closest<HTMLElement>('[class*="chat"], [class*="dialog"], [class*="window"], [class*="conversation"]');
-  if (container) {
-    const inside = candidates.find((el) => container.contains(el));
-    if (inside) return inside;
-  }
-  return candidates[candidates.length - 1] ?? null;
+  if (!send) return null;
+  const container = send.closest<HTMLElement>(CHAT_CONTAINER_SELECTORS);
+  if (!container) return null;
+  return candidates.find((el) => container.contains(el)) ?? null;
 }
 
 /** 写入输入框：contenteditable 用 execCommand 才会触发框架的 input 事件 */
@@ -111,6 +115,7 @@ function insertText(text: string): boolean {
   try {
     if (document.execCommand('insertText', false, text)) return true;
   } catch {
+    // execCommand 在部分富文本编辑器里会抛错；下面走 textContent 兜底
   }
 
   editor.textContent = text;

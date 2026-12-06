@@ -164,6 +164,9 @@ export default function Chat({
   const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null)
 
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  // 用户上滑看历史时不再强行拽回底部
+  const atBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const pendingModelRef = useRef<string>('')
@@ -386,7 +389,14 @@ export default function Chat({
   }, [finishStream])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!atBottomRef.current) return
+    // 瞬时跳到底：流式期间 messages 每秒变十几次，smooth 会被反复重启、位置持续抖动
+    const el = scrollRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    bottomRef.current?.scrollIntoView()
   }, [messages, streaming])
 
   const create = useCallback(async () => {
@@ -612,7 +622,14 @@ export default function Chat({
           )}
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div
+          ref={scrollRef}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+          }}
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
+        >
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
             {messages.length === 0 && !streaming && (
               <div className="flex flex-col items-center justify-center pt-16 pb-8">

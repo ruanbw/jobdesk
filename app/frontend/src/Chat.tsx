@@ -13,16 +13,34 @@ import {
   Stop,
   Thinking,
 } from '../bindings/bossapp/chatapi'
+import { Providers } from '../bindings/bossapp/dataservice'
 import type { ModelOption, Session } from '../bindings/bossapp/internal/chat/models'
+import type { Provider } from '../bindings/bossapp/internal/store/models'
 import ModelPicker from './ModelPicker'
-import { Button, EmptyState, Notice, cn } from './ui'
-import { BrandMark, IconPlus, IconSend, IconSparkles, IconStop, IconTrash } from './ui/icons'
+import { Button, ConfirmButton, EmptyState, Notice, cn } from './ui'
+import Markdown from './ui/Markdown'
+import {
+  BrandMark,
+  IconCheck,
+  IconCompose,
+  IconCopy,
+  IconSend,
+  IconSparkles,
+  IconStop,
+  IconTrash,
+} from './ui/icons'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
   text: string
   streaming?: boolean
 }
+
+const STARTER_PROMPTS = [
+  '帮我分析最近浏览的岗位核心要求与门槛',
+  '结合我的简历，优化一段 1 分钟自我介绍',
+  '针对目标岗位准备 5 道高频面试问题与答题思路',
+]
 
 /** pi 的 content 可能是字符串，也可能是 [{type:'text',text}] 数组 */
 function textOf(content: unknown): string {
@@ -47,6 +65,39 @@ function normalize(raw: unknown): ChatMessage[] {
   return out
 }
 
+function modelsFromProviders(providers: Provider[]): {
+  options: ModelOption[]
+  defaultKey: string
+  providerLabel: string
+} {
+  const active = providers.find((item) => {
+    if (!item.baseUrl?.trim()) return false
+    if (item.defaultModel?.trim()) return true
+    return (item.models ?? []).some((m) => m.trim())
+  })
+  if (!active) return { options: [], defaultKey: '', providerLabel: '' }
+
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const primary = active.defaultModel?.trim() || (active.models ?? []).find((m) => m.trim())?.trim() || ''
+  if (primary) {
+    seen.add(primary)
+    ids.push(primary)
+  }
+  for (const raw of active.models ?? []) {
+    const id = raw.trim()
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return {
+    options: ids.map((id) => ({ provider: 'boss', id, name: id })),
+    defaultKey: primary ? `boss/${primary}` : '',
+    providerLabel: active.name?.trim() || active.kind || '默认平台',
+  }
+}
+
 function formatSessionTime(ts?: number) {
   if (!ts) return '刚刚'
   const diff = Date.now() - ts
@@ -56,7 +107,7 @@ function formatSessionTime(ts?: number) {
   return new Date(ts).toLocaleDateString()
 }
 
-export default function Chat() {
+export default function Chat({ onOpenModelSettings }: { onOpenModelSettings?: () => void }) {
   const [conversations, setConversations] = useState<Session[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -65,10 +116,17 @@ export default function Chat() {
   const [error, setError] = useState('')
   const [models, setModels] = useState<ModelOption[]>([])
   const [modelKey, setModelKey] = useState('')
+  const [providerLabel, setProviderLabel] = useState('')
   const [levels, setLevels] = useState<string[]>([])
   const [thinking, setThinking] = useState('')
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const activeIdRef = useRef<string | null>(null)
+  const pendingModelRef = useRef<string>('')
+  const skipNextHistoryRef = useRef<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   activeIdRef.current = activeId
 
   const loadConversations = useCallback(async () => {
@@ -91,32 +149,57 @@ export default function Chat() {
     }
   }, [])
 
+  const loadConfiguredProviders = useCallback(async () => {
+    try {
+      const list = (await Providers()) ?? []
+      const derived = modelsFromProviders(list)
+      setProviderLabel(derived.providerLabel)
+      if (derived.options.length > 0) {
+        setModels((prev) => (prev.length > 0 ? prev : derived.options))
+        setModelKey((prev) => prev || derived.defaultKey)
+      }
+    } catch {
+      // ignore provider preload failure
+    }
+  }, [])
+
   useEffect(() => {
+    void loadConfiguredProviders()
     void loadConversations().catch(() => {})
     const off = Events.On('chat:sessions', () => {
       void loadConversations().catch(() => {})
     })
     return () => {
       if (typeof off === 'function') off()
+      clearTimeout(copyTimerRef.current)
     }
-  }, [loadConversations])
+  }, [loadConfiguredProviders, loadConversations])
 
   const loadModelState = useCallback(async (id: string) => {
-    try {
-      const [list, info] = await Promise.all([Models(id), Thinking(id)])
-      if (activeIdRef.current !== id) return
-      setModels((list ?? []) as ModelOption[])
-      const state = info as unknown as { levels?: string[]; current?: string; model?: string }
+    const [modelsRes, thinkingRes] = await Promise.allSettled([Models(id), Thinking(id)])
+    if (activeIdRef.current !== id) return
+
+    if (modelsRes.status === 'fulfilled') {
+      const list = (modelsRes.value ?? []) as ModelOption[]
+      if (list.length > 0) {
+        setModels(list)
+        setModelKey((prev) => prev || `${list[0].provider}/${list[0].id}`)
+      }
+    }
+    if (thinkingRes.status === 'fulfilled') {
+      const state = thinkingRes.value as unknown as { levels?: string[]; current?: string; model?: string }
       setLevels(state.levels ?? [])
       setThinking(state.current ?? '')
-      setModelKey(state.model ?? '')
-    } catch (err) {
-      if (activeIdRef.current !== id) return
-      setError(err instanceof Error ? err.message : String(err))
+      if (state.model) setModelKey(state.model)
     }
   }, [])
 
   useEffect(() => {
+    if (activeId && skipNextHistoryRef.current === activeId) {
+      skipNextHistoryRef.current = null
+      void loadModelState(activeId)
+      return
+    }
     setStreaming(false)
     if (activeId) {
       void loadHistory(activeId)
@@ -126,11 +209,36 @@ export default function Chat() {
     }
   }, [activeId, loadHistory, loadModelState])
 
+  // 自动调整输入框高度
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`
+  }, [draft])
+
+  const applyPendingModel = useCallback(async (sessionId: string) => {
+    const pending = pendingModelRef.current
+    if (!pending) return
+    pendingModelRef.current = ''
+    const [provider, ...rest] = pending.split('/')
+    const modelId = rest.join('/')
+    if (!modelId) return
+    try {
+      await SetModel(sessionId, provider ?? 'boss', modelId)
+    } catch {
+      // ignore if session already uses it or fails
+    }
+  }, [])
+
   const changeModel = async (value: string) => {
-    if (!activeId) return
+    setModelKey(value)
+    if (!activeId) {
+      pendingModelRef.current = value
+      return
+    }
     const [provider, ...rest] = value.split('/')
     const modelId = rest.join('/')
-    setModelKey(value)
     try {
       await SetModel(activeId, provider ?? '', modelId)
       await loadModelState(activeId)
@@ -149,11 +257,11 @@ export default function Chat() {
     }
   }
 
-  // pi 的事件流：message_update 实时流式展示，message_end 落定最终内容
+  // pi 的事件流：用 activeIdRef 实时匹配，避免新建/切换瞬间漏掉首个事件
   useEffect(() => {
     const off = Events.On('chat:event', (payload: any) => {
       const event = payload?.data ?? payload
-      if (!event || event.conversationId !== activeId) return
+      if (!event || event.conversationId !== activeIdRef.current) return
 
       if (event.type === 'agent_start' || event.type === 'turn_start') setStreaming(true)
       if (event.type === 'agent_settled' || event.type === 'agent_end') {
@@ -189,11 +297,9 @@ export default function Chat() {
 
         setMessages((current) => {
           const last = current[current.length - 1]
-          // 用户消息发送时已乐观插入，避免 pi 回推的 user message_end 重复渲染
           if (role === 'user' && last?.role === 'user' && last.text.trim() === text.trim()) {
             return current
           }
-          // 替换流式占位消息
           if (role === 'assistant' && last?.role === 'assistant' && last.streaming) {
             return [...current.slice(0, -1), { role: 'assistant', text }]
           }
@@ -204,26 +310,39 @@ export default function Chat() {
     return () => {
       if (typeof off === 'function') off()
     }
-  }, [activeId])
+  }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, streaming])
 
-  const create = async () => {
+  const create = useCallback(async () => {
     setError('')
     try {
       const conversation = await NewSession()
+      await applyPendingModel(conversation.id)
       await loadConversations()
       setActiveId(conversation.id)
       setMessages([])
+      requestAnimationFrame(() => textareaRef.current?.focus())
     } catch (err) {
       setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
     }
-  }
+  }, [applyPendingModel, loadConversations])
+
+  // ⌘N 新建会话
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        void create()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [create])
 
   const remove = async (id: string) => {
-    if (!confirm('删除这个会话？')) return
     setError('')
     try {
       await DeleteSession(id)
@@ -238,15 +357,32 @@ export default function Chat() {
     }
   }
 
-  const send = async () => {
-    const text = draft.trim()
-    if (!text || !activeId || streaming) return
+  const sendText = async (rawText: string) => {
+    const text = rawText.trim()
+    if (!text || streaming) return
     setDraft('')
     setError('')
+
+    let targetId = activeIdRef.current
+    if (!targetId) {
+      try {
+        const conversation = await NewSession()
+        targetId = conversation.id
+        activeIdRef.current = targetId
+        skipNextHistoryRef.current = targetId
+        setActiveId(targetId)
+        setConversations((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
+        await applyPendingModel(targetId)
+      } catch (err) {
+        setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+    }
+
     setMessages((current) => [...current, { role: 'user', text }])
     setStreaming(true)
     try {
-      await Send(activeId, text)
+      await Send(targetId, text)
       await loadConversations()
     } catch (err) {
       setStreaming(false)
@@ -264,30 +400,43 @@ export default function Chat() {
     }
   }
 
+  const copyReply = async (idx: number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedIdx(idx)
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopiedIdx((prev) => (prev === idx ? null : prev)), 1500)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
   const activeSession = conversations.find((item) => item.id === activeId)
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[252px_1fr] bg-canvas">
-      {/* 左侧会话列表 */}
-      <aside className="flex min-h-0 flex-col border-r border-line bg-surface/50">
-        <div className="flex h-[44px] shrink-0 items-center justify-between border-b border-line px-3.5 [-webkit-app-region:drag]">
+    <div className="flex min-h-0 flex-1">
+      {/* 左侧会话列表：与主图标栏无缝融合，顶部 52px 完全让位给 macOS 交通灯 */}
+      <aside className="flex w-[240px] shrink-0 flex-col pr-2">
+        <div className="h-[52px] shrink-0 [-webkit-app-region:drag]" />
+
+        <div className="flex h-9 shrink-0 items-center justify-between px-3">
           <h1 className="text-[14px] font-semibold text-body">聊天</h1>
-          <Button
-            size="sm"
-            variant="ghost"
+          <button
+            type="button"
             onClick={() => void create()}
-            title="新建会话"
-            className="[-webkit-app-region:no-drag]"
+            title="新建会话 (⌘N)"
+            aria-label="新建会话"
+            className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-chrome-subtle hover:text-body active:scale-[0.97]"
           >
-            <IconPlus size={14} />
-            新建
-          </Button>
+            <IconCompose size={14} />
+            <span>新建</span>
+          </button>
         </div>
 
-        <ul className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
+        <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3 pt-1">
           {conversations.length === 0 && (
-            <li className="px-2.5 py-6 text-center text-[13px] text-muted">
-              还没有会话，点击上方「新建」开始对话。
+            <li className="px-2.5 py-8 text-center text-[12.5px] leading-relaxed text-muted">
+              还没有历史会话，直接在右侧提问即可开始。
             </li>
           )}
           {conversations.map((conversation) => {
@@ -298,106 +447,132 @@ export default function Chat() {
                   type="button"
                   onClick={() => setActiveId(conversation.id)}
                   className={cn(
-                    'flex w-full flex-col gap-0.5 rounded-xl border px-3 py-2 pr-8 text-left transition-colors duration-150',
+                    'flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 pr-9 text-left transition-all duration-150',
                     active
-                      ? 'border-line-strong bg-canvas shadow-[var(--shadow-sm)]'
-                      : 'border-transparent hover:bg-surface2/70',
+                      ? 'bg-canvas shadow-[var(--shadow-xs)]'
+                      : 'hover:bg-chrome-subtle',
                   )}
                 >
-                  <span className="truncate text-[14px] font-medium text-body">
+                  <span className={cn('truncate text-[13.5px]', active ? 'font-medium text-body' : 'text-body2')}>
                     {conversation.title || '新会话'}
                   </span>
-                  <span className="truncate text-[12px] text-muted/80 tabular-nums">
+                  <span className="truncate text-[11.5px] text-muted/75 tabular-nums">
                     {formatSessionTime(conversation.updatedAt)}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  title="删除会话"
-                  aria-label="删除会话"
-                  onClick={() => void remove(conversation.id)}
-                  className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted opacity-0 transition-opacity hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <IconTrash size={13} />
-                </button>
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <ConfirmButton
+                    title="删除会话"
+                    confirmLabel="确认"
+                    onConfirm={() => void remove(conversation.id)}
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-danger-soft hover:text-danger"
+                  >
+                    <IconTrash size={13} />
+                  </ConfirmButton>
+                </div>
               </li>
             )
           })}
         </ul>
       </aside>
 
-      {/* 右侧对话工作区 */}
-      <section className="flex min-h-0 flex-col bg-canvas">
-        <header className="flex h-[44px] shrink-0 items-center justify-between gap-4 border-b border-line px-5 [-webkit-app-region:drag]">
+      {/* 右侧对话悬浮工作区 */}
+      <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
+        <header className="flex h-[44px] shrink-0 items-center justify-between gap-4 px-4 [-webkit-app-region:drag]">
           <div className="[-webkit-app-region:no-drag]">
             <ModelPicker
               models={models}
               modelKey={modelKey}
               levels={levels}
               thinking={thinking}
-              disabled={!activeId || streaming}
+              providerLabel={providerLabel}
+              disabled={streaming}
               onModel={(key) => void changeModel(key)}
               onThinking={(level) => void changeThinking(level)}
+              onOpenSettings={onOpenModelSettings}
             />
           </div>
-          {activeSession?.title && (
-            <span className="truncate text-[13px] text-muted">{activeSession.title}</span>
+          {activeSession?.title && activeSession.title !== '新会话' && (
+            <span className="truncate pr-2 text-[12.5px] text-muted">{activeSession.title}</span>
           )}
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
             {messages.length === 0 && !streaming && (
-              <EmptyState
-                icon={<BrandMark size={26} />}
-                title="boss 求职助手"
-                className="py-20"
-                action={
-                  !activeId ? (
-                    <Button variant="primary" onClick={() => void create()}>
-                      <IconPlus size={15} />
-                      新建会话
-                    </Button>
-                  ) : null
-                }
-              >
-                由随应用内置的 pi agent 驱动，支持分析岗位、优化简历与准备面试（工具限定为只读）。
-              </EmptyState>
+              <div className="flex flex-col items-center justify-center pt-16 pb-8">
+                <EmptyState
+                  bareIcon
+                  icon={<BrandMark size={44} className="drop-shadow-[0_4px_12px_rgba(13,148,136,0.18)]" />}
+                  title="boss 求职助手"
+                  className="py-4"
+                >
+                  内置 pi agent 驱动，支持分析岗位、优化简历与模拟面试（只读工具安全模式）。
+                </EmptyState>
+
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => void sendText(prompt)}
+                      className="rounded-xl bg-surface px-3.5 py-2 text-[13px] text-body2 transition-all duration-150 hover:bg-surface2 hover:text-body active:scale-[0.98]"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
             {messages.map((message, index) => {
               const isUser = message.role === 'user'
+              if (isUser) {
+                return (
+                  <div key={index} className="flex max-w-[78%] flex-col items-end gap-1 self-end">
+                    <pre className="whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-surface2/85 px-4 py-2.5 font-sans text-[14px] leading-[1.65] text-body">
+                      {message.text}
+                    </pre>
+                  </div>
+                )
+              }
+
               return (
-                <div
-                  key={index}
-                  className={cn('flex max-w-[82%] flex-col gap-1', isUser ? 'items-end self-end' : 'items-start self-start')}
-                >
-                  <span className="inline-flex items-center gap-1 px-1 text-[12px] text-muted">
-                    {!isUser && <IconSparkles size={12} className="text-accent" />}
-                    {isUser ? '我' : 'boss'}
-                  </span>
-                  <pre
-                    className={cn(
-                      'whitespace-pre-wrap break-words rounded-2xl border px-4 py-3 font-sans text-[14px] leading-[1.65] text-body',
-                      isUser
-                        ? 'rounded-tr-sm border-accent/25 bg-accent-soft'
-                        : 'rounded-tl-sm border-line bg-surface',
+                <div key={index} className="group/msg flex w-full min-w-0 items-start gap-3 self-start">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                    <IconSparkles size={14} />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <Markdown text={message.text} />
+                    {!message.streaming && (
+                      <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+                        <button
+                          type="button"
+                          onClick={() => void copyReply(index, message.text)}
+                          className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-muted transition-colors hover:bg-surface2 hover:text-body"
+                        >
+                          {copiedIdx === index ? (
+                            <IconCheck size={12} className="text-success" />
+                          ) : (
+                            <IconCopy size={12} />
+                          )}
+                          <span>{copiedIdx === index ? '已复制' : '复制'}</span>
+                        </button>
+                      </div>
                     )}
-                  >
-                    {message.text}
-                  </pre>
+                  </div>
                 </div>
               )
             })}
 
             {streaming && (
-              <div className="flex items-center gap-2 self-start rounded-xl border border-line bg-surface px-3.5 py-2 text-[13px] text-muted">
+              <div className="flex items-center gap-2.5 self-start pl-10 text-[13px] text-muted">
                 <span className="inline-flex gap-1" aria-hidden="true">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent [animation-delay:150ms]" />
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent [animation-delay:300ms]" />
                 </span>
-                正在思考与整理回复…
+                <span>正在思考与整理回复…</span>
               </div>
             )}
             <div ref={bottomRef} />
@@ -405,45 +580,51 @@ export default function Chat() {
         </div>
 
         {error && (
-          <div className="mx-auto w-full max-w-[760px] px-6 pb-2">
+          <div className="mx-auto w-full max-w-[720px] px-6 pb-2">
             <Notice>{error}</Notice>
           </div>
         )}
 
-        {/* 输入区 */}
+        {/* 输入区：始终可直接输入，首次发送自动新建会话 */}
         <div className="shrink-0 px-6 pb-5 pt-2">
-          <div className="mx-auto flex w-full max-w-[760px] flex-col rounded-2xl border border-line-strong bg-surface p-2.5 transition-colors focus-within:border-accent">
+          <div className="mx-auto flex w-full max-w-[720px] flex-col rounded-2xl bg-surface p-2.5 shadow-[var(--shadow-xs)] ring-1 ring-sheet-ring transition-all duration-150 focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/35">
             <textarea
+              ref={textareaRef}
               value={draft}
               rows={2}
-              className="max-h-[180px] min-h-[52px] w-full resize-none border-0 bg-transparent px-2 py-1 text-[14px] leading-relaxed text-body placeholder:text-muted/75 focus:outline-none"
-              placeholder={activeId ? '输入问题，例如帮我分析这个岗位的核心要求…' : '请先新建或选择一个会话'}
-              disabled={!activeId}
+              className="max-h-[180px] min-h-[44px] w-full resize-none border-0 bg-transparent px-2 py-1 text-[14px] leading-relaxed text-body placeholder:text-muted/70 focus:outline-none"
+              placeholder="输入问题，例如帮我分析这个岗位的核心要求…"
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault()
-                  void send()
+                  void sendText(draft)
                 }
               }}
             />
-            <div className="mt-1 flex items-center justify-between px-2 pt-1">
-              <span className="text-[12px] text-muted">Enter 发送 · Shift+Enter 换行</span>
+            <div className="mt-1 flex items-center justify-between px-1.5 pt-1">
+              <span className="text-[12px] text-muted/85">Enter 发送 · Shift+Enter 换行</span>
               {streaming ? (
                 <Button size="sm" variant="danger" onClick={() => void stop()}>
                   <IconStop size={13} />
                   停止
                 </Button>
               ) : (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void send()}
-                  disabled={!draft.trim() || !activeId}
+                <button
+                  type="button"
+                  aria-label="发送消息"
+                  onClick={() => void sendText(draft)}
+                  disabled={!draft.trim()}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-[13px] font-medium transition-all duration-150 active:scale-[0.97]',
+                    draft.trim()
+                      ? 'bg-accent text-accent-fg shadow-[var(--shadow-xs)] hover:bg-accent-hover'
+                      : 'bg-surface2 text-muted/60',
+                  )}
                 >
                   <IconSend size={14} />
-                  发送
-                </Button>
+                  <span>发送</span>
+                </button>
               )}
             </div>
           </div>

@@ -60,6 +60,12 @@ go run ./cmd/sign-release -key "$SIGNING_KEY" -version "$VERSION" -notes "$NOTES
 
 echo "==> 资产"
 ls -lh "$OUT"
+
+# 自动同步更新源：靠手工 cp 时，忘了这一步就会出现「新版本已上传、feed 还是旧的」
+# （检查更新毫无反应），而手工把 version 改了又忘了填 artifacts 时客户端会直接报错。
+cp "$OUT/latest.json" "$ROOT/../updates/latest.json"
+echo "已同步更新源：updates/latest.json（记住一起提交）"
+
 echo
 echo "发布：gh release create v${VERSION} $OUT/*.zip $OUT/latest.json $OUT/checksums.txt --notes \"$NOTES\""
-echo "然后把 latest.json 同步到 updates/latest.json（GitHub Pages / raw.githubusercontent 指向它）"
+echo "然后提交 updates/latest.json（GitHub Pages / raw.githubusercontent 指向它）"

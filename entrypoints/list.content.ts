@@ -218,7 +218,9 @@ export default defineContentScript({
         if (disposed) return;
         if (response && !response.error && response.filterRules) {
           state.online = Boolean(response.online);
-          state.viewedJobs = response.viewedJobs ?? {};
+          // 岗位列表没拉到时（online=false）保留上一份已看记录，
+          // 否则一次超时就会把所有「已看 N 次」徐标与隐藏状态清空
+          if (response.online) state.viewedJobs = response.viewedJobs ?? {};
           state.rules = normalizeFilterRules(response.filterRules);
           if (!state.userToggledHideFlagged || manual) {
             state.hideFlagged = state.rules.autoHideFlagged;
@@ -231,6 +233,7 @@ export default defineContentScript({
           return;
         }
       } catch {
+        // 桌面端不可达属于预期分支：下文统一回退到本地缓存规则，无需上报
       } finally {
         if (!disposed && manual) {
           state.refreshing = false;

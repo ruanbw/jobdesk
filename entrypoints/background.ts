@@ -140,10 +140,11 @@ async function handle(message: Message | undefined) {
     const [jobsResult, settingsResult] = await Promise.allSettled([api.listJobs(200), api.getSettings()]);
 
     const viewedJobs: Record<string, ViewedJobSummary> = {};
-    let online = false;
+    // 只有拿到岗位列表才算「已看」数据完整。否则列表页会拿空表覆盖本地已看记录，
+    // 所有「已看 N 次」徐标与「隐藏已看」会在一次超时后静默失效。
+    const viewedLoaded = jobsResult.status === 'fulfilled';
 
     if (jobsResult.status === 'fulfilled') {
-      online = true;
       for (const job of jobsResult.value) {
         if (!job.id) continue;
         viewedJobs[job.id] = {
@@ -156,13 +157,12 @@ async function handle(message: Message | undefined) {
 
     let filterRules: FilterRules;
     if (settingsResult.status === 'fulfilled' && settingsResult.value.filterRules) {
-      online = true;
       filterRules = await saveCachedFilterRules(settingsResult.value.filterRules);
     } else {
       filterRules = await loadCachedFilterRules();
     }
 
-    const result: ListContext = { online, viewedJobs, filterRules };
+    const result: ListContext = { online: viewedLoaded, viewedJobs, filterRules };
     return result;
   }
 

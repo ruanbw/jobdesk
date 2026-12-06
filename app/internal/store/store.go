@@ -198,6 +198,24 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 	return jobs, nil
 }
 
+// GetJob 按 ID 查询已保存的岗位信息，未找到时返回 (nil, nil)。
+func (s *Store) GetJob(id string) (*Job, error) {
+	if id == "" {
+		return nil, nil
+	}
+	var job Job
+	err := s.db.Where("id = ?", id).First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	job.Meta = orEmpty(job.Meta)
+	job.Tags = orEmpty(job.Tags)
+	return &job, nil
+}
+
 func (s *Store) SaveResume(resume Resume) error {
 	if resume.SyncedAt == 0 {
 		resume.SyncedAt = nowMillis()

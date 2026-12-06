@@ -1,7 +1,19 @@
+import type { ChatTurn, ReplyResult, ReplyScenario } from '@/lib/api.ts';
 import { extractJobInfo } from '@/lib/boss/extract.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
 
+const ACTIONS_ID = 'boss-chat-actions';
 const BUTTON_ID = 'boss-greeting-button';
+const REPLY_BUTTON_ID = 'boss-reply-button';
+const POPOVER_ID = 'boss-reply-popover';
+
+const SCENARIOS: { key: ReplyScenario; label: string }[] = [
+  { key: 'auto', label: '智能续聊' },
+  { key: 'salary', label: '谈薪资' },
+  { key: 'leaving', label: '离职原因' },
+  { key: 'interview', label: '约面试' },
+  { key: 'followup', label: '跟进破冰' },
+];
 
 export default defineContentScript({
   matches: ['*://*.zhipin.com/*'],
@@ -34,6 +46,7 @@ export default defineContentScript({
         clearTimeout(debounceTimer);
         clearInterval(timer);
         observer.disconnect();
+        closeReplyPopover();
       },
       { once: true },
     );
@@ -107,7 +120,163 @@ function insertText(text: string): boolean {
   return true;
 }
 
-/** 当前页面能拿到的岗位信息：岗位页用抓取器，沟通页退化为页面上的岗位标题 */
+// ---- 聊天记录抓取 ----
+
+const CHAT_LIST_SELECTORS = [
+  '.chat-message ul.im-list',
+  '.chat-message .im-list',
+  '.chat-record .im-list',
+  '.message-list',
+  '.chat-message',
+  '.chat-record',
+  '[class*="message-list"]',
+  '[class*="chat-message"]',
+  '[class*="chat-record"]',
+  '[class*="msg-list"]',
+];
+
+const MESSAGE_ITEM_SELECTORS = [
+  'li.message-item',
+  '.message-item',
+  '[class*="item-myself"], [class*="item-friend"]',
+  '[class*="msg-item"]',
+  '[class*="message-item"]',
+  '[class*="chat-item"]',
+];
+
+const SIDEBAR_LIST_RE = /friend-list|user-list|contact-list|chat-user|geek-list|conversation-list/i;
+const SYSTEM_CLASS_RE = /(?:^|[-_\s])(item-system|system|msg-time|message-time|time-tip|chat-time|history-tip|divider|notice|recall)(?:$|[-_\s])/i;
+const SELF_CLASS_RE = /(?:^|[-_\s])(item-myself|myself|is-self|msg-self|msg-me|self-msg|chat-myself|mine|sender-me|msg-right)(?:$|[-_\s])/i;
+const HR_CLASS_RE = /(?:^|[-_\s])(item-friend|friend|item-boss|item-hr|other|msg-other|msg-left|receive)(?:$|[-_\s])/i;
+const PURE_TIME_RE =
+  /^(?:昨天|前天|今天|星期[一二三四五六日天]|周[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?|\d{1,2}[-/月]\d{1,2}日?)?\s*\d{1,2}:\d{2}(?::\d{2})?$/;
+const SYSTEM_TEXT_RE =
+  /^(?:已读|未读|送达|对方已读|对方正在输入\.{0,3}|撤回了一条消息|你撤回了一条消息|对方撤回了一条消息|以上是历史消息|正在与您沟通该职位|正在沟通该职位|简历已发送|已发送简历|已同意|已拒绝|交换微信|交换电话|求简历|发简历)$/;
+
+function cleanMessageText(raw: string): string {
+  return raw
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function findChatScope(): ParentNode {
+  const editor = findEditor();
+  const chatRoot =
+    editor?.closest<HTMLElement>('[class*="chat-conversation"], [class*="chat-box"], [class*="chat-window"], [class*="dialog"], [class*="im-chat"]') ??
+    document;
+
+  for (const root of chatRoot === document ? [document] : [chatRoot, document]) {
+    for (const selector of CHAT_LIST_SELECTORS) {
+      const lists = Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
+        (el) => isVisible(el) && !SIDEBAR_LIST_RE.test(el.className),
+      );
+      if (!lists.length) continue;
+      // 优先选包含真实消息节点的容器
+      const withMessages = lists.find((list) =>
+        list.querySelector('[class*="item-myself"], [class*="item-friend"], .message-item, [class*="msg-item"]'),
+      );
+      if (withMessages) return withMessages;
+      const last = lists[lists.length - 1];
+      if (last) return last;
+    }
+  }
+  return chatRoot;
+}
+
+function collectMessageItems(scope: ParentNode): HTMLElement[] {
+  for (const selector of MESSAGE_ITEM_SELECTORS) {
+    const raw = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+      if (!isVisible(el)) return false;
+      if (typeof el.className === 'string' && SIDEBAR_LIST_RE.test(el.className)) return false;
+      return true;
+    });
+    if (!raw.length) continue;
+
+    // 去除包含其他命中项的外层容器，保留最内层单条消息节点
+    const deduped = raw.filter((el) => !raw.some((other) => other !== el && el.contains(other)));
+    if (deduped.length) return deduped;
+  }
+  return [];
+}
+
+function elementClassChain(el: HTMLElement): string {
+  const parts: string[] = [];
+  if (typeof el.className === 'string') parts.push(el.className);
+  const firstChild = el.firstElementChild as HTMLElement | null;
+  if (firstChild && typeof firstChild.className === 'string') parts.push(firstChild.className);
+  const parent = el.parentElement;
+  if (parent && typeof parent.className === 'string' && /item-|msg-|message-/.test(parent.className)) {
+    parts.push(parent.className);
+  }
+  return parts.join(' ');
+}
+
+function detectTurnRole(item: HTMLElement, scopeRect: DOMRect | null): 'hr' | 'me' {
+  const classes = elementClassChain(item);
+  if (SELF_CLASS_RE.test(classes)) return 'me';
+  if (HR_CLASS_RE.test(classes)) return 'hr';
+
+  if (item.closest('[class*="item-myself"], [class*="myself"], [class*="msg-self"]')) return 'me';
+  if (item.closest('[class*="item-friend"], [class*="item-boss"], [class*="item-hr"]')) return 'hr';
+
+  // 兜底：通过气泡相对聊天容器水平位置判断左右方向
+  if (scopeRect && scopeRect.width > 160) {
+    const bubble =
+      item.querySelector<HTMLElement>('.text, [class*="text-content"], [class*="bubble"], [class*="msg-content"], p') ??
+      item;
+    const rect = bubble.getBoundingClientRect();
+    if (rect.width > 0 && rect.width < scopeRect.width * 0.8) {
+      const bubbleCenter = rect.left + rect.width / 2;
+      const scopeCenter = scopeRect.left + scopeRect.width / 2;
+      if (bubbleCenter > scopeCenter + 24) return 'me';
+    }
+  }
+  return 'hr';
+}
+
+function extractTurnText(item: HTMLElement): string {
+  if (typeof item.className === 'string' && SYSTEM_CLASS_RE.test(item.className)) return '';
+
+  const textTarget =
+    item.querySelector<HTMLElement>(
+      '.text, .msg-text, .text-content, [class*="text-content"], [class*="msg-text"], [class*="bubble-text"], [class*="message-text"], p',
+    ) ?? item;
+
+  const clone = textTarget.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll(
+      '[class*="status"], [class*="read"], [class*="time"], [class*="avatar"], [class*="figure"], button, svg, style, script',
+    )
+    .forEach((node) => node.remove());
+
+  const text = cleanMessageText(clone.textContent ?? '');
+  if (!text || PURE_TIME_RE.test(text) || SYSTEM_TEXT_RE.test(text)) return '';
+  return text;
+}
+
+/** 抓取当前 BOSS 聊天窗口的最近 N 条对话记录（按时间从早到晚） */
+export function extractChatMessages(limit = 16): ChatTurn[] {
+  const scope = findChatScope();
+  const items = collectMessageItems(scope);
+  if (!items.length) return [];
+
+  const scopeRect = scope instanceof HTMLElement ? scope.getBoundingClientRect() : null;
+  const turns: ChatTurn[] = [];
+
+  for (const item of items) {
+    const text = extractTurnText(item);
+    if (!text) continue;
+    const role = detectTurnRole(item, scopeRect);
+    turns.push({ role, text });
+  }
+
+  return turns.slice(-Math.max(1, limit));
+}
+
+// ---- 模型状态 & 岗位信息 ----
+
 // 模型状态缓存 60 秒，避免每次挂按钮都问 app
 let modelReady: boolean | null = null;
 let checkedAt = 0;
@@ -127,81 +296,816 @@ async function checkModelReady(force = false): Promise<boolean> {
 
 function currentJob(): JobInfo {
   const job = extractJobInfo();
-  if (job.title || job.description) return job;
+  const isDetailPage = /\/job_detail\//.test(location.pathname);
+  if (isDetailPage && (job.title || job.description)) return job;
 
-  const titleEl = document.querySelector<HTMLElement>('[class*="job-name"], [class*="job-title"], [class*="position"]');
-  return { ...job, title: (titleEl?.innerText ?? '').trim().split('\n')[0] ?? '' };
+  // 沟通页顶部岗位栏：提取真实岗位链接（供后端按 ID 补全 JD）、职位名、薪资与公司
+  const header =
+    document.querySelector<HTMLElement>('.position-content, .chat-position-content, [class*="position-main"], [class*="chat-header"], .base-info') ??
+    document;
+
+  const jobLink = header.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
+  const titleEl =
+    header.querySelector<HTMLElement>('.position-name, [class*="position-name"], [class*="job-name"], [class*="job-title"]') ??
+    jobLink;
+  const salaryEl = header.querySelector<HTMLElement>('.salary, [class*="salary"]');
+  const companyEl = header.querySelector<HTMLElement>('.company-name, [class*="company"]');
+
+  const chatTitle = cleanMessageText(titleEl?.innerText ?? '').split('\n')[0] ?? '';
+  const chatSalary = cleanMessageText(salaryEl?.innerText ?? '').split('\n')[0] ?? '';
+  const chatCompany = cleanMessageText(companyEl?.innerText ?? '').split('\n')[0] ?? '';
+
+  return {
+    ...job,
+    title: chatTitle || (isDetailPage ? job.title : ''),
+    salary: chatSalary || job.salary,
+    company: chatCompany || job.company,
+    url: jobLink?.href || job.url,
+  };
 }
 
-function applyReadyState(button: HTMLButtonElement, ready: boolean) {
+function applyGreetingReadyState(button: HTMLButtonElement, ready: boolean) {
   button.disabled = !ready;
   button.style.opacity = ready ? '1' : '0.6';
   button.textContent = ready ? '生成打招呼语' : '生成打招呼语（未配置模型）';
   button.title = ready ? '' : '先在 app 的「模型」页添加平台并选择默认模型';
 }
 
+function applyReplyReadyState(button: HTMLButtonElement, ready: boolean) {
+  button.disabled = !ready;
+  button.style.opacity = ready ? '1' : '0.6';
+  button.textContent = ready ? 'AI 回复' : 'AI 回复（未配置模型）';
+  button.title = ready ? '基于当前聊天记录生成多轮候选回复' : '先在 app 的「模型」页添加平台并选择默认模型';
+}
+
+// ---- 多轮回复浮层面板（Shadow DOM 隔离宿主样式） ----
+
+interface PopoverState {
+  host: HTMLDivElement;
+  shadow: ShadowRoot;
+  anchor: HTMLButtonElement;
+  activeScenario: ReplyScenario;
+  requestSeq: number;
+  cleanup: () => void;
+}
+
+let activePopover: PopoverState | null = null;
+let replyButtonResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+const POPOVER_CSS = `
+:host {
+  all: initial;
+  position: fixed;
+  z-index: 2147483647;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.panel {
+  --bg: #ffffff;
+  --surface: #f5f7f9;
+  --surface-hover: #edf7f7;
+  --border: #e2e8f0;
+  --text: #111827;
+  --muted: #64748b;
+  --accent: #00a6a6;
+  --accent-strong: #008a8a;
+  --accent-soft: rgba(0, 166, 166, 0.12);
+  --strategy-bg: #f0fdfa;
+  --strategy-border: #99f6e4;
+  --strategy-text: #115e59;
+  --danger-bg: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-text: #b91c1c;
+  --shadow: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+
+  width: 392px;
+  max-width: calc(100vw - 24px);
+  max-height: min(520px, calc(100vh - 28px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  animation: boss-pop-in 0.14s ease-out;
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel {
+    --bg: #181c24;
+    --surface: #222733;
+    --surface-hover: #1f3336;
+    --border: #313847;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #14b8a6;
+    --accent-strong: #0d9488;
+    --accent-soft: rgba(20, 184, 166, 0.18);
+    --strategy-bg: rgba(20, 184, 166, 0.12);
+    --strategy-border: rgba(45, 212, 191, 0.32);
+    --strategy-text: #99f6e4;
+    --danger-bg: rgba(239, 68, 68, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.35);
+    --danger-text: #fca5a5;
+    --shadow: 0 16px 38px rgba(0, 0, 0, 0.48), 0 2px 10px rgba(0, 0, 0, 0.32);
+  }
+}
+
+@keyframes boss-pop-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.context-badge {
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.close-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.close-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.controls {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scenario-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.scenario-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.scenario-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.scenario-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.hint-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.hint-input::placeholder {
+  color: var(--muted);
+}
+
+.hint-input:focus {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.go-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.go-btn:hover {
+  background: var(--accent-strong);
+}
+
+.go-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.empty-tip {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 14px 6px;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: boss-spin 0.7s linear infinite;
+}
+
+@keyframes boss-spin {
+  to { transform: rotate(360deg); }
+}
+
+.error-box {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.strategy {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--strategy-bg);
+  border: 1px solid var(--strategy-border);
+  color: var(--strategy-text);
+  font-size: 12px;
+}
+
+.strategy-label {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.replies {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reply-card {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.14s, background-color 0.14s, transform 0.1s;
+}
+
+.reply-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.reply-card:active {
+  transform: scale(0.995);
+}
+
+.reply-card.inserted {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.reply-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reply-action {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.reply-text {
+  font-size: 13px;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+`;
+
+function positionPopover(host: HTMLDivElement, anchor: HTMLElement) {
+  const rect = anchor.getBoundingClientRect();
+  const margin = 12;
+  const panelWidth = Math.min(392, window.innerWidth - margin * 2);
+  const panelHeight = host.offsetHeight || 260;
+
+  let left = rect.right - panelWidth;
+  if (left < margin) left = margin;
+  if (left + panelWidth > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - panelWidth - margin);
+  }
+
+  let top = rect.top - panelHeight - 10;
+  if (top < margin) {
+    top = Math.min(window.innerHeight - panelHeight - margin, rect.bottom + 10);
+  }
+  top = Math.max(margin, top);
+
+  host.style.left = `${Math.round(left)}px`;
+  host.style.top = `${Math.round(top)}px`;
+}
+
+function closeReplyPopover() {
+  if (!activePopover) return;
+  activePopover.cleanup();
+  activePopover.host.remove();
+  activePopover = null;
+}
+
+function openReplyPopover(anchor: HTMLButtonElement) {
+  if (activePopover) {
+    closeReplyPopover();
+    return;
+  }
+
+  const host = document.createElement('div');
+  host.id = POPOVER_ID;
+  const shadow = host.attachShadow({ mode: 'open' });
+
+  const style = document.createElement('style');
+  style.textContent = POPOVER_CSS;
+
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'AI 多轮回复助手');
+
+  // Header
+  const header = document.createElement('div');
+  header.className = 'header';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'title-wrap';
+  const titleEl = document.createElement('span');
+  titleEl.className = 'title';
+  titleEl.textContent = 'AI 回复助手';
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'context-badge';
+  titleWrap.append(titleEl, badgeEl);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'close-btn';
+  closeBtn.setAttribute('aria-label', '关闭');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', () => closeReplyPopover());
+
+  header.append(titleWrap, closeBtn);
+
+  // Controls
+  const controls = document.createElement('div');
+  controls.className = 'controls';
+
+  const scenariosWrap = document.createElement('div');
+  scenariosWrap.className = 'scenarios';
+
+  const hintRow = document.createElement('div');
+  hintRow.className = 'hint-row';
+
+  const hintInput = document.createElement('input');
+  hintInput.type = 'text';
+  hintInput.className = 'hint-input';
+  hintInput.placeholder = '补充要点（可选，如：期望 25-30K、周三下午有空）';
+
+  const goBtn = document.createElement('button');
+  goBtn.type = 'button';
+  goBtn.className = 'go-btn';
+  goBtn.textContent = '生成';
+
+  hintRow.append(hintInput, goBtn);
+  controls.append(scenariosWrap, hintRow);
+
+  // Body
+  const body = document.createElement('div');
+  body.className = 'body';
+
+  panel.append(header, controls, body);
+  shadow.append(style, panel);
+  document.body.appendChild(host);
+
+  const onPointerDown = (event: PointerEvent) => {
+    const path = event.composedPath();
+    if (!path.includes(host) && !path.includes(anchor)) {
+      closeReplyPopover();
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      closeReplyPopover();
+    }
+  };
+  const onViewportChange = () => {
+    if (host.isConnected && anchor.isConnected) positionPopover(host, anchor);
+  };
+
+  document.addEventListener('pointerdown', onPointerDown, true);
+  document.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('scroll', onViewportChange, true);
+
+  const state: PopoverState = {
+    host,
+    shadow,
+    anchor,
+    activeScenario: 'auto',
+    requestSeq: 0,
+    cleanup: () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
+    },
+  };
+  activePopover = state;
+
+  const scenarioButtons = new Map<ReplyScenario, HTMLButtonElement>();
+  const setActiveScenario = (scenario: ReplyScenario) => {
+    state.activeScenario = scenario;
+    for (const [key, btn] of scenarioButtons) {
+      btn.classList.toggle('active', key === scenario);
+    }
+  };
+
+  const setBusy = (busy: boolean) => {
+    goBtn.disabled = busy;
+    for (const btn of scenarioButtons.values()) btn.disabled = busy;
+  };
+
+  const updateBadge = (turns: ChatTurn[]) => {
+    badgeEl.textContent = turns.length > 0 ? `已读 ${turns.length} 条对话` : '未检测到对话';
+  };
+
+  const renderEmptyTip = () => {
+    body.replaceChildren();
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = '点击上方场景按钮，立即结合简历与最近对话生成候选回复';
+    body.appendChild(tip);
+    positionPopover(host, anchor);
+  };
+
+  const renderLoading = () => {
+    body.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'loading';
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    const label = document.createElement('span');
+    label.textContent = '正在结合简历与聊天记录生成…';
+    box.append(spinner, label);
+    body.appendChild(box);
+    positionPopover(host, anchor);
+  };
+
+  const renderError = (reason: string) => {
+    body.replaceChildren();
+    const errBox = document.createElement('div');
+    errBox.className = 'error-box';
+    errBox.textContent = reason;
+    body.appendChild(errBox);
+    positionPopover(host, anchor);
+  };
+
+  const renderResult = (result: ReplyResult) => {
+    body.replaceChildren();
+
+    if (result.strategy) {
+      const strategyBox = document.createElement('div');
+      strategyBox.className = 'strategy';
+      const label = document.createElement('span');
+      label.className = 'strategy-label';
+      label.textContent = '沟通策略：';
+      strategyBox.append(label, document.createTextNode(result.strategy));
+      body.appendChild(strategyBox);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'replies';
+
+    result.replies.forEach((replyText, index) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'reply-card';
+
+      const meta = document.createElement('div');
+      meta.className = 'reply-meta';
+      const idx = document.createElement('span');
+      idx.textContent = `候选 ${index + 1}`;
+      const action = document.createElement('span');
+      action.className = 'reply-action';
+      action.textContent = '点击填入';
+      meta.append(idx, action);
+
+      const content = document.createElement('div');
+      content.className = 'reply-text';
+      content.textContent = replyText;
+
+      card.append(meta, content);
+      card.addEventListener('click', () => {
+        const ok = insertText(replyText);
+        if (!ok) {
+          action.textContent = '未找到输入框';
+          return;
+        }
+        card.classList.add('inserted');
+        action.textContent = '已填入';
+        clearTimeout(replyButtonResetTimer);
+        anchor.textContent = '已填入';
+        replyButtonResetTimer = setTimeout(() => {
+          if (anchor.isConnected) applyReplyReadyState(anchor, Boolean(modelReady));
+        }, 2000);
+        setTimeout(() => closeReplyPopover(), 260);
+      });
+
+      list.appendChild(card);
+    });
+
+    body.appendChild(list);
+    positionPopover(host, anchor);
+  };
+
+  const triggerGenerate = async (scenario: ReplyScenario) => {
+    setActiveScenario(scenario);
+    const seq = ++state.requestSeq;
+
+    const ready = await checkModelReady();
+    if (seq !== state.requestSeq || activePopover !== state) return;
+    if (!ready) {
+      renderError('还没有可用的模型：请先在 app 的「模型」页添加平台并选择默认模型。');
+      return;
+    }
+
+    const messages = extractChatMessages(16);
+    updateBadge(messages);
+    if (messages.length === 0) {
+      renderError('未检测到当前窗口的聊天记录，请确认已打开具体对话后再试。');
+      return;
+    }
+
+    setBusy(true);
+    renderLoading();
+
+    try {
+      const response = (await browser.runtime.sendMessage({
+        type: 'GENERATE_REPLY',
+        job: currentJob(),
+        messages,
+        scenario,
+        hint: hintInput.value.trim(),
+      })) as (Partial<ReplyResult> & { error?: string }) | undefined;
+
+      if (seq !== state.requestSeq || activePopover !== state) return;
+
+      if (response?.replies && response.replies.length > 0) {
+        renderResult({
+          replies: response.replies,
+          strategy: response.strategy ?? '',
+        });
+      } else {
+        renderError(response?.error || '没有生成可用的候选回复，请重试。');
+      }
+    } catch (err) {
+      if (seq !== state.requestSeq || activePopover !== state) return;
+      renderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (seq === state.requestSeq && activePopover === state) {
+        setBusy(false);
+      }
+    }
+  };
+
+  for (const item of SCENARIOS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'scenario-btn';
+    btn.textContent = item.label;
+    btn.addEventListener('click', () => void triggerGenerate(item.key));
+    scenarioButtons.set(item.key, btn);
+    scenariosWrap.appendChild(btn);
+  }
+
+  goBtn.addEventListener('click', () => void triggerGenerate(state.activeScenario));
+  hintInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      void triggerGenerate(state.activeScenario);
+    }
+  });
+
+  setActiveScenario('auto');
+  updateBadge(extractChatMessages(16));
+  renderEmptyTip();
+  requestAnimationFrame(() => positionPopover(host, anchor));
+}
+
+// ---- 按钮注入 ----
+
+function syncButtonsReady(greetBtn: HTMLButtonElement, replyBtn: HTMLButtonElement, ready: boolean) {
+  if (greetBtn.isConnected && greetBtn.dataset.busy !== '1') {
+    applyGreetingReadyState(greetBtn, ready);
+  }
+  if (replyBtn.isConnected) {
+    applyReplyReadyState(replyBtn, ready);
+  }
+}
+
+function createBaseButtonStyle(background: string): string {
+  return [
+    'padding:6px 12px',
+    'font:13px/1.2 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif',
+    'color:#fff',
+    `background:${background}`,
+    'border:none',
+    'border-radius:6px',
+    'cursor:pointer',
+    'box-shadow:0 2px 8px rgba(0,0,0,.18)',
+    'white-space:nowrap',
+  ].join(';');
+}
+
 function ensureButton() {
-  const existing = document.getElementById(BUTTON_ID) as HTMLButtonElement | null;
+  const existingGroup = document.getElementById(ACTIONS_ID) as HTMLDivElement | null;
+  const existingGreet = document.getElementById(BUTTON_ID) as HTMLButtonElement | null;
+  const existingReply = document.getElementById(REPLY_BUTTON_ID) as HTMLButtonElement | null;
   const editor = findEditor();
+
   if (!editor) {
-    // 沟通窗口已关闭时移除悬浮按钮
-    if (existing && existing.style.position === 'fixed') existing.remove();
+    // 沟通窗口已关闭时移除悬浮按钮与浮层面板
+    if (existingGroup && existingGroup.style.position === 'fixed') existingGroup.remove();
+    closeReplyPopover();
     return false;
   }
-  if (existing) {
+
+  if (existingGroup && existingGreet && existingReply) {
     // 如果之前因未配置模型处于禁用状态，缓存过期后自动复查，无需刷新页面即可恢复可用
-    if (existing.disabled && existing.dataset.busy !== '1' && Date.now() - checkedAt >= 60_000) {
-      void checkModelReady(true).then((ready) => {
-        if (existing.isConnected && existing.dataset.busy !== '1') applyReadyState(existing, ready);
-      });
+    if (existingGreet.disabled && existingGreet.dataset.busy !== '1' && Date.now() - checkedAt >= 60_000) {
+      void checkModelReady(true).then((ready) => syncButtonsReady(existingGreet, existingReply, ready));
     }
     return false;
   }
 
-  const button = document.createElement('button');
-  button.id = BUTTON_ID;
-  button.type = 'button';
-  button.textContent = '生成打招呼语';
-  button.style.cssText = [
+  // 若旧结构残留则先清理
+  existingGroup?.remove();
+  existingGreet?.remove();
+  existingReply?.remove();
+
+  const group = document.createElement('div');
+  group.id = ACTIONS_ID;
+  group.style.cssText = [
     'position:fixed',
     'right:28px',
     'bottom:120px',
-    'z-index:2147483647',
-    'padding:6px 12px',
-    'font:13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif',
-    'color:#fff',
-    'background:#00a6a6',
-    'border:none',
-    'border-radius:6px',
-    'cursor:pointer',
-    'box-shadow:0 2px 8px rgba(0,0,0,.2)',
+    'z-index:2147483646',
+    'display:inline-flex',
+    'align-items:center',
+    'gap:6px',
   ].join(';');
 
-  // 没有可用模型时禁用，别让用户点了才发现
-  button.disabled = true;
-  button.style.opacity = '0.6';
-  void checkModelReady().then((ready) => {
-    if (button.isConnected && button.dataset.busy !== '1') applyReadyState(button, ready);
-  });
+  const greetButton = document.createElement('button');
+  greetButton.id = BUTTON_ID;
+  greetButton.type = 'button';
+  greetButton.textContent = '生成打招呼语';
+  greetButton.style.cssText = createBaseButtonStyle('#00a6a6');
+  greetButton.disabled = true;
+  greetButton.style.opacity = '0.6';
+
+  const replyButton = document.createElement('button');
+  replyButton.id = REPLY_BUTTON_ID;
+  replyButton.type = 'button';
+  replyButton.textContent = 'AI 回复';
+  replyButton.style.cssText = createBaseButtonStyle('#0f766e');
+  replyButton.disabled = true;
+  replyButton.style.opacity = '0.6';
+
+  void checkModelReady().then((ready) => syncButtonsReady(greetButton, replyButton, ready));
 
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  button.addEventListener('click', async () => {
-    if (button.dataset.busy === '1') return;
+  greetButton.addEventListener('click', async () => {
+    if (greetButton.dataset.busy === '1') return;
     clearTimeout(resetTimer);
-    button.dataset.busy = '1';
-    button.disabled = true;
+    greetButton.dataset.busy = '1';
+    greetButton.disabled = true;
 
     const ready = await checkModelReady();
     if (!ready) {
-      button.textContent = '先在 app 里配置模型';
+      greetButton.textContent = '先在 app 里配置模型';
       resetTimer = setTimeout(() => {
-        button.dataset.busy = '';
-        if (button.isConnected) applyReadyState(button, false);
+        greetButton.dataset.busy = '';
+        if (greetButton.isConnected) applyGreetingReadyState(greetButton, false);
       }, 2500);
       return;
     }
 
-    button.textContent = '生成中…';
+    greetButton.textContent = '生成中…';
     try {
       const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job: currentJob() })) as
         | { text?: string; error?: string; assessment?: { level?: string; gaps?: string[] }; violations?: string[] }
@@ -209,13 +1113,13 @@ function ensureButton() {
       if (result?.text) {
         const ok = insertText(result.text);
         if (!ok) {
-          button.textContent = '未找到输入框';
-          button.title = '请先打开聊天输入框再试';
+          greetButton.textContent = '未找到输入框';
+          greetButton.title = '请先打开聊天输入框再试';
         } else {
           const low = result.assessment?.level === 'low';
           const violations = result.violations ?? [];
-          button.textContent = violations.length ? '已填入（需检查）' : low ? '已填入（跨栈自荐）' : '已填入';
-          button.title = violations.length
+          greetButton.textContent = violations.length ? '已填入（需检查）' : low ? '已填入（跨栈自荐）' : '已填入';
+          greetButton.title = violations.length
             ? `内容里仍提到 ${violations.join('、')}，请手动改掉再发`
             : low
               ? `简历缺：${(result.assessment?.gaps ?? []).join('、')}`
@@ -223,31 +1127,39 @@ function ensureButton() {
         }
       } else {
         const reason = result?.error ?? '没有返回内容';
-        button.textContent = '生成失败（悬停看原因）';
-        button.title = reason;
+        greetButton.textContent = '生成失败（悬停看原因）';
+        greetButton.title = reason;
         console.warn('[boss] 生成打招呼语失败:', reason);
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      button.textContent = '生成失败（悬停看原因）';
-      button.title = reason;
+      greetButton.textContent = '生成失败（悬停看原因）';
+      greetButton.title = reason;
       console.warn('[boss] 生成打招呼语失败:', reason);
     } finally {
       resetTimer = setTimeout(() => {
-        button.dataset.busy = '';
-        if (button.isConnected) applyReadyState(button, Boolean(modelReady));
+        greetButton.dataset.busy = '';
+        if (greetButton.isConnected) applyGreetingReadyState(greetButton, Boolean(modelReady));
       }, 2000);
     }
   });
 
+  replyButton.addEventListener('click', () => {
+    if (replyButton.disabled) return;
+    openReplyPopover(replyButton);
+  });
+
+  group.append(greetButton, replyButton);
+
   // 优先贴在发送按钮旁，找不到就浮在右下角
   const send = findSendButton();
   if (send?.parentElement) {
-    button.style.position = 'static';
-    button.style.marginLeft = '8px';
-    send.parentElement.insertBefore(button, send.nextSibling);
+    group.style.position = 'static';
+    group.style.marginLeft = '8px';
+    group.style.verticalAlign = 'middle';
+    send.parentElement.insertBefore(group, send.nextSibling);
   } else {
-    document.body.appendChild(button);
+    document.body.appendChild(group);
   }
   return true;
 }

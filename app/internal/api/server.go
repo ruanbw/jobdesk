@@ -24,6 +24,7 @@ type Server struct {
 	store         *store.Store
 	providers     *appcfg.ProviderStore
 	greet         func(context.Context, store.Job) (greet.Result, error)
+	reply         func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
 	onThemeChange func(string)
 }
 
@@ -33,6 +34,11 @@ type Option func(*Server)
 // WithOnThemeChange 在扩展修改主题时通知宿主（如推送到 Wails 窗口）。
 func WithOnThemeChange(fn func(string)) Option {
 	return func(s *Server) { s.onThemeChange = fn }
+}
+
+// WithReply 注入多轮聊天回复生成函数；未设置时 /api/reply 返回 503。
+func WithReply(fn func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)) Option {
+	return func(s *Server) { s.reply = fn }
 }
 
 // New 组装本机 API（基于 Gin + gin-contrib/cors）；greet 为 nil 时打招呼生成接口返回 503。
@@ -65,6 +71,7 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		apiGroup.POST("/resume", limitBody(2<<20), s.postResume)
 		apiGroup.GET("/resume", s.getResume)
 		apiGroup.POST("/greeting", limitBody(1<<20), s.postGreeting)
+		apiGroup.POST("/reply", limitBody(1<<20), s.postReply)
 		apiGroup.GET("/providers", s.listProviders)
 		apiGroup.GET("/settings", s.getSettings)
 		apiGroup.POST("/settings", limitBody(1<<14), s.postSettings)
@@ -186,6 +193,46 @@ func (s *Server) postGreeting(c *gin.Context) {
 		"assessment":  result.Assessment,
 		"violations":  result.Violations,
 		"regenerated": result.Regenerated,
+	})
+}
+
+// postReply 依据岗位 + 简历 + 多轮聊天记录生成 2~3 条候选回复与沟通策略
+func (s *Server) postReply(c *gin.Context) {
+	if s.reply == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "多轮回复功能未启用"})
+		return
+	}
+
+	var req greet.ReplyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+
+	hasMessage := false
+	for _, msg := range req.Messages {
+		if strings.TrimSpace(msg.Text) != "" {
+			hasMessage = true
+			break
+		}
+	}
+	if !hasMessage {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少聊天记录"})
+		return
+	}
+
+	result, err := s.reply(c.Request.Context(), req)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	replies := result.Replies
+	if replies == nil {
+		replies = []string{}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"replies":  replies,
+		"strategy": result.Strategy,
 	})
 }
 

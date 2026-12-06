@@ -2,12 +2,16 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"bossapp/internal/appcfg"
+	"bossapp/internal/greet"
 	"bossapp/internal/store"
 )
 
@@ -130,5 +134,81 @@ func TestJobsVisitsAndValidation(t *testing.T) {
 	handler.ServeHTTP(plainRec, plainReq)
 	if plainRec.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("plain post status=%d, want 415", plainRec.Code)
+	}
+}
+
+func TestPostReplyEndpoint(t *testing.T) {
+	// 未注入 WithReply 时返回 503
+	disabled := newTestServer(t, nil)
+	req503 := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}]}`))
+	req503.Header.Set("Content-Type", "application/json")
+	rec503 := httptest.NewRecorder()
+	disabled.ServeHTTP(rec503, req503)
+	if rec503.Code != http.StatusServiceUnavailable {
+		t.Fatalf("disabled status=%d, want 503", rec503.Code)
+	}
+
+	// 注入 WithReply 后验证校验、成功与失败响应
+	st, err := store.Open(filepath.Join(t.TempDir(), "reply.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	root := t.TempDir()
+	providers := appcfg.NewProviderStore(appcfg.Paths{
+		Root:      root,
+		Providers: filepath.Join(root, "providers.json"),
+		Settings:  filepath.Join(root, "settings.json"),
+	})
+
+	var received greet.ReplyRequest
+	handler := New(st, providers, nil, WithReply(func(_ context.Context, req greet.ReplyRequest) (greet.ReplyResult, error) {
+		received = req
+		if req.Hint == "fail" {
+			return greet.ReplyResult{}, errors.New("upstream error")
+		}
+		return greet.ReplyResult{
+			Strategy: "礼貌确认面试时间",
+			Replies:  []string{"周三下午方便。", "周四上午也可以。"},
+		}, nil
+	}))
+
+	// 空聊天记录返回 400
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[],"scenario":"interview"}`))
+	emptyReq.Header.Set("Content-Type", "application/json")
+	emptyRec := httptest.NewRecorder()
+	handler.ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("empty messages status=%d, want 400", emptyRec.Code)
+	}
+
+	// 正常请求返回 200 并透传参数
+	okBody := `{"job":{"id":"j1","title":"Go 工程师"},"messages":[{"role":"hr","text":"方便约面试吗？"}],"scenario":"interview","hint":"周三下午"}`
+	okReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(okBody))
+	okReq.Header.Set("Content-Type", "application/json")
+	okRec := httptest.NewRecorder()
+	handler.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("ok status=%d body=%s", okRec.Code, okRec.Body.String())
+	}
+	if received.Scenario != "interview" || received.Hint != "周三下午" || len(received.Messages) != 1 {
+		t.Errorf("unexpected forwarded req: %+v", received)
+	}
+	var parsed greet.ReplyResult
+	if err := json.Unmarshal(okRec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if parsed.Strategy != "礼貌确认面试时间" || len(parsed.Replies) != 2 {
+		t.Errorf("unexpected response: %+v", parsed)
+	}
+
+	// 生成器报错返回 502
+	errReq := httptest.NewRequest(http.MethodPost, "/api/reply", bytes.NewBufferString(`{"messages":[{"role":"hr","text":"你好"}],"hint":"fail"}`))
+	errReq.Header.Set("Content-Type", "application/json")
+	errRec := httptest.NewRecorder()
+	handler.ServeHTTP(errRec, errReq)
+	if errRec.Code != http.StatusBadGateway {
+		t.Fatalf("error status=%d, want 502", errRec.Code)
 	}
 }

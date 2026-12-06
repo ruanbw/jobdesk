@@ -71,6 +71,12 @@ func greetFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Co
 	}
 }
 
+func replyFunc(st *store.Store, providers *appcfg.ProviderStore) func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error) {
+	return func(ctx context.Context, req greet.ReplyRequest) (greet.ReplyResult, error) {
+		return greet.GenerateReply(ctx, st, providers, req)
+	}
+}
+
 // UpdateAPI 是给前端的更新接口
 type UpdateAPI struct {
 	service   *update.Service
@@ -240,11 +246,14 @@ func main() {
 	// 扩展用的本机 API：和窗口共用同一个 store
 	srv := &http.Server{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
-		Handler: api.New(st, providers, greetFunc(st, providers), api.WithOnThemeChange(func(theme string) {
-			if a := appRef.Load(); a != nil {
-				a.Event.Emit("boss:settings:theme", theme)
-			}
-		})),
+		Handler: api.New(st, providers, greetFunc(st, providers),
+			api.WithReply(replyFunc(st, providers)),
+			api.WithOnThemeChange(func(theme string) {
+				if a := appRef.Load(); a != nil {
+					a.Event.Emit("boss:settings:theme", theme)
+				}
+			}),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

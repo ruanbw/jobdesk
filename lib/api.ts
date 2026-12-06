@@ -53,6 +53,25 @@ export interface GreetingResult {
   regenerated: boolean;
 }
 
+export interface ChatTurn {
+  role: 'hr' | 'me';
+  text: string;
+}
+
+export type ReplyScenario = 'auto' | 'salary' | 'leaving' | 'interview' | 'followup';
+
+export interface ReplyRequest {
+  job: JobInput;
+  messages: ChatTurn[];
+  scenario: ReplyScenario;
+  hint?: string;
+}
+
+export interface ReplyResult {
+  replies: string[];
+  strategy: string;
+}
+
 export interface Settings {
   baseUrl: string;
 }
@@ -99,4 +118,6 @@ export const api = {
     request<{ ok: boolean; theme: string }>('/api/settings', { method: 'POST', body: JSON.stringify({ theme }) }, 2500),
   generateGreeting: (job: JobInput) =>
     request<GreetingResult>('/api/greeting', { method: 'POST', body: JSON.stringify(job) }, 120_000),
+  generateReply: (req: ReplyRequest) =>
+    request<ReplyResult>('/api/reply', { method: 'POST', body: JSON.stringify(req) }, 120_000),
 };

@@ -1,4 +1,4 @@
-import { api, type Resume } from '@/lib/api.ts';
+import { api, type ChatTurn, type ReplyScenario, type Resume } from '@/lib/api.ts';
 import type { JobInfo } from '@/lib/boss/messages.ts';
 import { enqueue, flushAndReport, pendingCount } from '@/lib/boss/outbox.ts';
 import { jobId } from '@/lib/boss/url.ts';
@@ -9,6 +9,7 @@ type Message =
   | { type: 'FLUSH' }
   | { type: 'PENDING' }
   | { type: 'GENERATE_GREETING'; job: JobInfo }
+  | { type: 'GENERATE_REPLY'; job: JobInfo; messages: ChatTurn[]; scenario: ReplyScenario; hint?: string }
   | { type: 'MODEL_STATUS' };
 
 const HANDLED_TYPES = new Set<Message['type']>([
@@ -17,6 +18,7 @@ const HANDLED_TYPES = new Set<Message['type']>([
   'FLUSH',
   'PENDING',
   'GENERATE_GREETING',
+  'GENERATE_REPLY',
   'MODEL_STATUS',
 ]);
 
@@ -91,6 +93,25 @@ async function handle(message: Message | undefined) {
       url: job.url,
     });
     return result;
+  }
+
+  if (message.type === 'GENERATE_REPLY') {
+    const { job, messages, scenario, hint } = message;
+    return api.generateReply({
+      job: {
+        id: jobId(job.url),
+        title: job.title,
+        salary: job.salary,
+        company: job.company,
+        meta: job.meta,
+        tags: job.tags,
+        description: job.description,
+        url: job.url,
+      },
+      messages,
+      scenario,
+      hint,
+    });
   }
 
   if (message.type === 'FLUSH') return flushAndReport();

@@ -120,3 +120,13 @@ export function isJobDetailUrl(url?: string): boolean {
 export function currentSource(url: string): JobSource | null {
   return detectSource(url);
 }
+
+/** 把 #rrggbb 与透明度转成 rgba()：来源角标用品牌色的浅底 + 描边 */
+export function tintColor(hex: string, alpha: number): string {
+  const value = hex.replace('#', '');
+  const r = Number.parseInt(value.slice(0, 2), 16);
+  const g = Number.parseInt(value.slice(2, 4), 16);
+  const b = Number.parseInt(value.slice(4, 6), 16);
+  if (![r, g, b].every((part) => Number.isFinite(part))) return `rgba(0, 0, 0, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}

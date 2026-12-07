@@ -13,6 +13,8 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 
+import { sourceMeta, tintColor } from './sources'
+
 export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
 }
@@ -432,5 +434,26 @@ export function PageHeader({
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </header>
+  )
+}
+
+/** 岗位来源角标：BOSS / 猎聘 / 智联，配色取各站品牌色 */
+export function SourceBadge({ source, className }: { source?: string | null; className?: string }) {
+  const meta = sourceMeta(source)
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center rounded-full border px-1.5 text-[10.5px] font-medium leading-4',
+        className,
+      )}
+      style={{
+        color: meta.color,
+        background: tintColor(meta.color, 0.12),
+        borderColor: tintColor(meta.color, 0.3),
+      }}
+      title={`来源：${meta.label}`}
+    >
+      {meta.short}
+    </span>
   )
 }

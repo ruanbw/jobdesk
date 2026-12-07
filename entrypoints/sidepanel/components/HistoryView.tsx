@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { Job, JobStage, MatchLevel } from '@/lib/api.ts'
-import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
+import { Badge, Button, Description, Hint, Notice, SectionTitle, SourceBadge, cn } from '../ui'
 import { IconArrowLeft, IconCheck, IconCopy, IconExternalLink, IconSearch, IconSparkles } from '../ui/icons.tsx'
 
 interface Props {
@@ -156,7 +156,10 @@ export function HistoryView({ jobs, loading, offline, pending, onOpen }: Props) 
 
         <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h1 className="text-[17px] font-semibold leading-snug text-body">{selected.title || '未命名岗位'}</h1>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <SourceBadge source={selected.source} />
+              <h1 className="text-[17px] font-semibold leading-snug text-body">{selected.title || '未命名岗位'}</h1>
+            </div>
             {selected.salary && (
               <span className="shrink-0 text-[15px] font-semibold text-accent tabular-nums">{selected.salary}</span>
             )}
@@ -326,7 +329,10 @@ export function HistoryView({ jobs, loading, offline, pending, onOpen }: Props) 
                 }}
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="line-clamp-1 text-[14px] font-medium text-body">{job.title || job.url}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <SourceBadge source={job.source} />
+                    <span className="line-clamp-1 text-[14px] font-medium text-body">{job.title || job.url}</span>
+                  </span>
                   {job.salary && (
                     <span className="shrink-0 text-[13px] font-semibold text-accent tabular-nums">{job.salary}</span>
                   )}

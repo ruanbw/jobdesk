@@ -12,7 +12,7 @@ import {
 import type { JobInfo } from '@/lib/jobdesk/messages.ts'
 import { jobId } from '@/lib/jobdesk/url.ts'
 import { describeFetchError } from '@/lib/errors.ts'
-import { Badge, Button, Description, Hint, Notice, SectionTitle, cn } from '../ui'
+import { Badge, Button, Description, Hint, Notice, SectionTitle, SourceBadge, cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconRefresh, IconSend, IconSparkles } from '../ui/icons.tsx'
 
 const TONE_PILLS: { value: '' | GreetTone; label: string }[] = [
@@ -263,9 +263,12 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
     <>
       <header className="flex flex-col gap-1.5 border-b border-line pb-3.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h1 className="text-[17px] font-semibold leading-snug tracking-[-0.01em] text-body">
-            {job.title || '未命名岗位'}
-          </h1>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <SourceBadge source={job.source} />
+            <h1 className="text-[17px] font-semibold leading-snug tracking-[-0.01em] text-body">
+              {job.title || '未命名岗位'}
+            </h1>
+          </div>
           {job.salary && <span className="shrink-0 text-[15px] font-semibold text-accent tabular-nums">{job.salary}</span>}
         </div>
         {job.company && <p className="text-[14px] text-body2">{job.company}</p>}

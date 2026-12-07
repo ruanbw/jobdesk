@@ -9,7 +9,7 @@ import {
 } from '@/lib/api.ts';
 import { evaluateJobCard } from '@/lib/jobdesk/filter.ts';
 import { absoluteUrl, cardJobId, currentListAdapter, isJobCardLink, sourceOf } from '@/lib/jobdesk/list-adapter.ts';
-import { JOB_SOURCES, type JobSource } from '@/lib/jobdesk/sources.ts';
+import { JOB_SOURCES, tintColor, type JobSource } from '@/lib/jobdesk/sources.ts';
 import { jobId } from '@/lib/jobdesk/url.ts';
 
 const STYLE_ID = 'jobdesk-list-filter-style';
@@ -547,14 +547,6 @@ function applyCardDecoration(
   }
 }
 
-function tint(hex: string, alpha: number): string {
-  const value = hex.replace('#', '');
-  const r = Number.parseInt(value.slice(0, 2), 16);
-  const g = Number.parseInt(value.slice(2, 4), 16);
-  const b = Number.parseInt(value.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
 /** 来源角标：BOSS / 猎聘 / 智联，颜色取各站品牌色 */
 function sourceBadge(source: JobSource): HTMLElement {
   const meta = JOB_SOURCES[source];
@@ -563,8 +555,8 @@ function sourceBadge(source: JobSource): HTMLElement {
   badge.textContent = meta.short;
   badge.title = `来源：${meta.label}`;
   badge.style.color = meta.color;
-  badge.style.background = tint(meta.color, 0.12);
-  badge.style.border = `1px solid ${tint(meta.color, 0.3)}`;
+  badge.style.background = tintColor(meta.color, 0.12);
+  badge.style.border = `1px solid ${tintColor(meta.color, 0.3)}`;
   return badge;
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { Funnel as FetchFunnel, UpdateJobStage } from '../bindings/jobdesk/dataservice'
 import type { Funnel, Job } from '../bindings/jobdesk/internal/store/models'
-import { Badge, EmptyState, cn } from './ui'
+import { Badge, EmptyState, SourceBadge, cn } from './ui'
 import { IconCheck, IconJobs, IconSparkles } from './ui/icons'
 import { STAGE_OPTIONS, stageMeta, type StageValue } from './JobProgress'
 
@@ -194,6 +194,7 @@ export default function JobBoard({
                         </div>
                         <span className="truncate text-[11.5px] text-muted">{job.company || '—'}</span>
                         <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <SourceBadge source={job.source} />
                           {job.matchLevel === 'high' && (
                             <Badge tone="success" className="px-1.5 py-0 text-[10px]">
                               高匹配

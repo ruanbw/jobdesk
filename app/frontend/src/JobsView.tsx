@@ -6,7 +6,7 @@ import { GenerateGreetingWithOptions } from '../bindings/jobdesk/dataservice'
 import type { Assessment, Options as GreetOptions } from '../bindings/jobdesk/internal/greet/models'
 import type { Job } from '../bindings/jobdesk/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
-import { Badge, Button, EmptyState, Notice, cn } from './ui'
+import { Badge, Button, EmptyState, Notice, SourceBadge, cn } from './ui'
 import { NavRailCard } from './NavRail'
 import { SidebarFrame } from './SidebarFrame'
 import JobBoard from './JobBoard'
@@ -514,13 +514,16 @@ export default function JobsView({
                   )}
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <span
-                      className={cn(
-                        'truncate text-[13.5px]',
-                        active ? 'font-semibold text-body' : 'font-medium text-body',
-                      )}
-                    >
-                      {job.title || job.url}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <SourceBadge source={job.source} />
+                      <span
+                        className={cn(
+                          'truncate text-[13.5px]',
+                          active ? 'font-semibold text-body' : 'font-medium text-body',
+                        )}
+                      >
+                        {job.title || job.url}
+                      </span>
                     </span>
                     {job.salary && (
                       <span className="shrink-0 text-[12.5px] font-semibold text-accent tabular-nums">
@@ -630,9 +633,12 @@ export default function JobsView({
             <article className="flex w-full flex-col gap-6 px-9 pb-14 pt-4">
               <header className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-3">
-                  <h2 className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-body">
-                    {current.title || '未命名岗位'}
-                  </h2>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <SourceBadge source={current.source} className="px-2 py-0.5 text-[11.5px] leading-5" />
+                    <h2 className="text-[21px] font-semibold leading-snug tracking-[-0.02em] text-body">
+                      {current.title || '未命名岗位'}
+                    </h2>
+                  </div>
                   {current.salary && (
                     <span className="text-[18px] font-semibold text-accent tabular-nums">{current.salary}</span>
                   )}

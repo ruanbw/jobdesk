@@ -1,4 +1,8 @@
+import { detectSource, normalizeJobSource, type JobSource } from './sources.ts';
+
 export interface JobInfo {
+  /** 岗位来源：BOSS / 猎聘 / 智联 */
+  source: JobSource;
   title: string;
   /** 薪资，如 "20-35K·14薪" */
   salary: string;
@@ -16,6 +20,8 @@ const clean = (raw: string) =>
   raw
     .replace(/\u00a0/g, ' ')
     .replace(/[ \t]+/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -39,44 +45,112 @@ function pickAll(selectors: string[], root: ParentNode = document): string[] {
   return [];
 }
 
-const TITLE = [
-  '.job-banner .name h1',
-  '.job-banner h1',
-  '.job-primary .name h1',
-  '.job-detail .name h1',
-  '.name h1',
-  'h1',
-];
+/** 多个节点拼成一段（详情正文常被拆成若干段落） */
+function pickJoined(selectors: string[], root: ParentNode = document): string {
+  for (const selector of selectors) {
+    const items = Array.from(root.querySelectorAll<HTMLElement>(selector))
+      .map((el) => clean(el.innerText || el.textContent || ''))
+      .filter(Boolean);
+    if (items.length) return [...new Set(items)].join('\n\n');
+  }
+  return '';
+}
 
-const SALARY = ['.job-banner .salary', '.job-primary .salary', '.job-banner .info-primary .salary', '.salary'];
+/** 各站详情页的字段选择器。顺序即优先级，越靠前越精确。 */
+interface DetailAdapter {
+  title: string[];
+  salary: string[];
+  company: string[];
+  meta: string[];
+  tags: string[];
+  description: string[];
+  /** 需要多节点拼接的正文容器，优先于 description 单节点选择器 */
+  descriptionBlocks?: string[];
+}
 
-const COMPANY = [
-  '.sider-company .company-name',
-  '.job-banner .company-info .company-name',
-  '.company-info .company-name',
-  '.job-banner .company-info a',
-  '.company-info a[href*="/gongsi/"]',
-  'a[href*="/gongsi/"]',
-];
+const BOSS: DetailAdapter = {
+  title: ['.job-banner .name h1', '.job-banner h1', '.job-primary .name h1', '.job-detail .name h1', '.name h1', 'h1'],
+  salary: ['.job-banner .salary', '.job-primary .salary', '.job-banner .info-primary .salary', '.salary'],
+  company: [
+    '.sider-company .company-name',
+    '.job-banner .company-info .company-name',
+    '.company-info .company-name',
+    '.job-banner .company-info a',
+    '.company-info a[href*="/gongsi/"]',
+    'a[href*="/gongsi/"]',
+  ],
+  meta: ['.job-banner .info-primary p', '.job-primary .info-primary p', '.job-detail .info-primary p', '.info-primary p'],
+  tags: ['.job-banner .job-tags span', '.job-tags span', '.tag-list li', '.job-tags li'],
+  description: ['.job-sec-text', '.job-detail-section .job-sec-text', '.job-detail .text', '.job-sec .text'],
+};
 
-const META = ['.job-banner .info-primary p', '.job-primary .info-primary p', '.job-detail .info-primary p', '.info-primary p'];
+const LIEPIN: DetailAdapter = {
+  title: ['.job-title-box h1', '.title-box h1', '.name-box h1', '.job-detail-box h1', 'h1'],
+  salary: ['.job-salary', '.salary-box .salary', '.job-title-box .salary', '[class*="job-salary"]'],
+  company: [
+    '.company-info .company-name',
+    '.company-info .name',
+    '.company-name',
+    '[class*="company-name"]',
+    '[class*="company-info"] a',
+  ],
+  meta: [
+    '.job-properties .text',
+    '.job-properties span',
+    '.job-qualifications span',
+    '.job-condition span',
+    '.job-title-box .job-properties',
+    '[class*="job-properties"]',
+  ],
+  tags: ['.job-labels span', '.job-labels .label', '.job-tags span', '.comp-tags span', '[class*="job-label"] span'],
+  description: ['.job-intro-container', '.job-description', '.job-detail-box', '[class*="job-intro"]'],
+  descriptionBlocks: ['.job-intro-container .paragraph', '.job-intro-container .content', '.job-description .paragraph'],
+};
 
-const TAGS = ['.job-banner .job-tags span', '.job-tags span', '.tag-list li', '.job-tags li'];
+const ZHILIAN: DetailAdapter = {
+  title: ['.summary-plane__title', '.summary-plane__title h3', '.job-summary__title', '.job-detail h1', 'h1'],
+  salary: ['.summary-plane__salary', '.job-summary__salary', '[class*="salary"]'],
+  company: [
+    '.company-info__title',
+    '.company-title',
+    '.company-info .company-name',
+    '.company-name',
+    '[class*="company-name"]',
+  ],
+  meta: [
+    '.summary-plane__info li',
+    '.summary-plane__info span',
+    '.job-summary__info li',
+    '.job-requirements span',
+    '[class*="summary-plane__info"] li',
+  ],
+  tags: ['.welfare__item', '.tag-all__item', '.highlights__item', '[class*="welfare"] span', '.job-tags span'],
+  description: [
+    '.describtion__detail-content',
+    '.describtion',
+    '.job-description',
+    '[class*="describtion"]',
+    '[class*="job-description"]',
+  ],
+  descriptionBlocks: ['.describtion__detail-content .paragraph', '.describtion .paragraph'],
+};
 
-const DESCRIPTION = [
-  '.job-sec-text',
-  '.job-detail-section .job-sec-text',
-  '.job-detail .text',
-  '.job-sec .text',
-  '[class*="job-sec"] [class*="text"]',
-];
+const ADAPTERS: Record<JobSource, DetailAdapter> = {
+  boss: BOSS,
+  liepin: LIEPIN,
+  zhilian: ZHILIAN,
+};
+
+function detailAdapter(source: JobSource): DetailAdapter {
+  return ADAPTERS[source];
+}
 
 function sectionByHeading(): string {
   const headings = Array.from(document.querySelectorAll<HTMLElement>('h2, h3, h4, .job-sec-title, .title'));
   for (const heading of headings) {
-    if (!/职位描述|岗位描述|工作职责|岗位职责|任职要求/.test(clean(heading.textContent || ''))) continue;
+    if (!/职位描述|岗位描述|工作职责|岗位职责|任职要求|职位要求/.test(clean(heading.textContent || ''))) continue;
     const sibling = heading.nextElementSibling as HTMLElement | null;
-    const fromParent = heading.parentElement?.querySelector<HTMLElement>('.job-sec-text, .text') ?? null;
+    const fromParent = heading.parentElement?.querySelector<HTMLElement>('.job-sec-text, .text, .paragraph') ?? null;
     for (const node of [fromParent, sibling]) {
       const text = node ? clean(node.innerText || node.textContent || '') : '';
       if (text.length > 20) return text;
@@ -88,6 +162,11 @@ function sectionByHeading(): string {
 function splitMeta(text: string): string[] {
   if (!text) return [];
   return [...new Set(text.split(/[\s|、]+/).map((s) => s.trim()).filter(Boolean))];
+}
+
+/** meta 常被拆成多个节点（猎聘的 .text、智联的 li），要把首个命中选择器的所有节点拼起来 */
+function pickMeta(selectors: string[]): string[] {
+  return splitMeta(pickAll(selectors).join(' '));
 }
 
 const NOISE = /nav|header|footer|menu|sidebar|recommend|hot|banner|breadcrumb|dialog|modal|chat|login|captcha|list/i;
@@ -106,7 +185,7 @@ function largestTextBlock(): string {
     const text = clean(el.innerText || '');
     if (text.length < 200 || text.length > 15_000) continue;
 
-    const hasKeyword = /任职要求|岗位职责|工作职责|职位描述|任职资格/.test(text);
+    const hasKeyword = /任职要求|岗位职责|工作职责|职位描述|任职资格|职位要求/.test(text);
     // 偏好 300~5000 字且带岗位关键词的块；超过 6000 字多半是外层页面容器，适当扣分
     const lengthScore = Math.min(text.length, 4000) - Math.max(0, text.length - 6000) * 0.5;
     const score = lengthScore + (hasKeyword ? 1500 : 0);
@@ -118,21 +197,150 @@ function largestTextBlock(): string {
   return best;
 }
 
-/** 标题兑底：BOSS 的 <title> 形如「高级前端工程师招聘-北京-某某公司-BOSS直聘」 */
+/** schema.org JobPosting 结构化数据：猎聘等站点会写进 <script type="application/ld+json"> */
+interface JsonLdJob {
+  title?: string;
+  description?: string;
+  company?: string;
+  salary?: string;
+  meta: string[];
+}
+
+const HTML_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  hellip: '…',
+  middot: '·',
+  mdash: '—',
+  ndash: '–',
+  ldquo: '“',
+  rdquo: '”',
+  lsquo: '‘',
+  rsquo: '’',
+  bull: '•',
+  times: '×',
+};
+
+/** 只做文本化：JSON-LD 的 description 是一段 HTML，不能塞进 innerHTML */
+function textFromHTML(html: string): string {
+  const withBreaks = html
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/\s*(?:p|li|div|h[1-6]|tr|section)\s*>/gi, '\n');
+  const stripped = withBreaks.replace(/<[^>]*>/g, ' ');
+  const decoded = stripped
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&([a-z]+);/gi, (entity, name: string) => HTML_ENTITIES[name.toLowerCase()] ?? entity);
+  return clean(decoded);
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? clean(value) : '';
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function jsonLdMeta(record: Record<string, unknown>): string[] {
+  const place = record.jobLocation;
+  const address = asObject(asObject(Array.isArray(place) ? place[0] : place)?.address);
+  const region = [asString(address?.addressRegion), asString(address?.addressLocality), asString(address?.streetAddress)]
+    .filter(Boolean)
+    .join('·');
+
+  const meta: string[] = [];
+  if (region) meta.push(region);
+
+  const experience = record.experienceRequirements;
+  const months = asNumber(asObject(experience)?.monthsOfExperience);
+  if (typeof experience === 'string') meta.push(clean(experience));
+  else if (months !== null) meta.push(`${Math.round(months / 12)} 年经验`);
+
+  const edu = record.educationRequirements;
+  const credential = asString(asObject(edu)?.credentialCategory);
+  if (typeof edu === 'string') meta.push(clean(edu));
+  else if (credential) meta.push(credential);
+
+  return meta;
+}
+
+function jsonLdSalary(record: Record<string, unknown>): string {
+  const salaryValue = asObject(asObject(record.baseSalary)?.value);
+  const salaryText = asString(salaryValue?.value);
+  if (salaryText) return salaryText;
+  const salaryMin = asNumber(salaryValue?.minValue);
+  const salaryMax = asNumber(salaryValue?.maxValue);
+  return salaryMin !== null && salaryMax !== null ? `${salaryMin}-${salaryMax}` : '';
+}
+
+function jsonLdRecord(record: Record<string, unknown>): JsonLdJob {
+  const org = record.hiringOrganization;
+  return {
+    title: asString(record.title),
+    description: typeof record.description === 'string' ? textFromHTML(record.description) : '',
+    company: typeof org === 'string' ? clean(org) : asString(asObject(org)?.name),
+    salary: clean(jsonLdSalary(record)),
+    meta: jsonLdMeta(record),
+  };
+}
+
+function jsonLdJob(): JsonLdJob | null {
+  for (const node of Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]'))) {
+    const raw = node.textContent || '';
+    if (!raw.includes('JobPosting')) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of items) {
+      const record = asObject(item);
+      if (!record) continue;
+      const type = record['@type'];
+      if (type !== 'JobPosting' && !(Array.isArray(type) && type.includes('JobPosting'))) continue;
+      return jsonLdRecord(record);
+    }
+  }
+  return null;
+}
+
+/** 标题兑底：各站 <title> 形如「高级前端工程师招聘-北京-某某公司-BOSS直聘」 */
 function titleFromDocument(): string {
-  return clean(document.title.split(/招聘|[-_|]/)[0] ?? '');
+  return clean(document.title.split(/招聘|[_|]/)[0]?.split(/-/)[0] ?? '');
 }
 
 export interface Diagnostics {
   url: string;
+  source: JobSource;
   pageTitle: string;
   descriptionLength: number;
   matches: { selector: string; hits: number }[];
   topClasses: { cls: string; count: number }[];
 }
 
-export function diagnose(): Diagnostics {
-  const selectors = [...TITLE, ...SALARY, ...COMPANY, ...META, ...TAGS, ...DESCRIPTION];
+export function diagnose(source?: JobSource): Diagnostics {
+  const resolved = source ?? currentSource();
+  const adapter = detailAdapter(resolved);
+  const selectors = [
+    ...adapter.title,
+    ...adapter.salary,
+    ...adapter.company,
+    ...adapter.meta,
+    ...adapter.tags,
+    ...adapter.description,
+    ...(adapter.descriptionBlocks ?? []),
+  ];
   const counts = new Map<string, number>();
 
   for (const el of document.querySelectorAll<HTMLElement>('*')) {
@@ -144,8 +352,9 @@ export function diagnose(): Diagnostics {
 
   return {
     url: location.href,
+    source: resolved,
     pageTitle: document.title,
-    descriptionLength: extractJobInfo().description.length,
+    descriptionLength: extractJobInfo(resolved).description.length,
     matches: selectors.map((selector) => ({ selector, hits: document.querySelectorAll(selector).length })),
     topClasses: [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -154,15 +363,33 @@ export function diagnose(): Diagnostics {
   };
 }
 
-export function extractJobInfo(): JobInfo {
-  const description = pick(DESCRIPTION) || sectionByHeading() || largestTextBlock();
+function currentSource(): JobSource {
+  return detectSource(location.href) ?? 'boss';
+}
+
+export function extractJobInfo(source?: JobSource): JobInfo {
+  const resolved = normalizeJobSource(source ?? currentSource());
+  const adapter = detailAdapter(resolved);
+  const structured = jsonLdJob();
+
+  // 结构化数据后置：它有整段正文，但站点 DOM 里的字段更贴合界面（如「·14薪」）
+  const description =
+    pickJoined(adapter.descriptionBlocks ?? []) ||
+    pick(adapter.description) ||
+    sectionByHeading() ||
+    structured?.description ||
+    largestTextBlock();
+
+  const meta = pickMeta(adapter.meta);
+  if (meta.length === 0 && structured?.meta.length) meta.push(...structured.meta.map(clean).filter(Boolean));
 
   return {
-    title: pick(TITLE) || titleFromDocument(),
-    salary: pick(SALARY),
-    company: pick(COMPANY),
-    meta: splitMeta(pick(META)),
-    tags: pickAll(TAGS).slice(0, 12),
+    source: resolved,
+    title: pick(adapter.title) || structured?.title || titleFromDocument(),
+    salary: pick(adapter.salary) || structured?.salary || '',
+    company: pick(adapter.company) || structured?.company || '',
+    meta,
+    tags: pickAll(adapter.tags).slice(0, 12),
     description,
     url: location.href,
     extractedAt: Date.now(),

@@ -2,7 +2,14 @@ import { diagnose, extractJobInfo } from '@/lib/jobdesk/extract.ts';
 import type { ContentMessage, JobInfo } from '@/lib/jobdesk/messages.ts';
 
 export default defineContentScript({
-  matches: ['*://*.zhipin.com/job_detail/*'],
+  // 三站详情页：BOSS / 猎聘（企业页 + 猎头页）/ 智联（新版 + 老版 jobs 子域）
+  matches: [
+    '*://*.zhipin.com/job_detail/*',
+    '*://*.liepin.com/job/*',
+    '*://*.liepin.com/a/*',
+    '*://*.zhaopin.com/jobdetail/*',
+    '*://jobs.zhaopin.com/*',
+  ],
   runAt: 'document_idle',
   main() {
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {

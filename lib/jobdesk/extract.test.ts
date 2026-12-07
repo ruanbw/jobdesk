@@ -98,3 +98,139 @@ test('diagnose：报告选择器命中数与高频 class', () => {
   assert.deepEqual(counts, [...counts].sort((a, b) => b - a), 'topClasses 应当按出现次数倒序');
   assert.ok(diag.topClasses.some((c) => c.cls === 'job-banner'));
 });
+
+test('extractJobInfo：BOSS 页面标记来源为 boss', () => {
+  installDom(DETAIL_HTML);
+  assert.equal(extractJobInfo().source, 'boss');
+});
+
+const LIEPIN_HTML = `
+<html>
+  <head>
+    <title>Java 开发工程师招聘-上海-某某科技有限公司-猎聘</title>
+    <script type="application/ld+json">
+      {
+        "@type": "JobPosting",
+        "title": "Java 开发工程师（结构化）",
+        "description": "<p>岗位职责：<br>1. 负责交易系统研发；</p><p>任职要求：<br>1. 五年以上 Java 经验。</p>",
+        "hiringOrganization": { "name": "结构化公司" },
+        "jobLocation": { "address": { "addressLocality": "上海", "addressRegion": "上海" } },
+        "baseSalary": { "value": { "minValue": 30, "maxValue": 50 } },
+        "experienceRequirements": "5-10年",
+        "educationRequirements": { "credentialCategory": "本科" }
+      }
+    </script>
+  </head>
+  <body>
+    <div class="job-title-box">
+      <h1>Java 开发工程师</h1>
+      <span class="job-salary">30-50k·15薪</span>
+    </div>
+    <div class="job-properties">
+      <span class="text">上海·浦东新区</span>
+      <span class="text">5-10年</span>
+      <span class="text">本科</span>
+    </div>
+    <div class="company-info">
+      <span class="company-name">某某科技有限公司</span>
+    </div>
+    <div class="job-labels">
+      <span>五险一金</span>
+      <span>年终奖金</span>
+    </div>
+    <div class="job-intro-container">
+      <div class="paragraph">岗位职责：负责核心交易系统研发与稳定性建设。</div>
+      <div class="paragraph">任职要求：五年以上 Java 经验，熟悉分布式系统。</div>
+    </div>
+  </body>
+</html>`;
+
+test('extractJobInfo：猎聘详情页按适配器取字段，并标记来源', () => {
+  installDom(LIEPIN_HTML, { url: 'https://www.liepin.com/job/1976078981.shtml' });
+
+  const info = extractJobInfo();
+  assert.equal(info.source, 'liepin');
+  assert.equal(info.title, 'Java 开发工程师');
+  assert.equal(info.salary, '30-50k·15薪');
+  assert.equal(info.company, '某某科技有限公司');
+  assert.deepEqual(info.meta, ['上海·浦东新区', '5-10年', '本科']);
+  assert.deepEqual(info.tags, ['五险一金', '年终奖金']);
+  assert.match(info.description, /核心交易系统研发/);
+  assert.match(info.description, /五年以上 Java 经验/);
+  assert.equal(info.url, 'https://www.liepin.com/job/1976078981.shtml');
+});
+
+test('extractJobInfo：猎聘页面 DOM 抓不到时退回 schema.org 结构化数据', () => {
+  installDom(
+    `<html><head><title>Java 开发工程师招聘-上海-猎聘</title><script type="application/ld+json">${JSON.stringify({
+      '@type': 'JobPosting',
+      title: 'Java 开发工程师（结构化）',
+      description: '<p>岗位职责：<br>负责支付网关与对账系统。</p><p>任职要求：<br>精通 Java 并发。</p>',
+      hiringOrganization: { name: '结构化公司' },
+      jobLocation: { address: { addressLocality: '上海' } },
+      baseSalary: { value: { minValue: 30, maxValue: 50 } },
+      experienceRequirements: '5-10年',
+      educationRequirements: { credentialCategory: '本科' },
+    })}</script></head><body><div class="unknown">暂无</div></body></html>`,
+    { url: 'https://www.liepin.com/a/1940038451.shtml' },
+  );
+
+  const info = extractJobInfo();
+  assert.equal(info.source, 'liepin');
+  assert.equal(info.title, 'Java 开发工程师（结构化）');
+  assert.equal(info.company, '结构化公司');
+  assert.equal(info.salary, '30-50');
+  assert.deepEqual(info.meta, ['上海', '5-10年', '本科']);
+  assert.match(info.description, /支付网关与对账系统/);
+  // <br> 要变成换行而不是把两段粘成一行
+  assert.match(info.description, /负责支付网关与对账系统。\n任职要求/);
+});
+
+const ZHILIAN_HTML = `
+<html>
+  <head><title>前端开发工程师招聘_某某科技_智联招聘</title></head>
+  <body>
+    <div class="summary-plane">
+      <div class="summary-plane__title">前端开发工程师</div>
+      <span class="summary-plane__salary">20-35K·13薪</span>
+      <ul class="summary-plane__info">
+        <li>北京·朝阳区</li>
+        <li>3-5年</li>
+        <li>本科</li>
+      </ul>
+    </div>
+    <div class="company-info">
+      <h3 class="company-info__title">某某科技有限公司</h3>
+    </div>
+    <div class="highlights">
+      <span class="welfare__item">五险一金</span>
+      <span class="welfare__item">弹性工作</span>
+    </div>
+    <div class="describtion">
+      <div class="describtion__detail-content">
+        工作职责：<br>1. 负责招聘工作台前端研发；<br>2. 与后端协作完成数据链路。
+      </div>
+    </div>
+  </body>
+</html>`;
+
+test('extractJobInfo：智联详情页按适配器取字段，并标记来源', () => {
+  installDom(ZHILIAN_HTML, { url: 'https://www.zhaopin.com/jobdetail/CCL1501502560J40864483714.htm' });
+
+  const info = extractJobInfo();
+  assert.equal(info.source, 'zhilian');
+  assert.equal(info.title, '前端开发工程师');
+  assert.equal(info.salary, '20-35K·13薪');
+  assert.equal(info.company, '某某科技有限公司');
+  assert.deepEqual(info.meta, ['北京·朝阳区', '3-5年', '本科']);
+  assert.deepEqual(info.tags, ['五险一金', '弹性工作']);
+  assert.match(info.description, /招聘工作台前端研发/);
+});
+
+test('diagnose：带上来源与当前站点的选择器', () => {
+  installDom(ZHILIAN_HTML, { url: 'https://www.zhaopin.com/jobdetail/CCL1501502560J40864483714.htm' });
+
+  const diag = diagnose();
+  assert.equal(diag.source, 'zhilian');
+  assert.ok(diag.matches.some((m) => m.selector === '.summary-plane__salary' && m.hits === 1));
+});

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 
+import { Window } from '@wailsio/runtime'
+
 import Agent from './Agent'
 import Appearance from './Appearance'
 import Connect from './Connect'
@@ -54,7 +56,10 @@ export default function Settings({
       <SidebarFrame ariaLabel="设置分类">
         <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
-        <div className="flex h-9 shrink-0 items-center px-3">
+        <div
+          className="flex h-9 shrink-0 items-center px-3 [--wails-draggable:drag]"
+          onDoubleClick={() => void Window.ToggleMaximise()}
+        >
           <h1 className="text-[14px] font-semibold text-body">设置</h1>
         </div>
 

@@ -1,3 +1,5 @@
+import { Window } from '@wailsio/runtime'
+
 import type { Session } from '../../bindings/jobdesk/internal/chat/models'
 import { ConfirmButton, cn } from '../ui'
 import { SidebarFrame } from '../SidebarFrame'
@@ -36,14 +38,17 @@ export default function SessionList({
     <SidebarFrame ariaLabel="会话列表" className={className}>
       <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
-      <div className="flex h-9 shrink-0 items-center justify-between px-3">
+      <div
+        className="flex h-9 shrink-0 items-center justify-between px-3 [--wails-draggable:drag]"
+        onDoubleClick={() => void Window.ToggleMaximise()}
+      >
         <h1 className="text-[14px] font-semibold text-body">{title}</h1>
         <button
           type="button"
           onClick={onCreate}
           title="新建会话 (⌘N)"
           aria-label="新建会话"
-          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-chrome-subtle hover:text-body active:scale-[0.97]"
+          className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12.5px] font-medium text-muted transition-colors hover:bg-chrome-subtle hover:text-body active:scale-[0.97] [--wails-draggable:no-drag]"
         >
           <IconCompose size={14} />
           <span>新建</span>

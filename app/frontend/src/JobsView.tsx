@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { Window } from '@wailsio/runtime'
+
 import { GenerateGreetingWithOptions } from '../bindings/jobdesk/dataservice'
 import type { Assessment, Options as GreetOptions } from '../bindings/jobdesk/internal/greet/models'
 import type { Job } from '../bindings/jobdesk/internal/store/models'
@@ -304,7 +306,7 @@ export default function JobsView({
     <div
       role="radiogroup"
       aria-label="岗位视图"
-      className="inline-flex items-center gap-0.5 rounded-lg bg-chrome-subtle p-0.5"
+      className="inline-flex items-center gap-0.5 rounded-lg bg-chrome-subtle p-0.5 [--wails-draggable:no-drag]"
     >
       {(
         [
@@ -367,7 +369,10 @@ export default function JobsView({
       <SidebarFrame ariaLabel="岗位列表">
         <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
+        <div
+          className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 [--wails-draggable:drag]"
+          onDoubleClick={() => void Window.ToggleMaximise()}
+        >
           <div className="flex items-center gap-2">
             <h1 className="text-[14px] font-semibold text-body">岗位</h1>
             {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}

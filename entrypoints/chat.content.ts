@@ -1,8 +1,10 @@
 import { browser } from 'wxt/browser';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import type { ChatTurn, ReplyResult, ReplyScenario } from '@/lib/api.ts';
+import { chatAdapter } from '@/lib/jobdesk/chat-adapter.ts';
 import { extractJobInfo } from '@/lib/jobdesk/extract.ts';
 import type { JobInfo } from '@/lib/jobdesk/messages.ts';
+import { isJobDetailUrl } from '@/lib/jobdesk/sources.ts';
 
 const ACTIONS_ID = 'jobdesk-chat-actions';
 const BUTTON_ID = 'jobdesk-greeting-button';
@@ -18,7 +20,8 @@ const SCENARIOS: { key: ReplyScenario; label: string }[] = [
 ];
 
 export default defineContentScript({
-  matches: ['*://*.zhipin.com/*'],
+  // 三站的沟通页：BOSS / 猎聘 / 智联 全站注入，由脚本自己判断是否在对话窗口里
+  matches: ['*://*.zhipin.com/*', '*://*.liepin.com/*', '*://*.zhaopin.com/*'],
   runAt: 'document_idle',
   main() {
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -59,7 +62,19 @@ function isVisible(el: Element): boolean {
   return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden';
 }
 
+function currentChatAdapter() {
+  return chatAdapter(location.href);
+}
+
 function findSendButton(): HTMLElement | null {
+  const adapter = currentChatAdapter();
+  const direct: HTMLElement[] = [];
+  for (const selector of adapter.sendButtonSelectors) {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el && isVisible(el)) direct.push(el);
+  }
+  if (direct.length) return direct[0] ?? null;
+
   const candidates = Array.from(
     document.querySelectorAll<HTMLElement>('button, [role="button"], [class*="send"]'),
   ).filter(isVisible);
@@ -71,21 +86,19 @@ function findSendButton(): HTMLElement | null {
   );
 }
 
-const CHAT_CONTAINER_SELECTORS =
-  '[class*="chat"], [class*="dialog"], [class*="window"], [class*="conversation"]';
-
 function findEditor(): HTMLElement | null {
+  const adapter = currentChatAdapter();
   const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea'),
+    document.querySelectorAll<HTMLElement>(adapter.editorSelector),
   ).filter(isVisible);
   if (!candidates.length) return null;
 
-  // 输入框必须与发送按钮同属一个对话容器。脚本匹配整个 zhipin.com，
+  // 输入框必须与发送按钮同属一个对话容器。脚本匹配整站，
   // 原先用「全文档最后一个可见输入框」兜底，会把回复写进反馈/备注/搜索框，
   // 而 insertText 仍返回成功、浮层显示「已填入」。宁可报「未找到输入框」。
   const send = findSendButton();
   if (!send) return null;
-  const container = send.closest<HTMLElement>(CHAT_CONTAINER_SELECTORS);
+  const container = send.closest<HTMLElement>(adapter.containerSelector);
   if (!container) return null;
   return candidates.find((el) => container.contains(el)) ?? null;
 }
@@ -126,32 +139,6 @@ function insertText(text: string): boolean {
 }
 
 
-const CHAT_LIST_SELECTORS = [
-  '.chat-message ul.im-list',
-  '.chat-message .im-list',
-  '.chat-record .im-list',
-  '.message-list',
-  '.chat-message',
-  '.chat-record',
-  '[class*="message-list"]',
-  '[class*="chat-message"]',
-  '[class*="chat-record"]',
-  '[class*="msg-list"]',
-];
-
-const MESSAGE_ITEM_SELECTORS = [
-  'li.message-item',
-  '.message-item',
-  '[class*="item-myself"], [class*="item-friend"]',
-  '[class*="msg-item"]',
-  '[class*="message-item"]',
-  '[class*="chat-item"]',
-];
-
-const SIDEBAR_LIST_RE = /friend-list|user-list|contact-list|chat-user|geek-list|conversation-list/i;
-const SYSTEM_CLASS_RE = /(?:^|[-_\s])(item-system|system|msg-time|message-time|time-tip|chat-time|history-tip|divider|notice|recall)(?:$|[-_\s])/i;
-const SELF_CLASS_RE = /(?:^|[-_\s])(item-myself|myself|is-self|msg-self|msg-me|self-msg|chat-myself|mine|sender-me|msg-right)(?:$|[-_\s])/i;
-const HR_CLASS_RE = /(?:^|[-_\s])(item-friend|friend|item-boss|item-hr|other|msg-other|msg-left|receive)(?:$|[-_\s])/i;
 const PURE_TIME_RE =
   /^(?:昨天|前天|今天|星期[一二三四五六日天]|周[一二三四五六日天]|\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?|\d{1,2}[-/月]\d{1,2}日?)?\s*\d{1,2}:\d{2}(?::\d{2})?$/;
 const SYSTEM_TEXT_RE =
@@ -166,19 +153,20 @@ function cleanMessageText(raw: string): string {
 }
 
 function findChatScope(): ParentNode {
+  const adapter = currentChatAdapter();
   const editor = findEditor();
-  const chatRoot =
-    editor?.closest<HTMLElement>('[class*="chat-conversation"], [class*="chat-box"], [class*="chat-window"], [class*="dialog"], [class*="im-chat"]') ??
-    document;
+  const chatRoot = editor?.closest<HTMLElement>(adapter.containerSelector) ?? document;
 
   for (const root of chatRoot === document ? [document] : [chatRoot, document]) {
-    for (const selector of CHAT_LIST_SELECTORS) {
+    for (const selector of adapter.chatListSelectors) {
       const lists = Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
-        (el) => isVisible(el) && !SIDEBAR_LIST_RE.test(el.className),
+        (el) => isVisible(el) && !adapter.sidebarListRe.test(el.className),
       );
       if (!lists.length) continue;
       const withMessages = lists.find((list) =>
-        list.querySelector('[class*="item-myself"], [class*="item-friend"], .message-item, [class*="msg-item"]'),
+        list.querySelector(
+          '[class*="item-myself"], [class*="item-friend"], .message-item, [class*="msg-item"], [class*="message-item"]',
+        ),
       );
       if (withMessages) return withMessages;
       const last = lists[lists.length - 1];
@@ -189,10 +177,11 @@ function findChatScope(): ParentNode {
 }
 
 function collectMessageItems(scope: ParentNode): HTMLElement[] {
-  for (const selector of MESSAGE_ITEM_SELECTORS) {
+  const adapter = currentChatAdapter();
+  for (const selector of adapter.messageItemSelectors) {
     const raw = Array.from(scope.querySelectorAll<HTMLElement>(selector)).filter((el) => {
       if (!isVisible(el)) return false;
-      if (typeof el.className === 'string' && SIDEBAR_LIST_RE.test(el.className)) return false;
+      if (typeof el.className === 'string' && adapter.sidebarListRe.test(el.className)) return false;
       return true;
     });
     if (!raw.length) continue;
@@ -216,12 +205,17 @@ function elementClassChain(el: HTMLElement): string {
 }
 
 function detectTurnRole(item: HTMLElement, scopeRect: DOMRect | null): 'hr' | 'me' {
+  const adapter = currentChatAdapter();
   const classes = elementClassChain(item);
-  if (SELF_CLASS_RE.test(classes)) return 'me';
-  if (HR_CLASS_RE.test(classes)) return 'hr';
+  if (adapter.selfClassRe.test(classes)) return 'me';
+  if (adapter.hrClassRe.test(classes)) return 'hr';
 
-  if (item.closest('[class*="item-myself"], [class*="myself"], [class*="msg-self"]')) return 'me';
-  if (item.closest('[class*="item-friend"], [class*="item-boss"], [class*="item-hr"]')) return 'hr';
+  if (item.closest('[class*="item-myself"], [class*="myself"], [class*="msg-self"], [class*="message-mine"]')) {
+    return 'me';
+  }
+  if (item.closest('[class*="item-friend"], [class*="item-boss"], [class*="item-hr"], [class*="message-other"]')) {
+    return 'hr';
+  }
 
   if (scopeRect && scopeRect.width > 160) {
     const bubble =
@@ -238,7 +232,7 @@ function detectTurnRole(item: HTMLElement, scopeRect: DOMRect | null): 'hr' | 'm
 }
 
 function extractTurnText(item: HTMLElement): string {
-  if (typeof item.className === 'string' && SYSTEM_CLASS_RE.test(item.className)) return '';
+  if (typeof item.className === 'string' && currentChatAdapter().systemClassRe.test(item.className)) return '';
 
   const textTarget =
     item.querySelector<HTMLElement>(
@@ -294,21 +288,19 @@ async function checkModelReady(force = false): Promise<boolean> {
 }
 
 function currentJob(): JobInfo {
+  const adapter = currentChatAdapter();
   const job = extractJobInfo();
-  const isDetailPage = /\/job_detail\//.test(location.pathname);
-  if (isDetailPage && (job.title || job.description)) return job;
+  if (isJobDetailUrl(location.href) && (job.title || job.description)) return job;
 
   // 沟通页顶部岗位栏：提取真实岗位链接（供后端按 ID 补全 JD）、职位名、薪资与公司
-  const header =
-    document.querySelector<HTMLElement>('.position-content, .chat-position-content, [class*="position-main"], [class*="chat-header"], .base-info') ??
-    document;
+  const header = adapter.jobHeader.container
+    .map((selector) => document.querySelector<HTMLElement>(selector))
+    .find((el): el is HTMLElement => Boolean(el)) ?? document;
 
-  const jobLink = header.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
-  const titleEl =
-    header.querySelector<HTMLElement>('.position-name, [class*="position-name"], [class*="job-name"], [class*="job-title"]') ??
-    jobLink;
-  const salaryEl = header.querySelector<HTMLElement>('.salary, [class*="salary"]');
-  const companyEl = header.querySelector<HTMLElement>('.company-name, [class*="company"]');
+  const jobLink = header.querySelector<HTMLAnchorElement>(adapter.jobHeader.linkSelector);
+  const titleEl = header.querySelector<HTMLElement>(adapter.jobHeader.title.join(',')) ?? jobLink;
+  const salaryEl = header.querySelector<HTMLElement>(adapter.jobHeader.salary.join(','));
+  const companyEl = header.querySelector<HTMLElement>(adapter.jobHeader.company.join(','));
 
   const chatTitle = cleanMessageText(titleEl?.innerText ?? '').split('\n')[0] ?? '';
   const chatSalary = cleanMessageText(salaryEl?.innerText ?? '').split('\n')[0] ?? '';
@@ -316,7 +308,7 @@ function currentJob(): JobInfo {
 
   return {
     ...job,
-    title: chatTitle || (isDetailPage ? job.title : ''),
+    title: chatTitle || job.title,
     salary: chatSalary || job.salary,
     company: chatCompany || job.company,
     url: jobLink?.href || job.url,

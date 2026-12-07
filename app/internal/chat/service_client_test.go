@@ -430,7 +430,7 @@ func TestInfoAndSaveMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Info: %v", err)
 	}
-	if len(info.Skills) != 1 || info.Skills[0] != "review" {
+	if len(info.Skills) != 1 || info.Skills[0].Name != "review" || !info.Skills[0].Enabled {
 		t.Fatalf("Skills = %v（点开头的应被跳过）", info.Skills)
 	}
 	if !strings.Contains(info.MCPText, "mcpServers") {

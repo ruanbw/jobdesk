@@ -4,16 +4,15 @@ import { Window } from '@wailsio/runtime'
 
 import Agent from './Agent'
 import Appearance from './Appearance'
-import Connect from './Connect'
 import FilterSettings from './FilterSettings'
 import GreetSettings from './GreetSettings'
 import Models from './Models'
 import UpdateCard from './UpdateCard'
 import { cn } from './ui'
 import { SidebarFrame } from './SidebarFrame'
-import { IconBot, IconCpu, IconFilter, IconPalette, IconPlug, IconRefresh, IconSparkles } from './ui/icons'
+import { IconBot, IconCpu, IconFilter, IconPalette, IconRefresh, IconSparkles } from './ui/icons'
 
-export type SettingsSection = 'appearance' | 'greet' | 'filter' | 'providers' | 'agent' | 'connect' | 'update'
+export type SettingsSection = 'appearance' | 'greet' | 'filter' | 'providers' | 'agent' | 'update'
 
 interface NavItem {
   key: SettingsSection
@@ -35,18 +34,15 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: '系统',
     items: [
-      { key: 'connect', label: '连接与数据', icon: <IconPlug size={15} /> },
       { key: 'update', label: '版本与更新', icon: <IconRefresh size={15} /> },
     ],
   },
 ]
 
 export default function Settings({
-  connection,
   section,
   onSectionChange,
 }: {
-  connection: Record<string, string | undefined>
   section: SettingsSection
   onSectionChange: (section: SettingsSection) => void
 }) {
@@ -101,7 +97,6 @@ export default function Settings({
             {section === 'filter' && <FilterSettings />}
             {section === 'providers' && <Models />}
             {section === 'agent' && <Agent />}
-            {section === 'connect' && <Connect connection={connection} />}
             {section === 'update' && <UpdateCard />}
           </div>
         </div>

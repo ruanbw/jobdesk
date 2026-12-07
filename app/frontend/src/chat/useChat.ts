@@ -583,7 +583,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         setSessions((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
         await applyPendingModel(conversation.id)
         await beforeSendRef.current?.(conversation.id)
-        await SendWithAttachments(conversation.id, prompt, null, null)
+        await SendWithAttachments(conversation.id, prompt, [], [])
         await loadConversations()
       } catch (err) {
         setStreaming(false)

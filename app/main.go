@@ -410,6 +410,14 @@ func (c *ChatAPI) AgentInfo() (chat.AgentInfo, error) { return c.service.Info() 
 
 func (c *ChatAPI) SaveMCP(text string) error { return c.service.SaveMCP(text) }
 
+func (c *ChatAPI) SetSkillEnabled(name string, enabled bool) error {
+	return c.service.SetSkillEnabled(name, enabled)
+}
+
+func (c *ChatAPI) SetMCPEnabled(name string, enabled bool) error {
+	return c.service.SetMCPEnabled(name, enabled)
+}
+
 // BindDesign 把前端当前的设计草稿同步给内置工具（Agent 改样式时以此为准）。
 func (c *ChatAPI) BindDesign(sessionID string, resumeID int64, resumeName, templateID, templateTitle string, style store.TemplateStyle, dirty bool) error {
 	if c.tools == nil {

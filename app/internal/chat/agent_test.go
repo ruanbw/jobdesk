@@ -66,8 +66,97 @@ func TestAgentInfoListsSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(again.Skills, ",") != "browser-use,design-taste" {
-		t.Errorf("skills 列表 = %v", again.Skills)
+	var names []string
+	for _, skill := range again.Skills {
+		if !skill.Enabled {
+			t.Errorf("默认应启用: %+v", skill)
+		}
+		names = append(names, skill.Name)
+	}
+	if strings.Join(names, ",") != "browser-use,design-taste" {
+		t.Errorf("skills 列表 = %v", names)
+	}
+}
+
+func TestAgentInfoReadsSkillDescription(t *testing.T) {
+	svc := newTestService(t)
+	info, _ := svc.Info()
+	dir := filepath.Join(info.SkillsDir, "pdf-tools")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skill := "---\nname: pdf-tools\ndescription: Extract text and tables from PDF files.\n---\n\n# PDF tools\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skill), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := svc.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Skills) != 1 || again.Skills[0].Description != "Extract text and tables from PDF files." {
+		t.Errorf("description 未解析: %+v", again.Skills)
+	}
+}
+
+func TestSetSkillEnabledMovesDirectory(t *testing.T) {
+	svc := newTestService(t)
+	info, _ := svc.Info()
+	if err := os.MkdirAll(filepath.Join(info.SkillsDir, "browser-use"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SetSkillEnabled("browser-use", false); err != nil {
+		t.Fatalf("停用: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(info.SkillsDir, "browser-use")); !os.IsNotExist(err) {
+		t.Error("停用后不应还在 skills 目录")
+	}
+	after, _ := svc.Info()
+	if len(after.Skills) != 1 || after.Skills[0].Enabled {
+		t.Errorf("停用后列表不对: %+v", after.Skills)
+	}
+
+	if err := svc.SetSkillEnabled("browser-use", true); err != nil {
+		t.Fatalf("启用: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(info.SkillsDir, "browser-use")); err != nil {
+		t.Error("启用后应回到 skills 目录")
+	}
+
+	if err := svc.SetSkillEnabled("../etc", false); err == nil {
+		t.Error("非法技能名应报错")
+	}
+}
+
+func TestSetMCPEnabledTogglesFlag(t *testing.T) {
+	svc := newTestService(t)
+	if err := svc.SaveMCP(`{"mcpServers": {"fs": {"command": "npx", "args": ["-y", "pkg"]}}}`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SetMCPEnabled("fs", false); err != nil {
+		t.Fatalf("停用: %v", err)
+	}
+	info, _ := svc.Info()
+	var found *MCPServerInfo
+	for i := range info.MCPServers {
+		if info.MCPServers[i].Name == "fs" {
+			found = &info.MCPServers[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("没找到 fs: %+v", info.MCPServers)
+	}
+	if found.Enabled || found.Kind != "local" || !strings.Contains(found.Target, "npx") {
+		t.Errorf("停用后条目不对: %+v", *found)
+	}
+	if !strings.Contains(info.MCPText, `"enabled": false`) {
+		t.Errorf("mcp.json 没写回 enabled: %s", info.MCPText)
+	}
+
+	if err := svc.SetMCPEnabled("missing", true); err == nil {
+		t.Error("不存在的服务应报错")
 	}
 }
 

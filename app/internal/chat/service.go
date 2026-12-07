@@ -585,25 +585,49 @@ func errString(err error) string {
 	return fmt.Sprint(err)
 }
 
+// SkillInfo 是设置页里一行技能：Name 是目录名（也是启用/停用的键），
+// Description 取自 SKILL.md 的 frontmatter，Enabled=false 的技能放在
+// 技能目录旁边的 skills-disabled/ 里，pi 扫描不到。
+type SkillInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// MCPServerInfo 是设置页里一行 MCP 服务：Kind 取 builtin/local/remote，
+// Target 是命令行或 URL，只作展示，不能替代 mcp.json。
+type MCPServerInfo struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Enabled bool   `json:"enabled"`
+	Builtin bool   `json:"builtin"`
+}
+
 type AgentInfo struct {
-	AgentDir   string   `json:"agentDir"`
-	SkillsDir  string   `json:"skillsDir"`
-	MCPPath    string   `json:"mcpPath"`
-	Skills     []string `json:"skills"`
-	MCPText    string   `json:"mcpText"`
-	RuntimeDir string   `json:"runtimeDir"`
+	AgentDir   string          `json:"agentDir"`
+	SkillsDir  string          `json:"skillsDir"`
+	MCPPath    string          `json:"mcpPath"`
+	Skills     []SkillInfo     `json:"skills"`
+	MCPServers []MCPServerInfo `json:"mcpServers"`
+	MCPText    string          `json:"mcpText"`
+	RuntimeDir string          `json:"runtimeDir"`
 }
 
 func (s *Service) agentDir() string  { return s.paths.PiDir }
 func (s *Service) skillsDir() string { return s.paths.SkillsDir }
 func (s *Service) mcpPath() string   { return s.paths.MCPJSON }
 
+// disabledSkillsDir 放被停用的技能。放在 skills/ 外面，pi 不会扫描到。
+func (s *Service) disabledSkillsDir() string { return filepath.Join(s.paths.PiDir, "skills-disabled") }
+
 func (s *Service) Info() (AgentInfo, error) {
 	info := AgentInfo{
 		AgentDir:   s.agentDir(),
 		SkillsDir:  s.skillsDir(),
 		MCPPath:    s.mcpPath(),
-		Skills:     []string{},
+		Skills:     []SkillInfo{},
+		MCPServers: []MCPServerInfo{},
 		RuntimeDir: s.runtime,
 	}
 
@@ -611,25 +635,213 @@ func (s *Service) Info() (AgentInfo, error) {
 		return info, err
 	}
 
-	entries, err := os.ReadDir(info.SkillsDir)
-	if err == nil {
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") {
-				continue
-			}
-			info.Skills = append(info.Skills, name)
-		}
-		sort.Strings(info.Skills)
-	}
+	info.Skills = append(info.Skills, s.readSkills(info.SkillsDir, true)...)
+	info.Skills = append(info.Skills, s.readSkills(s.disabledSkillsDir(), false)...)
+	sort.Slice(info.Skills, func(i, j int) bool { return info.Skills[i].Name < info.Skills[j].Name })
 
 	if data, err := os.ReadFile(info.MCPPath); err == nil {
 		info.MCPText = string(data)
+		info.MCPServers = parseMCPServers(data)
 	} else {
 		info.MCPText = "{\n  \"$schema\": \"https://pi.dev/schemas/mcp.schema.json\",\n  \"mcpServers\": {}\n}\n"
 	}
 
 	return info, nil
+}
+
+func (s *Service) readSkills(dir string, enabled bool) []SkillInfo {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	skills := make([]SkillInfo, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		skills = append(skills, SkillInfo{
+			Name:        name,
+			Description: skillDescription(filepath.Join(dir, name)),
+			Enabled:     enabled,
+		})
+	}
+	return skills
+}
+
+// skillDescription 读 SKILL.md 的 frontmatter description；读不到就返回空，
+// 前端自己退化成一句提示。
+func skillDescription(path string) string {
+	info, err := os.Stat(path)
+	if err == nil && info.IsDir() {
+		path = filepath.Join(path, "SKILL.md")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "---" {
+			start = i
+			break
+		}
+		if strings.TrimSpace(line) != "" {
+			return ""
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+
+	for i := start + 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "---" {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(key) != "description" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == ">" || value == "|" || value == ">-" || value == "|-" {
+			var block []string
+			for j := i + 1; j < len(lines); j++ {
+				if strings.TrimSpace(lines[j]) == "---" || !strings.HasPrefix(lines[j], " ") {
+					break
+				}
+				block = append(block, strings.TrimSpace(lines[j]))
+			}
+			value = strings.Join(block, " ")
+		}
+		return strings.Trim(strings.TrimSpace(value), `"'`)
+	}
+	return ""
+}
+
+func parseMCPServers(data []byte) []MCPServerInfo {
+	var doc struct {
+		MCPServers map[string]struct {
+			Command     string   `json:"command"`
+			Args        []string `json:"args"`
+			URL         string   `json:"url"`
+			Type        string   `json:"type"`
+			Enabled     *bool    `json:"enabled"`
+			Description string   `json:"description"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+
+	servers := make([]MCPServerInfo, 0, len(doc.MCPServers))
+	for name, entry := range doc.MCPServers {
+		server := MCPServerInfo{Name: name, Kind: "local", Enabled: true}
+		if entry.Enabled != nil {
+			server.Enabled = *entry.Enabled
+		}
+		builtin := name == agentmcp.ServerName
+		if builtin {
+			server.Kind = "builtin"
+			server.Builtin = true
+			server.Enabled = true
+		} else if entry.URL != "" {
+			server.Kind = "remote"
+		}
+		if server.Kind == "remote" {
+			server.Target = entry.URL
+		} else {
+			server.Target = strings.TrimSpace(strings.Join(append([]string{entry.Command}, entry.Args...), " "))
+		}
+		servers = append(servers, server)
+	}
+	sort.Slice(servers, func(i, j int) bool {
+		if servers[i].Builtin != servers[j].Builtin {
+			return servers[i].Builtin
+		}
+		return servers[i].Name < servers[j].Name
+	})
+	return servers
+}
+
+// SetSkillEnabled 通过搬目录启停技能：停用搬到 skills-disabled/，启用搬回来。
+func (s *Service) SetSkillEnabled(name string, enabled bool) error {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) {
+		return errors.New("技能名不合法")
+	}
+
+	from, to := s.skillsDir(), s.disabledSkillsDir()
+	if enabled {
+		from, to = to, from
+	}
+	src := filepath.Join(from, name)
+	if _, err := os.Stat(src); err != nil {
+		if enabled {
+			return fmt.Errorf("找不到技能 %q", name)
+		}
+		return nil // 已经启用了，无事可做
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(to, name)
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("%q 已存在，先处理同名冲突", name)
+	}
+	return os.Rename(src, dst)
+}
+
+// SetMCPEnabled 只改 mcp.json 里某个服务的 enabled 字段，保留文件的其它内容。
+func (s *Service) SetMCPEnabled(name string, enabled bool) error {
+	if name == agentmcp.ServerName {
+		return errors.New("内置服务不能停用")
+	}
+
+	raw, err := os.ReadFile(s.mcpPath())
+	if err != nil {
+		return fmt.Errorf("读取 mcp.json 失败: %w", err)
+	}
+
+	doc := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("mcp.json 不是合法 JSON: %w", err)
+	}
+	servers := map[string]map[string]json.RawMessage{}
+	if entry, ok := doc["mcpServers"]; ok && len(entry) > 0 {
+		if err := json.Unmarshal(entry, &servers); err != nil {
+			return fmt.Errorf("mcpServers 不是合法 JSON: %w", err)
+		}
+	}
+
+	server, ok := servers[name]
+	if !ok {
+		return fmt.Errorf("找不到 MCP 服务 %q", name)
+	}
+	if server == nil {
+		server = map[string]json.RawMessage{}
+	}
+	flag, _ := json.Marshal(enabled)
+	server["enabled"] = flag
+	servers[name] = server
+
+	encodedServers, err := json.Marshal(servers)
+	if err != nil {
+		return err
+	}
+	doc["mcpServers"] = encodedServers
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	if err := atomicfile.WriteFile(s.mcpPath(), append(encoded, '\n'), 0o600); err != nil {
+		return err
+	}
+	s.ensureBuiltinMCP()
+	return nil
 }
 
 func (s *Service) SaveMCP(text string) error {

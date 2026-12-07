@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { Connection, Jobs, Resume } from '../bindings/jobdesk/dataservice'
+import { Jobs, Resume } from '../bindings/jobdesk/dataservice'
 import type { Job, Resume as ResumeModel } from '../bindings/jobdesk/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
 import Chat, { type PendingJobChat, type PendingJobMention } from './Chat'
@@ -19,7 +19,6 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance')
   const [jobs, setJobs] = useState<Job[]>([])
   const [resume, setResume] = useState<ResumeModel | null>(null)
-  const [connection, setConnection] = useState<Record<string, string | undefined>>({})
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [pendingJobChat, setPendingJobChat] = useState<PendingJobChat | null>(null)
@@ -83,10 +82,6 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void Connection()
-      .then((info) => setConnection(info ?? {}))
-      .catch(() => {})
-
     void refreshData()
     const timer = setInterval(() => {
       if (!document.hidden) void refreshData()
@@ -189,7 +184,6 @@ export default function App() {
 
           {tab === 'settings' && (
             <Settings
-              connection={connection}
               section={settingsSection}
               onSectionChange={setSettingsSection}
             />

@@ -21,6 +21,5 @@ export type PanelMessage = JobInfoUpdatedMessage;
 
 export type { JobInfo };
 
-export const JOB_DETAIL_URL = /^https?:\/\/([a-z0-9-]+\.)*zhipin\.com\/job_detail\//i;
-
-export const isJobDetailUrl = (url?: string) => (url ? JOB_DETAIL_URL.test(url) : false);
+// 详情页判定覆盖 BOSS / 猎聘 / 智联三站，规则集中在 sources.ts。
+export { isJobDetailUrl } from './sources.ts';

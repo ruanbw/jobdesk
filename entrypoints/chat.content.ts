@@ -306,9 +306,13 @@ function currentJob(): JobInfo {
   const chatSalary = cleanMessageText(salaryEl?.innerText ?? '').split('\n')[0] ?? '';
   const chatCompany = cleanMessageText(companyEl?.innerText ?? '').split('\n')[0] ?? '';
 
+  // 沟通页抓不到岗位栏时不要把整页的标题当成岗位名（三站首页/沟通页的 <title> 都不可信），
+  // 宁愿交给后端按 URL 补全；只有详情页才用整页抽取的结果。
+  const detailTitle = isJobDetailUrl(location.href) ? job.title : '';
+
   return {
     ...job,
-    title: chatTitle || job.title,
+    title: chatTitle || detailTitle,
     salary: chatSalary || job.salary,
     company: chatCompany || job.company,
     url: jobLink?.href || job.url,

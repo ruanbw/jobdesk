@@ -11,6 +11,7 @@ import Settings, { type SettingsSection } from './Settings'
 import { applyTheme, normalizeTheme } from './theme'
 import { Notice, cn } from './ui'
 import { NavRailContext, type Tab } from './NavRail'
+import { TrafficLights } from './ui/TrafficLights'
 import { EVENTS } from './events'
 
 export default function App() {
@@ -126,7 +127,9 @@ export default function App() {
 
   return (
     <NavRailContext.Provider value={{ tab, onTab: setTab, jobCount: jobs.length }}>
-      <div className="flex h-full w-full overflow-hidden bg-rail text-[14px] text-body">
+      <div className="relative flex h-full w-full overflow-hidden bg-canvas text-[14px] text-body">
+        <TrafficLights className="absolute left-5 top-[14px] z-40" />
+
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {error && (
             <div className="mx-2 mt-2 shrink-0">

@@ -37,18 +37,21 @@ const (
 // 避免先亮默认尺寸再跳一下。
 func newAppWindow(app *application.App, providers *appcfg.ProviderStore) *application.WebviewWindow {
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:            "JobDesk · 求职台",
-		Width:            windowDefaultWidth,
-		Height:           windowDefaultHeight,
-		MinWidth:         windowMinWidth,
-		MinHeight:        windowMinHeight,
-		Hidden:           true,
-		BackgroundColour: application.NewRGB(22, 24, 29),
-		URL:              "/",
+		Title:     "JobDesk · 求职台",
+		Width:     windowDefaultWidth,
+		Height:    windowDefaultHeight,
+		MinWidth:  windowMinWidth,
+		MinHeight: windowMinHeight,
+		Hidden:    true,
+		URL:       "/",
+		// 自己管窗口形状：系统窗口的圆角在放大（zoom）时会变，内嵌圆角面板就会被裁出
+		// 一个"小角"。frameless + 固定圆角让外轮廓恒定，四角只由这一层决定。
+		Frameless: true,
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 52,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
+			Backdrop:                application.MacBackdropTransparent,
+			CornerType:              application.MacWindowCornerTypeRounded,
+			CornerRadius:            16,
 		},
 	})
 

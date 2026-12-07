@@ -3,6 +3,7 @@ import {
   normalizeFilterRules,
   type FilterRules,
 } from '@/lib/jobdesk/filter.ts';
+import type { JobSource } from '@/lib/jobdesk/sources.ts';
 import { browser } from 'wxt/browser';
 
 export { DEFAULT_FILTER_RULES, normalizeFilterRules, type FilterRules };
@@ -34,6 +35,8 @@ export type JobStage =
 
 export interface Job {
   id: string;
+  /** 岗位来源：boss / liepin / zhilian；老版本桌面端可能不返回，界面按 boss 兜底 */
+  source?: JobSource;
   title: string;
   salary: string;
   company: string;

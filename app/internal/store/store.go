@@ -25,7 +25,9 @@ const (
 )
 
 type Job struct {
-	ID                string   `json:"id" gorm:"primaryKey;column:id"`
+	ID string `json:"id" gorm:"primaryKey;column:id"`
+	// Source 是岗位来源：boss / liepin / zhilian，界面据此显示来源标记。
+	Source            string   `json:"source" gorm:"column:source;not null;default:'boss'"`
 	Title             string   `json:"title" gorm:"column:title;not null;default:''"`
 	Salary            string   `json:"salary" gorm:"column:salary;not null;default:''"`
 	Company           string   `json:"company" gorm:"column:company;not null;default:''"`
@@ -124,7 +126,7 @@ func (resumeRecord) TableName() string { return "resumes" }
 // 老库（早期手写 DDL）一旦触发重建就把 NOT NULL 列写成 NULL（first_seen 报错）。
 // 建表交给这里的 DDL，结构变更时在这里加列，并配合 ensureColumns 平滑升级老库。
 const schema = `
-CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', stage_updated_at INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'boss', title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', stage_updated_at INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
 CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
@@ -142,6 +144,7 @@ type columnSpec struct {
 }
 
 var jobMigrations = []columnSpec{
+	{name: "source", ddl: "TEXT NOT NULL DEFAULT 'boss'"},
 	{name: "match_level", ddl: "TEXT NOT NULL DEFAULT ''"},
 	{name: "match_gaps", ddl: "TEXT NOT NULL DEFAULT '[]'"},
 	{name: "match_transferable", ddl: "TEXT NOT NULL DEFAULT '[]'"},
@@ -248,32 +251,55 @@ func (s *Store) UpsertJob(job Job) error {
 	if job.LastSeen == 0 {
 		job.LastSeen = now
 	}
+	// 来源：老扩展不带 source 时按 boss 落库；已经入库的岗位不会因为
+	// 后续只带标题/薪资的增量上报被改回 boss。
+	hasSource := strings.TrimSpace(job.Source) != ""
+	job.Source = NormalizeJobSource(job.Source)
 	job.Meta = orEmpty(job.Meta)
 	job.Tags = orEmpty(job.Tags)
 	job.MatchGaps = orEmpty(job.MatchGaps)
 	job.MatchTransferable = orEmpty(job.MatchTransferable)
 	job.Visits = 0
 
+	updates := map[string]any{
+		"title":       gorm.Expr("CASE WHEN excluded.title <> '' THEN excluded.title ELSE jobs.title END"),
+		"salary":      gorm.Expr("CASE WHEN excluded.salary <> '' THEN excluded.salary ELSE jobs.salary END"),
+		"company":     gorm.Expr("CASE WHEN excluded.company <> '' THEN excluded.company ELSE jobs.company END"),
+		"meta":        gorm.Expr("CASE WHEN excluded.meta <> '[]' THEN excluded.meta ELSE jobs.meta END"),
+		"tags":        gorm.Expr("CASE WHEN excluded.tags <> '[]' THEN excluded.tags ELSE jobs.tags END"),
+		"description": gorm.Expr("CASE WHEN excluded.description <> '' THEN excluded.description ELSE jobs.description END"),
+		"url":         gorm.Expr("CASE WHEN excluded.url <> '' THEN excluded.url ELSE jobs.url END"),
+		"last_seen":   gorm.Expr("MAX(jobs.last_seen, excluded.last_seen)"),
+	}
+	if hasSource {
+		updates["source"] = gorm.Expr("excluded.source")
+	}
+
 	// 抓空的字段不覆盖库里的旧值，也不覆盖已落库的匹配度评估、打招呼语与求职进度
 	return s.db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "id"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"title":       gorm.Expr("CASE WHEN excluded.title <> '' THEN excluded.title ELSE jobs.title END"),
-			"salary":      gorm.Expr("CASE WHEN excluded.salary <> '' THEN excluded.salary ELSE jobs.salary END"),
-			"company":     gorm.Expr("CASE WHEN excluded.company <> '' THEN excluded.company ELSE jobs.company END"),
-			"meta":        gorm.Expr("CASE WHEN excluded.meta <> '[]' THEN excluded.meta ELSE jobs.meta END"),
-			"tags":        gorm.Expr("CASE WHEN excluded.tags <> '[]' THEN excluded.tags ELSE jobs.tags END"),
-			"description": gorm.Expr("CASE WHEN excluded.description <> '' THEN excluded.description ELSE jobs.description END"),
-			"url":         gorm.Expr("CASE WHEN excluded.url <> '' THEN excluded.url ELSE jobs.url END"),
-			"last_seen":   gorm.Expr("MAX(jobs.last_seen, excluded.last_seen)"),
-		}),
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(updates),
 	}).Create(&job).Error
+}
+
+// NormalizeJobSource 把来源收敛到支持的三个站点；未知值按 boss 处理，
+// 与 jobs.source 的列默认值保持一致，老扩展上报不带 source 时也能写对。
+func NormalizeJobSource(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "liepin":
+		return "liepin"
+	case "zhilian":
+		return "zhilian"
+	default:
+		return "boss"
+	}
 }
 
 // 若该岗位尚未入库，UPDATE 影响行数为 0 且不返回错误。
 // SaveJobGreetingOnly 只落打招呼语正文，不动 match_level / match_gaps / match_transferable。
 // 评估失败（模型没返回可解析结果）时用它：否则会把一个伪造的匹配度写进库，
 // 覆盖用户之前真实评估过的结果。
+
 func (s *Store) SaveJobGreetingOnly(jobID, greeting string, at int64) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
@@ -400,6 +426,7 @@ func (s *Store) GetJob(id string) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	job.Source = NormalizeJobSource(job.Source)
 	job.Meta = orEmpty(job.Meta)
 	job.Tags = orEmpty(job.Tags)
 	job.MatchGaps = orEmpty(job.MatchGaps)

@@ -89,6 +89,7 @@ async function handle(message: Message | undefined) {
       kind: 'job',
       payload: {
         id,
+        source: job.source,
         title: job.title,
         salary: job.salary,
         company: job.company,
@@ -114,6 +115,7 @@ async function handle(message: Message | undefined) {
     const result = await api.generateGreeting(
       {
         id: jobId(job.url),
+        source: job.source,
         title: job.title,
         salary: job.salary,
         company: job.company,
@@ -132,6 +134,7 @@ async function handle(message: Message | undefined) {
     return api.generateReply({
       job: {
         id: jobId(job.url),
+        source: job.source,
         title: job.title,
         salary: job.salary,
         company: job.company,

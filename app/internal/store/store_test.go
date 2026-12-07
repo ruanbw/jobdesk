@@ -520,3 +520,82 @@ func TestBackupToSnapshot(t *testing.T) {
 		t.Errorf("备份文件 %d 份，最多应有 %d 份", n, keepBackups)
 	}
 }
+
+func TestJobSourceUpsert(t *testing.T) {
+	st := openTemp(t)
+	defer st.Close()
+
+	if err := st.UpsertJob(Job{ID: "job-liepin", Source: "liepin", Title: "Java 开发工程师"}); err != nil {
+		t.Fatalf("upsert liepin: %v", err)
+	}
+	// 增量上报只带薪资、不带 source：已入库的来源不能被改回 boss
+	if err := st.UpsertJob(Job{ID: "job-liepin", Salary: "30-50K"}); err != nil {
+		t.Fatalf("upsert partial: %v", err)
+	}
+	// 未知来源收敛成 boss，老扩展不带 source 也落 boss
+	if err := st.UpsertJob(Job{ID: "job-unknown", Source: "51job", Title: "未知来源岗位"}); err != nil {
+		t.Fatalf("upsert unknown source: %v", err)
+	}
+	if err := st.UpsertJob(Job{ID: "job-legacy", Title: "老扩展岗位"}); err != nil {
+		t.Fatalf("upsert legacy: %v", err)
+	}
+	if err := st.UpsertJob(Job{ID: "job-zhilian", Source: " ZHiLian ", Title: "前端开发工程师"}); err != nil {
+		t.Fatalf("upsert zhilian: %v", err)
+	}
+
+	jobs, err := st.ListJobs(10)
+	if err != nil {
+		t.Fatalf("list jobs: %v", err)
+	}
+
+	got := make(map[string]string, len(jobs))
+	for _, job := range jobs {
+		got[job.ID] = job.Source
+	}
+	want := map[string]string{
+		"job-liepin":  "liepin",
+		"job-unknown": "boss",
+		"job-legacy":  "boss",
+		"job-zhilian": "zhilian",
+	}
+	for id, source := range want {
+		if got[id] != source {
+			t.Errorf("%s source = %q, want %q", id, got[id], source)
+		}
+	}
+}
+
+func TestLegacyJobTableAddsSource(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy-jobs.db")
+
+	rawDB, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	// 早期版本没有 source 列
+	legacyDDL := `CREATE TABLE jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL);`
+	if err := rawDB.Exec(legacyDDL).Error; err != nil {
+		t.Fatalf("create legacy jobs: %v", err)
+	}
+	if err := rawDB.Exec(`INSERT INTO jobs (id, title, first_seen, last_seen) VALUES ('old-1', '老岗位', 1000, 1000)`).Error; err != nil {
+		t.Fatalf("insert legacy job: %v", err)
+	}
+	sqlDB, _ := rawDB.DB()
+	_ = sqlDB.Close()
+
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open migrated store: %v", err)
+	}
+	defer st.Close()
+
+	jobs, err := st.ListJobs(10)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("list after migration = %+v, err=%v", jobs, err)
+	}
+	if jobs[0].Source != "boss" {
+		t.Fatalf("legacy job source = %q, want boss", jobs[0].Source)
+	}
+}

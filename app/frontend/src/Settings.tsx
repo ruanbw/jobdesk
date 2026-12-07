@@ -8,6 +8,7 @@ import GreetSettings from './GreetSettings'
 import Models from './Models'
 import UpdateCard from './UpdateCard'
 import { cn } from './ui'
+import { SidebarFrame } from './SidebarFrame'
 import { IconBot, IconCpu, IconFilter, IconPalette, IconPlug, IconRefresh, IconSparkles } from './ui/icons'
 
 export type SettingsSection = 'appearance' | 'greet' | 'filter' | 'providers' | 'agent' | 'connect' | 'update'
@@ -49,9 +50,9 @@ export default function Settings({
 }) {
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 二级设置导航栏：无边框，顶部 52px 让位交通灯；宽度窄窗流体收缩 */}
-      <aside className="flex w-[clamp(164px,18vw,212px)] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
+      {/* 二级设置导航：与图标栏同处一张卡片，顶部 44px 让位交通灯；宽度可拖拽 */}
+      <SidebarFrame ariaLabel="设置分类">
+        <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center px-3">
           <h1 className="text-[14px] font-semibold text-body">设置</h1>
@@ -71,7 +72,7 @@ export default function Settings({
                     className={cn(
                       'flex h-9 items-center gap-2.5 rounded-xl px-2.5 text-left text-[13.5px] transition-all duration-150',
                       active
-                        ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
+                        ? 'bg-accent-soft/80 font-medium text-body'
                         : 'text-muted hover:bg-chrome-subtle hover:text-body',
                     )}
                   >
@@ -83,7 +84,7 @@ export default function Settings({
             </div>
           ))}
         </nav>
-      </aside>
+      </SidebarFrame>
 
       {/* 右侧居中单栏悬浮内容区 */}
       <div className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">

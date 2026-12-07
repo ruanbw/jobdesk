@@ -28,6 +28,7 @@ import type {
   Section,
 } from '../bindings/jobdesk/internal/store/models'
 import { Badge, Button, ConfirmButton, EmptyState, Notice, SegmentedControl, cn } from './ui'
+import { SidebarFrame } from './SidebarFrame'
 import SelectMenu, { type MenuOption } from './ui/SelectMenu'
 import ResumeEditor from './resume/ResumeEditor'
 import SectionBody from './resume/SectionBody'
@@ -955,9 +956,9 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
         </div>
       )}
 
-      {/* 左侧历史版本栏（宽窗 252px，与其他视图保持一致的 macOS 无边框侧栏几何；窄窗流体收缩） */}
-      <aside className="flex w-[clamp(184px,21vw,252px)] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
+      {/* 左侧历史版本栏：卡片背景 + 可拖宽，与右侧工作区同一套 ui-sheet 几何 */}
+      <SidebarFrame ariaLabel={mode === 'versions' ? '简历版本' : '简历模板'}>
+        <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between px-3">
           <div className="flex items-center gap-2">
@@ -1042,8 +1043,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                   }}
                   className={cn(
                     'flex w-full cursor-pointer flex-col gap-1.5 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150',
-                    selected && 'bg-canvas shadow-[var(--shadow-xs)]',
-                    !selected && inCompare && 'bg-accent-soft/60',
+                    selected && 'bg-accent-soft/85',
+                    !selected && inCompare && 'bg-surface',
                     !selected && !inCompare && 'hover:bg-chrome-subtle',
                   )}
                 >
@@ -1130,7 +1131,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                     onClick={() => void applyTemplate({ id, title: tpl.title, style: resolveStyle(tpl.style), builtin: false })}
                     className={cn(
                       'flex w-full flex-col gap-1 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150',
-                      selected ? 'bg-canvas shadow-[var(--shadow-xs)]' : 'hover:bg-chrome-subtle',
+                      selected ? 'bg-accent-soft/85' : 'hover:bg-chrome-subtle',
                     )}
                   >
                     <div className="flex items-center gap-1.5 pr-6">
@@ -1169,7 +1170,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             })}
           </ul>
         )}
-      </aside>
+      </SidebarFrame>
 
       {/* 右侧圆角悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">

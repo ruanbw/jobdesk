@@ -5,6 +5,8 @@ import type { Assessment, Options as GreetOptions } from '../bindings/jobdesk/in
 import type { Job } from '../bindings/jobdesk/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
 import { Badge, Button, EmptyState, Notice, cn } from './ui'
+import { NavRailCard } from './NavRail'
+import { SidebarFrame } from './SidebarFrame'
 import JobBoard from './JobBoard'
 import JobProgress, { STAGE_OPTIONS, stageMeta } from './JobProgress'
 import {
@@ -334,33 +336,36 @@ export default function JobsView({
 
   if (viewMode === 'board') {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-4">
-          <div className="flex items-center gap-2">
-            <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
-            {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
-            <span className="text-[11.5px] text-muted">全部岗位，不受左侧筛选影响</span>
+      <div className="flex min-h-0 flex-1">
+        <NavRailCard />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-4">
+            <div className="flex items-center gap-2">
+              <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
+              {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
+              <span className="text-[11.5px] text-muted">全部岗位，不受左侧筛选影响</span>
+            </div>
+            {viewToggle}
           </div>
-          {viewToggle}
+          <JobBoard
+            jobs={jobs}
+            onSelect={(id) => {
+              setViewMode('list')
+              onSelect(id)
+            }}
+            onJobUpdated={onJobUpdated}
+          />
         </div>
-        <JobBoard
-          jobs={jobs}
-          onSelect={(id) => {
-            setViewMode('list')
-            onSelect(id)
-          }}
-          onJobUpdated={onJobUpdated}
-        />
       </div>
     )
   }
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 岗位列表侧栏：宽度随窗口流体收缩（窄窗给详情留空间，宽窗封顶 284px） */}
-      <aside className="flex w-[clamp(196px,23vw,284px)] shrink-0 flex-col pr-2">
-        <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
+      {/* 岗位列表侧栏：卡片背景 + 可拖宽（宽度记忆在 localStorage） */}
+      <SidebarFrame ariaLabel="岗位列表">
+        <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
         <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
           <div className="flex items-center gap-2">
@@ -497,7 +502,7 @@ export default function JobsView({
                   onClick={() => onSelect(job.id)}
                   className={cn(
                     'flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-all duration-150',
-                    active ? 'bg-canvas shadow-[var(--shadow-xs)]' : 'hover:bg-chrome-subtle',
+                    active ? 'bg-accent-soft/80' : 'hover:bg-chrome-subtle',
                   )}
                 >
                   <div className="flex items-baseline justify-between gap-2">
@@ -547,7 +552,7 @@ export default function JobsView({
             )
           })}
         </ul>
-      </aside>
+      </SidebarFrame>
 
       {/* 岗位详情悬浮工作区 */}
       <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">

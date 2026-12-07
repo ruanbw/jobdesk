@@ -1,5 +1,6 @@
 import type { Session } from '../../bindings/jobdesk/internal/chat/models'
 import { ConfirmButton, cn } from '../ui'
+import { SidebarFrame } from '../SidebarFrame'
 import { IconCompose, IconTrash } from '../ui/icons'
 
 interface SessionListProps {
@@ -32,8 +33,8 @@ export default function SessionList({
   className,
 }: SessionListProps) {
   return (
-    <aside className={cn('flex w-[clamp(184px,20vw,240px)] shrink-0 flex-col pr-2', className)}>
-      <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
+    <SidebarFrame ariaLabel="会话列表" className={className}>
+      <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
       <div className="flex h-9 shrink-0 items-center justify-between px-3">
         <h1 className="text-[14px] font-semibold text-body">{title}</h1>
@@ -64,7 +65,7 @@ export default function SessionList({
                 onClick={() => onSelect(conversation.id)}
                 className={cn(
                   'flex w-full flex-col gap-0.5 rounded-xl px-3 py-2 pr-9 text-left transition-all duration-150',
-                  active ? 'bg-canvas shadow-[var(--shadow-xs)]' : 'hover:bg-chrome-subtle',
+                  active ? 'bg-accent-soft/80' : 'hover:bg-chrome-subtle',
                 )}
               >
                 <span className={cn('truncate text-[13.5px]', active ? 'font-medium text-body' : 'text-body2')}>
@@ -88,6 +89,6 @@ export default function SessionList({
           )
         })}
       </ul>
-    </aside>
+    </SidebarFrame>
   )
 }

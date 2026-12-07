@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { installDom } from '../../scripts/test-support/dom.ts';
-import { cardJobId, currentListAdapter, isJobCardLink, listAdapter, sourceOf } from './list-adapter.ts';
+import {
+  cardJobId,
+  currentListAdapter,
+  isJobCardLink,
+  listAdapter,
+  salaryFromText,
+  sourceOf,
+} from './list-adapter.ts';
 
 test('listAdapter：按站点选卡片规则', () => {
   assert.equal(listAdapter('https://www.zhipin.com/web/geek/job').linkSelector, 'a[href*="/job_detail/"]');
@@ -119,4 +126,15 @@ test('猎聘列表：客户端渲染卡的驼峰 class 也能取到字段', () =
   assert.equal(card.querySelector(adapter.title.join(','))?.textContent?.trim(), 'Java开发');
   assert.equal(card.querySelector(adapter.salary.join(','))?.textContent?.trim(), '10-20k');
   assert.equal(card.querySelector(adapter.company.join(','))?.textContent?.trim(), '某某科技');
+});
+
+test('salaryFromText：只认短文本里的薪资形态', () => {
+  assert.equal(salaryFromText('10-20k'), '10-20k');
+  assert.equal(salaryFromText('20-30k·14薪'), '20-30k·14薪');
+  assert.equal(salaryFromText('1.5-2万'), '1.5-2万');
+  assert.equal(salaryFromText('25K'), '25K');
+  assert.equal(salaryFromText('2天前在线'), '');
+  assert.equal(salaryFromText('已读'), '');
+  assert.equal(salaryFromText(''), '');
+  assert.equal(salaryFromText('岗位职责：负责核心交易系统研发与稳定性建设，持续优化性能'), '');
 });

@@ -200,6 +200,19 @@ export function isJobCardLink(href: string): boolean {
   return /\/jobdetail\/[^/?#]+\.htm|^https?:\/\/jobs\.zhaopin\.com\/[A-Za-z0-9]+\.htm/i.test(href);
 }
 
+/** 猎聘等站的薪资没有稳定 class（只有哈希名），按文本形态兜底 */
+const SALARY_TEXT_RE =
+  /\d+(?:\.\d+)?\s*[-~—–至]\s*\d+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|\d+(?:\.\d+)?\s*[kK](?:·\d+薪)?/;
+
+const SALARY_NOISE_RE = /已读|刚刚|在线|活跃|\d+\s*(?:分钟|小时|天|日)前/;
+
+/** 从卡片的叶子文本里找薪资形态的串；只看短文本，避免把整卡文本当成薪资 */
+export function salaryFromText(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 24 || SALARY_NOISE_RE.test(cleaned)) return '';
+  return SALARY_TEXT_RE.exec(cleaned)?.[0] ?? '';
+}
+
 let cachedHref = '';
 let cachedAdapter: ListAdapter = BOSS_LIST;
 

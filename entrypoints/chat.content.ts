@@ -93,12 +93,23 @@ function findEditor(): HTMLElement | null {
   ).filter(isVisible);
   if (!candidates.length) return null;
 
-  // 输入框必须与发送按钮同属一个对话容器。脚本匹配整站，
-  // 原先用「全文档最后一个可见输入框」兜底，会把回复写进反馈/备注/搜索框，
-  // 而 insertText 仍返回成功、浮层显示「已填入」。宁可报「未找到输入框」。
+  // 输入框必须与发送按钮在同一个对话区。脚本匹配整站，原先用「全文档最后一个
+  // 可见输入框」兜底会把回复写进反馈/备注/搜索框，而 insertText 仍返回成功。
   const send = findSendButton();
   if (!send) return null;
-  const container = send.closest<HTMLElement>(adapter.containerSelector);
+
+  // 从发送按钮逐级向上，取最近的、同时包含可用输入框的祖先。
+  // 不能用 class 容器匹配：`[class*="im-"]` 这类规则会命中发送按钮自身
+  // （如 .im-sender__send-btn），容器就成了按钮，输入框永远找不到。
+  let node = send.parentElement;
+  while (node && node !== document.body) {
+    const editor = candidates.find((el) => node!.contains(el));
+    if (editor) return editor;
+    node = node.parentElement;
+  }
+
+  // 兜底：按站点容器选择器再匹配一次
+  const container = send.parentElement?.closest<HTMLElement>(adapter.containerSelector) ?? null;
   if (!container) return null;
   return candidates.find((el) => container.contains(el)) ?? null;
 }

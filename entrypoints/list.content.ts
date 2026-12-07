@@ -8,7 +8,14 @@ import {
   type ViewedJobSummary,
 } from '@/lib/api.ts';
 import { evaluateJobCard } from '@/lib/jobdesk/filter.ts';
-import { absoluteUrl, cardJobId, currentListAdapter, isJobCardLink, sourceOf } from '@/lib/jobdesk/list-adapter.ts';
+import {
+  absoluteUrl,
+  cardJobId,
+  currentListAdapter,
+  isJobCardLink,
+  salaryFromText,
+  sourceOf,
+} from '@/lib/jobdesk/list-adapter.ts';
 import { JOB_SOURCES, tintColor, type JobSource } from '@/lib/jobdesk/sources.ts';
 import { jobId } from '@/lib/jobdesk/url.ts';
 
@@ -408,19 +415,13 @@ function pickCardTags(card: HTMLElement): string[] {
   return tags;
 }
 
-/** 猎聘客户端渲染卡的薪资没有稳定 class（只有哈希名），按文本形态兜底 */
-const SALARY_TEXT_RE =
-  /\d+(?:\.\d+)?\s*[-~—–至]\s*\d+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|\d+(?:\.\d+)?\s*[kK](?:·\d+薪)?/;
-
 function pickSalaryByText(card: HTMLElement): string {
   for (const el of card.querySelectorAll<HTMLElement>('span, div, p, strong, b')) {
     if (el.closest(`.${BAR_CLASS}`)) continue;
     // 只看叶子节点，避免把整张卡片的文本当成薪资
     if (el.querySelector('span, div, p')) continue;
-    const text = cleanText(el.textContent || '');
-    if (!text || text.length > 24) continue;
-    const match = SALARY_TEXT_RE.exec(text);
-    if (match?.[0]) return match[0];
+    const salary = salaryFromText(el.textContent || '');
+    if (salary) return salary;
   }
   return '';
 }

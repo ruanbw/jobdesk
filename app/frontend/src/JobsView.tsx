@@ -531,7 +531,13 @@ export default function JobsView({
                       </span>
                     )}
                   </div>
-                  <span className="truncate text-[12.5px] text-muted">{job.company || '—'}</span>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-[12.5px] text-muted">{job.company || '—'}</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted/75 tabular-nums">
+                      {formatRelative(job.lastSeen)}
+                      {job.visits > 1 && ` · ${job.visits} 次`}
+                    </span>
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     {badge && (
                       <Badge tone={badge.tone} className="px-1.5 py-0 text-[10.5px]">
@@ -553,10 +559,6 @@ export default function JobsView({
                         已写招呼
                       </span>
                     )}
-                    <span className="ml-auto text-[11.5px] text-muted/75 tabular-nums">
-                      {formatRelative(job.lastSeen)}
-                      {job.visits > 1 && ` · ${job.visits} 次`}
-                    </span>
                   </div>
                 </button>
                 <button

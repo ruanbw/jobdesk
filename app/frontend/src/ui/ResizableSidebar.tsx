@@ -11,7 +11,8 @@ import {
 
 import { cn } from './index'
 
-const STORAGE_PREFIX = 'jobdesk.sidebar.width.'
+// v2：宽度规则改过一次（旧值是 750 一套），旧记忆当作废，避免首启被旧宽度顶到上限
+const STORAGE_PREFIX = 'jobdesk.sidebar.width.v2.'
 
 const KEYBOARD_STEP = 16
 
@@ -51,21 +52,30 @@ export interface ResizableSidebarProps {
 export function ResizableSidebar({
   storageKey,
   defaultRatio = 0.17,
-  minWidth = 200,
-  maxWidth = 420,
+  minWidth = 375,
+  maxWidth = 780,
   rail,
   ariaLabel,
   className,
   children,
 }: ResizableSidebarProps) {
-  const defaultWidth = useCallback(
-    () => clamp(Math.round(window.innerWidth * defaultRatio), minWidth, maxWidth),
-    [defaultRatio, minWidth, maxWidth],
-  )
+  // 宽度一律用 CSS 像素、按窗口比例算，不同 DPI / 屏幕尺寸上表现一致：
+  // 宽窗口最小就是 750，窄窗口退成窗口的一半（不低于 280），上限比下限多 240
+  const limits = useCallback(() => {
+    const min = Math.max(280, Math.min(minWidth, Math.round(window.innerWidth * 0.5)))
+    const max = Math.max(min, Math.min(maxWidth, min + 240))
+    return { min, max }
+  }, [minWidth, maxWidth])
 
-  const [width, setWidth] = useState(() =>
-    clamp(readStoredWidth(storageKey) ?? defaultWidth(), minWidth, maxWidth),
-  )
+  const defaultWidth = useCallback(() => {
+    const { min, max } = limits()
+    return clamp(Math.round(window.innerWidth * defaultRatio), min, max)
+  }, [defaultRatio, limits])
+
+  const [width, setWidth] = useState(() => {
+    const { min, max } = limits()
+    return clamp(readStoredWidth(storageKey) ?? defaultWidth(), min, max)
+  })
   const [dragging, setDragging] = useState(false)
   const widthRef = useRef(width)
   widthRef.current = width
@@ -97,10 +107,11 @@ export function ResizableSidebar({
   // 拖拽中途被卸载（切 Tab）时恢复全局光标
   useEffect(() => () => stopDragging(), [stopDragging])
 
-  // 窗口变窄时把面板收回可视范围，别把工作区挤没
+  // 窗口尺寸变化时重新夹一次：变窄就跟着收，变宽就回到下限
   useEffect(() => {
     const onResize = () => {
-      const next = clamp(Math.min(widthRef.current, Math.round(window.innerWidth * 0.4)), minWidth, maxWidth)
+      const { min, max } = limits()
+      const next = clamp(widthRef.current, min, max)
       if (next !== widthRef.current) {
         setWidth(next)
         persist(next)
@@ -108,7 +119,7 @@ export function ResizableSidebar({
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [minWidth, maxWidth, persist])
+  }, [limits, persist])
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -123,7 +134,8 @@ export function ResizableSidebar({
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
-    setWidth(clamp(Math.round(drag.startWidth + event.clientX - drag.startX), minWidth, maxWidth))
+    const { min, max } = limits()
+    setWidth(clamp(Math.round(drag.startWidth + event.clientX - drag.startX), min, max))
   }
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -141,23 +153,24 @@ export function ResizableSidebar({
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
+    const { min, max } = limits()
     const delta = event.key === 'ArrowLeft' ? -KEYBOARD_STEP : KEYBOARD_STEP
-    const next = clamp(widthRef.current + delta, minWidth, maxWidth)
+    const next = clamp(widthRef.current + delta, min, max)
     setWidth(next)
     persist(next)
   }
 
-  const separatorProps = useMemo(
-    () => ({
+  const separatorProps = useMemo(() => {
+    const { min, max } = limits()
+    return {
       role: 'separator' as const,
       'aria-orientation': 'vertical' as const,
       'aria-label': '调整侧栏宽度',
       'aria-valuenow': width,
-      'aria-valuemin': minWidth,
-      'aria-valuemax': maxWidth,
-    }),
-    [width, minWidth, maxWidth],
-  )
+      'aria-valuemin': min,
+      'aria-valuemax': max,
+    }
+  }, [width, limits])
 
   return (
     <div

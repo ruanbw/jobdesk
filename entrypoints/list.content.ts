@@ -8,6 +8,8 @@ import {
   type ViewedJobSummary,
 } from '@/lib/api.ts';
 import { evaluateJobCard } from '@/lib/jobdesk/filter.ts';
+import { absoluteUrl, cardJobId, currentListAdapter, isJobCardLink, sourceOf } from '@/lib/jobdesk/list-adapter.ts';
+import { JOB_SOURCES, type JobSource } from '@/lib/jobdesk/sources.ts';
 import { jobId } from '@/lib/jobdesk/url.ts';
 
 const STYLE_ID = 'jobdesk-list-filter-style';
@@ -17,55 +19,7 @@ const CLASS_VIEWED_DIM = 'jobdesk-lf-viewed-dim';
 const CLASS_FLAGGED_DIM = 'jobdesk-lf-flagged-dim';
 const CLASS_HIDDEN = 'jobdesk-lf-hidden';
 
-const PRIMARY_CARD_SELECTORS = [
-  'li.job-card-wrapper',
-  '.job-card-wrapper',
-  'li.job-card-box',
-  '.job-card-box',
-  'li[ka*="search_list"]',
-  'li[ka*="job_list"]',
-];
-
-const FALLBACK_CARD_SELECTOR = '[class*="job-card"]';
 const NOISE_CARD_CLASS_RE = /(?:^|[-_])(list|container|header|footer|body|left|right|info|tag|title|salary|company|desc|icon|btn|bar)(?:$|[-_])/i;
-
-const TITLE_SELECTORS = [
-  '.job-name',
-  '.job-title .job-name',
-  '[class*="job-name"]',
-  '[class*="job-title"]',
-  'a[href*="/job_detail/"]',
-];
-
-const SALARY_SELECTORS = ['.salary', '.job-salary', '[class*="salary"]'];
-
-const COMPANY_SELECTORS = [
-  '.company-name a',
-  '.company-name',
-  'a[href*="/gongsi/"]',
-  '[class*="company-name"]',
-  '.company-info a',
-];
-
-const HR_ACTIVE_SELECTORS = [
-  '.boss-online-tag',
-  '.boss-active-time',
-  '.active-time',
-  '[class*="active-time"]',
-  '[class*="online-tag"]',
-  '.info-public',
-  '.boss-info',
-  '.job-card-footer',
-];
-
-const TAG_SELECTORS = [
-  '.tag-list li',
-  '.tag-list span',
-  '.job-tag-list li',
-  '[class*="tag-list"] li',
-  '[class*="tag-list"] span',
-  '.info-desc',
-];
 
 const ACTIVE_PHRASE_RE =
   /(?:刚刚活跃|今日活跃|今天活跃|昨日活跃|昨天活跃|本周活跃|本月活跃|半年前活跃|近半年活跃|半年内活跃|一年前活跃|1年前活跃|\d+\s*年前活跃|年前活跃|近?\s*(?:[2-9]|1[0-2]|[二两三四五六七八九十])\s*个?月(?:内|前)?\s*活跃|很久未活跃|长期未活跃|长时间未活跃|半年前|半年内)/;
@@ -92,10 +46,19 @@ interface FilterState {
 
 export default defineContentScript({
   matches: [
+    // BOSS 直聘：搜索结果 / 推荐 / 职位分类
     '*://*.zhipin.com/web/geek/job*',
     '*://*.zhipin.com/web/geek/jobs*',
     '*://*.zhipin.com/web/geek/recommend*',
     '*://*.zhipin.com/c*/*',
+    // 猎聘：职位搜索结果（含城市 / 关键词路径）
+    '*://*.liepin.com/zhaopin/*',
+    '*://*.liepin.com/*/zhaopin/*',
+    // 智联：新版左右分栏搜索页、老版搜索页与 sou 子域
+    '*://*.zhaopin.com/jobs/*',
+    '*://*.zhaopin.com/*/jobs/*',
+    '*://*.zhaopin.com/sou/*',
+    '*://sou.zhaopin.com/*',
   ],
   runAt: 'document_idle',
   main() {
@@ -161,6 +124,7 @@ export default defineContentScript({
     function scanAllCards() {
       if (disposed) return;
       const cards = findJobCards();
+      const source = sourceOf(location.href);
       let viewed = 0;
       let flagged = 0;
       let hidden = 0;
@@ -178,6 +142,7 @@ export default defineContentScript({
         if (shouldHide) hidden += 1;
 
         applyCardDecoration(card, {
+          source,
           viewed: viewedInfo,
           reasons: evaluation.reasons,
           flagged: evaluation.flagged,
@@ -257,10 +222,10 @@ export default defineContentScript({
     const onDocumentClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target || target.closest(`#${HOST_ID}`)) return;
-      const link = target.closest<HTMLAnchorElement>('a[href*="/job_detail/"]');
+      const link = target.closest<HTMLAnchorElement>(currentListAdapter().linkSelector);
       if (!link) return;
-      const href = link.getAttribute('href') || link.href || '';
-      if (!href) return;
+      const href = absoluteUrl(link.getAttribute('href') || link.href || '');
+      if (!href || !isJobCardLink(href)) return;
       const id = jobId(href);
       if (!id) return;
       const prev = state.viewedJobs[id];
@@ -354,11 +319,12 @@ function hasExternalMutations(mutations: MutationRecord[]): boolean {
 }
 
 function distinctJobLinkCount(el: Element): number {
-  const links = el.querySelectorAll<HTMLAnchorElement>('a[href*="/job_detail/"]');
+  const adapter = currentListAdapter();
+  const links = el.querySelectorAll<HTMLAnchorElement>(adapter.linkSelector);
   const ids = new Set<string>();
   for (const link of links) {
     const href = link.getAttribute('href') || link.href || '';
-    if (!href) continue;
+    if (!href || !isJobCardLink(href)) continue;
     ids.add(jobId(href));
     if (ids.size > 1) return ids.size;
   }
@@ -369,17 +335,19 @@ function looksLikeSingleJobCard(el: HTMLElement): boolean {
   if (el.id === HOST_ID || el.closest(`#${HOST_ID}`)) return false;
   if (distinctJobLinkCount(el) > 1) return false;
 
-  const hasJobLink = Boolean(el.querySelector('a[href*="/job_detail/"]'));
-  const hasJobTitle = Boolean(el.querySelector('.job-name, [class*="job-name"], [class*="job-title"]'));
-  const hasSalary = Boolean(el.querySelector('.salary, [class*="salary"]'));
+  const adapter = currentListAdapter();
+  const hasJobLink = Boolean(el.querySelector(adapter.linkSelector));
+  const hasJobTitle = Boolean(el.querySelector(adapter.title.join(',')));
+  const hasSalary = Boolean(el.querySelector(adapter.salary.join(',')));
   return hasJobLink || (hasJobTitle && hasSalary);
 }
 
 function findJobCards(): HTMLElement[] {
+  const adapter = currentListAdapter();
   const candidates: HTMLElement[] = [];
   const seen = new Set<HTMLElement>();
 
-  for (const selector of PRIMARY_CARD_SELECTORS) {
+  for (const selector of adapter.cardSelectors) {
     for (const el of document.querySelectorAll<HTMLElement>(selector)) {
       if (seen.has(el) || !looksLikeSingleJobCard(el)) continue;
       seen.add(el);
@@ -388,7 +356,7 @@ function findJobCards(): HTMLElement[] {
   }
 
   if (candidates.length === 0) {
-    for (const el of document.querySelectorAll<HTMLElement>(FALLBACK_CARD_SELECTOR)) {
+    for (const el of document.querySelectorAll<HTMLElement>(adapter.fallbackCardSelector)) {
       if (seen.has(el)) continue;
       const cls = typeof el.className === 'string' ? el.className : '';
       if (NOISE_CARD_CLASS_RE.test(cls)) continue;
@@ -426,7 +394,8 @@ function pickCardText(card: HTMLElement, selectors: string[]): string {
 function pickCardTags(card: HTMLElement): string[] {
   const tags: string[] = [];
   const seen = new Set<string>();
-  for (const selector of TAG_SELECTORS) {
+  const adapter = currentListAdapter();
+  for (const selector of adapter.tags) {
     const nodes = card.querySelectorAll<HTMLElement>(selector);
     for (const node of nodes) {
       if (node.closest(`.${BAR_CLASS}`)) continue;
@@ -440,14 +409,15 @@ function pickCardTags(card: HTMLElement): string[] {
 }
 
 function extractHrActive(card: HTMLElement): string {
-  for (const selector of HR_ACTIVE_SELECTORS.slice(0, 5)) {
+  const selectors = currentListAdapter().hrActive;
+  for (const selector of selectors.slice(0, 5)) {
     const el = card.querySelector<HTMLElement>(selector);
     if (!el || el.closest(`.${BAR_CLASS}`)) continue;
     const text = cleanText(el.textContent || '');
     if (text) return text;
   }
 
-  for (const selector of HR_ACTIVE_SELECTORS.slice(5)) {
+  for (const selector of selectors.slice(5)) {
     const el = card.querySelector<HTMLElement>(selector);
     if (!el || el.closest(`.${BAR_CLASS}`)) continue;
     const text = cleanText(el.textContent || '');
@@ -463,26 +433,13 @@ function extractHrActive(card: HTMLElement): string {
   return fallbackMatch?.[0] ?? '';
 }
 
-function extractJobId(card: HTMLElement): string {
-  const link = card.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
-  if (link) {
-    const href = link.getAttribute('href') || link.href || '';
-    if (href) return jobId(href);
-  }
-  const dataId =
-    card.getAttribute('data-jid') ||
-    card.getAttribute('data-encrypt-id') ||
-    card.querySelector<HTMLElement>('[data-jid]')?.getAttribute('data-jid') ||
-    '';
-  return dataId.trim();
-}
-
 function extractCard(card: HTMLElement) {
+  const adapter = currentListAdapter();
   return {
-    id: extractJobId(card),
-    title: pickCardText(card, TITLE_SELECTORS),
-    company: pickCardText(card, COMPANY_SELECTORS),
-    salary: pickCardText(card, SALARY_SELECTORS),
+    id: cardJobId(card, adapter),
+    title: pickCardText(card, adapter.title),
+    company: pickCardText(card, adapter.company),
+    salary: pickCardText(card, adapter.salary),
     hrActive: extractHrActive(card),
     tags: pickCardTags(card),
   };
@@ -521,6 +478,7 @@ function decorationIntact(
 function applyCardDecoration(
   card: HTMLElement,
   opts: {
+    source: JobSource;
     viewed: ViewedJobSummary | null;
     reasons: string[];
     flagged: boolean;
@@ -529,6 +487,7 @@ function applyCardDecoration(
   },
 ) {
   const sig = JSON.stringify([
+    opts.source,
     opts.viewed?.visits ?? 0,
     opts.reasons,
     opts.flagged,
@@ -538,7 +497,8 @@ function applyCardDecoration(
   const hiddenClass = opts.hidden;
   const flaggedClass = !opts.hidden && opts.flagged;
   const viewedClass = !opts.hidden && !opts.flagged && Boolean(opts.viewed) && opts.dimViewed;
-  const needsBar = Boolean(opts.viewed) || opts.reasons.length > 0;
+  // 来源角标始终显示：同一页面上区分三站岗位全靠它
+  const needsBar = true;
 
   // 页面重渲染可能把我们注入的节点与 class 抹掉，而 data-jobdesk-lf-sig 还留在
   // 这个 li 上。只看签名会永久短路，徐标/灰显/隐藏再也回不来。
@@ -570,6 +530,8 @@ function applyCardDecoration(
 
   bar.replaceChildren();
 
+  bar.appendChild(sourceBadge(opts.source));
+
   if (opts.viewed) {
     const badge = document.createElement('span');
     badge.className = 'jobdesk-lf-badge jobdesk-lf-badge-viewed';
@@ -583,6 +545,27 @@ function applyCardDecoration(
     badge.textContent = reason;
     bar.appendChild(badge);
   }
+}
+
+function tint(hex: string, alpha: number): string {
+  const value = hex.replace('#', '');
+  const r = Number.parseInt(value.slice(0, 2), 16);
+  const g = Number.parseInt(value.slice(2, 4), 16);
+  const b = Number.parseInt(value.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** 来源角标：BOSS / 猎聘 / 智联，颜色取各站品牌色 */
+function sourceBadge(source: JobSource): HTMLElement {
+  const meta = JOB_SOURCES[source];
+  const badge = document.createElement('span');
+  badge.className = `jobdesk-lf-badge jobdesk-lf-badge-source jobdesk-lf-source-${source}`;
+  badge.textContent = meta.short;
+  badge.title = `来源：${meta.label}`;
+  badge.style.color = meta.color;
+  badge.style.background = tint(meta.color, 0.12);
+  badge.style.border = `1px solid ${tint(meta.color, 0.3)}`;
+  return badge;
 }
 
 function ensurePageStyles() {

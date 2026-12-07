@@ -734,11 +734,16 @@ func bundledRuntimeDir() string {
 		return "runtime"
 	}
 	base := filepath.Dir(exe)
-	for _, candidate := range []string{
+	candidates := []string{
 		filepath.Join(base, "runtime"),
 		filepath.Join(base, "..", "runtime"),
 		filepath.Join(base, "..", "Resources", "runtime"),
-	} {
+	}
+	// 开发构建的 .dev.app 不带 runtime，额外找仓库里的 app/runtime（见 runtime_dir_dev.go）
+	if dev := devBundledRuntime(base); dev != "" {
+		candidates = append(candidates, dev)
+	}
+	for _, candidate := range candidates {
 		if hasRuntime(candidate) {
 			return candidate
 		}
@@ -756,6 +761,9 @@ func hasRuntime(dir string) bool {
 
 // runtimeDir 运行时优先用 app data 里的副本（更新只替换 .app，不动这里）
 func runtimeDir(appData, bundled string) string {
+	if devRuntimeInPlace && hasRuntime(bundled) {
+		return bundled
+	}
 	installed := filepath.Join(appData, "runtime")
 	if hasRuntime(installed) {
 		return installed
@@ -788,6 +796,9 @@ func ensureRuntime(appData, bundled string) error {
 	installed := filepath.Join(appData, "runtime")
 	if !hasRuntime(bundled) {
 		return nil // 薄包里没有运行时，等更新流程补齐
+	}
+	if devRuntimeInPlace {
+		return nil // 开发构建就地跑仓库里的运行时，不复制
 	}
 
 	want := runtimeMarker(bundled)

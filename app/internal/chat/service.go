@@ -18,6 +18,8 @@ import (
 	"golang.org/x/sync/singleflight"
 	"jobdesk/internal/atomicfile"
 
+	"jobdesk/internal/agentmcp"
+	"jobdesk/internal/agenttools"
 	"jobdesk/internal/appcfg"
 	"jobdesk/internal/piagent"
 	"jobdesk/internal/store"
@@ -38,6 +40,7 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 - 用户问岗位时，帮他拆解岗位要求、判断关键门槛、指出简历里的缺口与可迁移点。
 - 用户问简历时，帮他改成可投递的表述：动词开头、带数字结果、不编造经历。
 - 需要读文件或搜索时可以使用只读工具；不要修改文件、不要执行有副作用的命令。
+- 简历模板设计：当 context/design.md 显示已绑定设计工作区时，可以直接用 mcp__jobdesk__resume_style_update（只传要改的字段）或 mcp__jobdesk__resume_template_apply 调整样式，改动会实时出现在设计预览里；用户确认后再用 mcp__jobdesk__resume_design_save 落库，需要另存一套模板用 mcp__jobdesk__resume_template_save。未绑定时写类工具会报错，不要反复重试，提示用户先打开「简历 → 模板 → 设计参数」。
 - 不知道的信息不要猜；若 context/resume.md 提示暂未同步或缺少信息，直接说明缺什么。`
 
 type Service struct {
@@ -56,6 +59,8 @@ type Service struct {
 	// 每个会话最近一次活动时间（发消息、收事件），用于回收闲置的 pi 子进程。
 	// 每「看一眼」的会话都会拉起一个常驻子进程，不回收的话托盘应用会持续累积。
 	lastActive map[string]time.Time
+	// agentTools 提供内置 MCP 工具通道；为 nil 时退回纯只读工具。
+	agentTools *agenttools.Bridge
 	startGroup singleflight.Group
 	stopSweep  chan struct{}
 	stopOnce   sync.Once
@@ -155,6 +160,19 @@ func (s *Service) SetEmitter(emit func(string, any)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emit = emit
+}
+
+// SetAgentTools 注入内置工具桥（设计工作区 + MCP 配置）。
+func (s *Service) SetAgentTools(tools *agenttools.Bridge) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agentTools = tools
+}
+
+func (s *Service) getAgentTools() *agenttools.Bridge {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agentTools
 }
 
 func (s *Service) notify(event string, payload any) {
@@ -418,6 +436,8 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 	}
 
 	prompt := s.ChatPrompt()
+	// 内置工具走 MCP：先保证 mcp.json 里的条目带着本次启动的端口与 token。
+	s.ensureBuiltinMCP()
 
 	return piagent.Start(piagent.Options{
 		Bun:        bun,
@@ -429,7 +449,7 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 		Provider:   "jobdesk",
 		Model:      s.defaultModel(),
 		System:     prompt,
-		Tools:      "read,grep,find,ls", // 只读白名单；web 类工具要等 MCP 配好再放开
+		Tools:      s.toolAllowList(),
 		OnEvent: func(event piagent.Event) {
 			s.touchClient(id)
 			s.noteEvent(id, event.Type)
@@ -453,6 +473,67 @@ func (s *Service) defaultModel() string {
 		return provider.DefaultModel
 	}
 	return ""
+}
+
+// ensureBuiltinMCP 维护 mcp.json 里的内置服务条目。token 与端口每次启动
+// 都会变，所以拉起 pi 之前重写一次；保留用户自己配置的其它服务。
+func (s *Service) ensureBuiltinMCP() {
+	bridge := s.getAgentTools()
+	if bridge == nil {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if err := agentmcp.EnsureServer(s.mcpPath(), exe, bridge.APIBase(), bridge.Token()); err != nil {
+		log.Printf("写入内置 MCP 服务失败: %v", err)
+	}
+}
+
+// toolAllowList 用 --tools 替换 pi 的默认工具集：只保留只读工具与已配置的 MCP 工具。
+//
+// 注意 mcp__<server>__* 必须显式列出：--tools 是白名单，没有条目命中的 MCP 工具
+// 不会被直接声明给模型（只会留在 codemode 里）。
+func (s *Service) toolAllowList() string {
+	parts := []string{"read", "grep", "find", "ls", "mcp__" + agentmcp.ServerName + "__*"}
+	seen := map[string]bool{agentmcp.ServerName: true}
+
+	if data, err := os.ReadFile(s.mcpPath()); err == nil {
+		var doc struct {
+			MCPServers map[string]struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"mcpServers"`
+		}
+		if json.Unmarshal(data, &doc) == nil {
+			for name, server := range doc.MCPServers {
+				if server.Enabled != nil && !*server.Enabled {
+					continue
+				}
+				namespace := mcpNamespace(name)
+				if namespace == "" || seen[namespace] {
+					continue
+				}
+				seen[namespace] = true
+				parts = append(parts, "mcp__"+namespace+"__*")
+			}
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// mcpNamespace 与 pi 的命名规则一致：字母、数字、下划线保留，其余换成下划线。
+func mcpNamespace(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		ok := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if ok {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteByte('_')
+	}
+	return b.String()
 }
 
 func truncate(text string, limit int) string {
@@ -541,7 +622,12 @@ func (s *Service) SaveMCP(text string) error {
 	if err := os.MkdirAll(s.agentDir(), 0o755); err != nil {
 		return err
 	}
-	return atomicfile.WriteFile(s.mcpPath(), []byte(text), 0o600)
+	if err := atomicfile.WriteFile(s.mcpPath(), []byte(text), 0o600); err != nil {
+		return err
+	}
+	// 用户可能整体替换了 mcp.json；把内置条目合并回去，别把工具通道弄丢。
+	s.ensureBuiltinMCP()
+	return nil
 }
 
 func (s *Service) OpenDir(path string) error {

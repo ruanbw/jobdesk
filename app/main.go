@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -25,6 +26,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 
+	"jobdesk/internal/agentmcp"
+	"jobdesk/internal/agenttools"
 	"jobdesk/internal/api"
 	"jobdesk/internal/appcfg"
 	"jobdesk/internal/chat"
@@ -344,6 +347,7 @@ func (u *UpdateAPI) State() string {
 
 type ChatAPI struct {
 	service *chat.Service
+	tools   *agenttools.Bridge
 }
 
 func (c *ChatAPI) Sessions() ([]chat.Session, error) { return c.service.Sessions() }
@@ -389,6 +393,22 @@ func (c *ChatAPI) SaveChatPrompt(text string) error { return c.service.SaveChatP
 func (c *ChatAPI) AgentInfo() (chat.AgentInfo, error) { return c.service.Info() }
 
 func (c *ChatAPI) SaveMCP(text string) error { return c.service.SaveMCP(text) }
+
+// BindDesign 把前端当前的设计草稿同步给内置工具（Agent 改样式时以此为准）。
+func (c *ChatAPI) BindDesign(sessionID string, resumeID int64, resumeName, templateID, templateTitle string, style store.TemplateStyle, dirty bool) error {
+	if c.tools == nil {
+		return errors.New("内置工具未启用")
+	}
+	return c.tools.BindDesign(sessionID, resumeID, resumeName, templateID, templateTitle, style, dirty)
+}
+
+// UnbindDesign 在离开模板设计页时解除绑定。
+func (c *ChatAPI) UnbindDesign(sessionID string) error {
+	if c.tools == nil {
+		return nil
+	}
+	return c.tools.UnbindDesign(sessionID)
+}
 
 func (c *ChatAPI) OpenDir(path string) error { return c.service.OpenDir(path) }
 
@@ -448,6 +468,16 @@ func (d *DataService) Connection() map[string]string {
 }
 
 func main() {
+	// MCP 子进程模式：pi 按 mcp.json 用 `本二进制 --agent-mcp` 拉起我们，
+	// 这里只能跑 stdio JSON-RPC，不能碰数据库/端口/窗口，所以放在最前面。
+	if slices.Contains(os.Args[1:], "--agent-mcp") {
+		os.Exit(agentmcp.Serve(agentmcp.Options{
+			APIBase: os.Getenv(agentmcp.EnvAPI),
+			Token:   os.Getenv(agentmcp.EnvToken),
+			Version: version,
+		}))
+	}
+
 	// 更新助手模式必须最先处理，其它活都不能先跑。
 	//
 	// Wails 的 updater 会以 WAILS_UPDATER_HELPER=1 重启本二进制，让它在父进程
@@ -494,11 +524,17 @@ func main() {
 
 	var appRef atomic.Pointer[application.App]
 
+	// 内置工具桥：pi 扩展 → 本机 API → 设计工作区 / 前端事件。
+	// API 服务与聊天服务都要用它，所以放在两者之前创建。
+	agentTools := agenttools.NewBridge(st)
+	agentTools.SetAPIBase("http://127.0.0.1:" + strconv.Itoa(cfg.Port))
+
 	srv := &http.Server{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
 		Handler: api.New(st, providers, greetFunc(st, providers),
 			api.WithGreetWithOptions(greetWithOptionsFunc(st, providers)),
 			api.WithReply(replyFunc(st, providers)),
+			api.WithAgentTools(agentTools),
 			api.WithOnThemeChange(func(theme string) {
 				if a := appRef.Load(); a != nil {
 					a.Event.Emit(eventSettingsTheme, theme)
@@ -533,6 +569,7 @@ func main() {
 
 	chatService := chat.New(providers, runtime, nil)
 	chatService.SetStore(st)
+	chatService.SetAgentTools(agentTools)
 
 	// 更新清单地址（JOBDESK_UPDATE_URL 可覆盖，用来指向测试服务器）：
 	// 应用更新与运行时更新必须用同一个地址，否则两边会拿到不同版本的清单。
@@ -562,7 +599,7 @@ func main() {
 				providers:        providers,
 				onProviderChange: func() { _ = chatService.Restart() },
 			}),
-			application.NewService(&ChatAPI{service: chatService}),
+			application.NewService(&ChatAPI{service: chatService, tools: agentTools}),
 			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version, store: st, cfg: cfg}),
 		},
 		Assets: application.AssetOptions{
@@ -576,6 +613,9 @@ func main() {
 
 	appRef.Store(app)
 	chatService.SetEmitter(func(event string, payload any) {
+		app.Event.Emit(event, payload)
+	})
+	agentTools.SetEmitter(func(event string, payload any) {
 		app.Event.Emit(event, payload)
 	})
 

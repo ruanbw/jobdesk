@@ -181,6 +181,13 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		}
 	}
 
+	// 设计工作区快照：让模型每次发消息前都能看到当前模板样式与可用工具。
+	if bridge := s.getAgentTools(); bridge != nil {
+		if err := bridge.WriteDesignContext(conversationDir); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

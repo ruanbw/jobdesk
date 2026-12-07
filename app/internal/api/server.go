@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 
+	"jobdesk/internal/agenttools"
 	"jobdesk/internal/appcfg"
 	"jobdesk/internal/greet"
 	"jobdesk/internal/store"
@@ -24,6 +26,7 @@ func init() {
 type Server struct {
 	store               *store.Store
 	providers           *appcfg.ProviderStore
+	agentTools          *agenttools.Bridge
 	greet               func(context.Context, store.Job) (greet.Result, error)
 	greetWithOpts       func(context.Context, store.Job, greet.Options) (greet.Result, error)
 	reply               func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
@@ -48,6 +51,11 @@ func WithOnFilterRulesChange(fn func(appcfg.FilterRules)) Option {
 
 func WithReply(fn func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)) Option {
 	return func(s *Server) { s.reply = fn }
+}
+
+// WithAgentTools 打开 /api/agent/tool：pi 扩展用 token 回调本机，执行内置工具。
+func WithAgentTools(bridge *agenttools.Bridge) Option {
+	return func(s *Server) { s.agentTools = bridge }
 }
 
 func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context.Context, store.Job) (greet.Result, error), opts ...Option) http.Handler {
@@ -85,6 +93,7 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		apiGroup.GET("/providers", s.listProviders)
 		apiGroup.GET("/settings", s.getSettings)
 		apiGroup.POST("/settings", limitBody(1<<16), s.postSettings)
+		apiGroup.POST("/agent/tool", limitBody(1<<20), s.postAgentTool)
 	}
 
 	return r
@@ -373,6 +382,39 @@ func (s *Server) postSettings(c *gin.Context) {
 		"greetPrefs":  saved.GreetPrefs,
 		"filterRules": saved.FilterRules,
 	})
+}
+
+// postAgentTool 是 pi 扩展回调的唯一入口。它不走扩展 Origin 校验（请求来自
+// pi 子进程而不是浏览器），改用应用启动时随机生成的 Bearer token 鉴权。
+func (s *Server) postAgentTool(c *gin.Context) {
+	if s.agentTools == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "内置工具未启用"})
+		return
+	}
+	if !s.agentTools.Authorized(c.GetHeader("Authorization")) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "工具通道鉴权失败"})
+		return
+	}
+
+	var body struct {
+		Tool string          `json:"tool"`
+		Args json.RawMessage `json:"args"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+		return
+	}
+	if strings.TrimSpace(body.Tool) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少工具名"})
+		return
+	}
+
+	result, err := s.agentTools.Call(body.Tool, body.Args)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "result": result})
 }
 
 func isExtensionOrigin(origin string) bool {

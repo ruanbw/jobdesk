@@ -59,6 +59,11 @@ test('jobId：智联新版与老版详情页都加来源前缀', () => {
     'zhilian-CCL1501502560J40864483714',
   );
   assert.equal(jobId('https://jobs.zhaopin.com/CC123J456.htm'), 'zhilian-CC123J456');
+  // 公司页不能被当成岗位 ID
+  assert.equal(
+    jobId('https://www.zhaopin.com/companydetail/CZL1501502560.htm'),
+    'https://www.zhaopin.com/companydetail/CZL1501502560.htm',
+  );
 });
 
 test('jobId：取不到时原样返回，不返回空串', () => {
@@ -78,6 +83,8 @@ test('isJobDetailUrl：三站详情页都认，列表页与外部站点不认', 
   assert.equal(isJobDetailUrl('https://www.zhaopin.com/jobdetail/CCL150.htm'), true);
   assert.equal(isJobDetailUrl('https://jobs.zhaopin.com/CC123J456.htm'), true);
   assert.equal(isJobDetailUrl('https://www.zhaopin.com/jobs/'), false);
+  // 公司页是老版岗位页的同形 URL，不能当成岗位详情
+  assert.equal(isJobDetailUrl('https://www.zhaopin.com/companydetail/CZL1501502560.htm'), false);
 
   assert.equal(isJobDetailUrl('https://evil.example/job_detail/abc.html'), false);
   assert.equal(isJobDetailUrl(undefined), false);

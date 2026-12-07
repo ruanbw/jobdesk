@@ -72,3 +72,51 @@ test('isJobCardLink：只认三站详情页链接', () => {
   assert.equal(isJobCardLink('https://www.zhaopin.com/companydetail/CZL150.htm'), false);
   assert.equal(isJobCardLink(''), false);
 });
+
+test('智联列表：线上 .job-card 卡片能识别，卡片内没有岗位链接时 ID 为空', () => {
+  installDom(
+    `
+    <div class="job-card">
+      <div class="job-card__title-row">
+        <div class="job-card__title-main"><span class="job-card__title-clamp">前端开发工程师</span></div>
+        <span class="job-card__salary">20-35K</span>
+      </div>
+      <div class="job-card__company-row">
+        <span class="job-card__company-name">某某科技有限公司</span>
+        <span class="job-card__location">北京·朝阳区</span>
+      </div>
+      <div class="job-card__skill-tags"><span class="job-card__skill-tag">React</span></div>
+      <a href="https://www.zhaopin.com/companydetail/CZL123.htm">公司主页</a>
+    </div>
+  `,
+    { url: 'https://www.zhaopin.com/jobs/' },
+  );
+
+  const adapter = listAdapter('https://www.zhaopin.com/jobs/');
+  const card = document.querySelector<HTMLElement>('.job-card');
+  assert.ok(card);
+  assert.equal(cardJobId(card, adapter), '');
+});
+
+test('猎聘列表：客户端渲染卡的驼峰 class 也能取到字段', () => {
+  installDom(
+    `
+    <div class="_40108OjE3M jobCardPcContainer">
+      <div class="_40108ZRrnt jobTitleBox"><div class="ellipsis-1">Java开发</div></div>
+      <span class="_40108qjbMk jobSalary">10-20k</span>
+      <span class="_40108KCzFk companyName ellipsis-1">某某科技</span>
+      <div class="recruiter-info-box"><span class="recruiterName">潘女士</span>2天前在线</div>
+      <a href="https://www.liepin.com/job/1976078981.shtml">查看</a>
+    </div>
+  `,
+    { url: 'https://www.liepin.com/zhaopin/?key=java' },
+  );
+
+  const adapter = listAdapter('https://www.liepin.com/zhaopin/');
+  const card = document.querySelector<HTMLElement>('[class*="jobCardPcContainer"]');
+  assert.ok(card);
+  assert.equal(cardJobId(card, adapter), 'liepin-1976078981');
+  assert.equal(card.querySelector(adapter.title.join(','))?.textContent?.trim(), 'Java开发');
+  assert.equal(card.querySelector(adapter.salary.join(','))?.textContent?.trim(), '10-20k');
+  assert.equal(card.querySelector(adapter.company.join(','))?.textContent?.trim(), '某某科技');
+});

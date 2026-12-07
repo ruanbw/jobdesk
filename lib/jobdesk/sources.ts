@@ -97,8 +97,11 @@ export function jobId(url: string): string {
   if (JOB_SOURCES.zhilian.host.test(raw)) {
     const modern = /\/jobdetail\/([^/?#]+?)(?:\.htm)?(?:[?#]|$)/.exec(raw)?.[1];
     if (modern) return `zhilian-${modern}`;
-    // 老版详情页 jobs.zhaopin.com/CC123J456.htm
-    const legacy = /^(?:https?:\/\/[^/]+)?\/([A-Za-z0-9]+)\.htm/.exec(raw)?.[1];
+    // 老版详情页只在 jobs 子域：jobs.zhaopin.com/CC123J456.htm
+    // 主站的 /companydetail/xxx.htm 是公司页，不能当成岗位
+    const legacy =
+      /^https?:\/\/jobs\.zhaopin\.com\/([A-Za-z0-9]+)\.htm/.exec(raw)?.[1] ??
+      /^\/([A-Za-z0-9]+)\.htm/.exec(raw)?.[1];
     if (legacy) return `zhilian-${legacy}`;
   }
 
@@ -113,7 +116,10 @@ export function isJobDetailUrl(url?: string): boolean {
   if (!source) return false;
   if (source === 'boss') return /\/job_detail\/[^/?#]+/i.test(url);
   if (source === 'liepin') return /\/(?:job|a)\/[^/?#]+\.shtml(?:[?#]|$)/i.test(url);
-  return /\/jobdetail\/[^/?#]+\.htm(?:[?#]|$)/i.test(url) || /\/[A-Za-z0-9]+\.htm(?:[?#]|$)/i.test(url);
+  return (
+    /\/jobdetail\/[^/?#]+\.htm(?:[?#]|$)/i.test(url) ||
+    /^https?:\/\/jobs\.zhaopin\.com\/[A-Za-z0-9]+\.htm(?:[?#]|$)/i.test(url)
+  );
 }
 
 /** 当前页面链接里的来源；用于 content script 判断住在哪个站 */

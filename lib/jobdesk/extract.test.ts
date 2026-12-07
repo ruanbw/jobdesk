@@ -234,3 +234,81 @@ test('diagnose：带上来源与当前站点的选择器', () => {
   assert.equal(diag.source, 'zhilian');
   assert.ok(diag.matches.some((m) => m.selector === '.summary-plane__salary' && m.hits === 1));
 });
+
+// 智联线上真实结构（2026-12 抓自 www.zhaopin.com/jobdetail）：summary-planes__(复数) + company-summary__
+const ZHILIAN_LIVE_HTML = `
+<html>
+  <head><title>前端开发工程师招聘_智联招聘_智联招聘</title></head>
+  <body>
+    <div class="job-summary">
+      <div class="summary-planes">
+        <div class="summary-planes__content">
+          <div class="summary-planes__top">
+            <h1 class="summary-planes__title"><span>前端开发工程师｜AI Coding 方向</span></h1>
+          </div>
+          <div class="summary-planes__bottom">
+            <div class="summary-planes__left">
+              <span class="summary-planes__salary">**-**元</span>
+              <ul class="summary-planes__info">
+                <li><a>北京</a> <span>朝阳区</span></li>
+                <li>5-10年</li>
+                <li>本科</li>
+                <li>招1人</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="company-summary">
+      <span class="company-summary__name"><a class="company-summary__name-link">智联招聘</a></span>
+    </div>
+    <div class="describtion-card">
+      <div class="describtion-card__skills">
+        <span class="describtion-card__skills-item">CSS</span>
+        <span class="describtion-card__skills-item">Vue</span>
+      </div>
+      <div class="describtion-card__content-wrap">
+        工作职责：<br>1. 负责智联招聘核心产品的前端研发；<br>2. 推进前端工程化体系建设。
+      </div>
+    </div>
+  </body>
+</html>`;
+
+test('extractJobInfo：智联线上结构（summary-planes__ / company-summary__）', () => {
+  installDom(ZHILIAN_LIVE_HTML, { url: 'https://www.zhaopin.com/jobdetail/CCL1501502560J40864483714.htm' });
+
+  const info = extractJobInfo();
+  assert.equal(info.source, 'zhilian');
+  assert.equal(info.title, '前端开发工程师｜AI Coding 方向');
+  assert.equal(info.salary, '**-**元');
+  assert.equal(info.company, '智联招聘');
+  assert.deepEqual(info.meta, ['北京', '朝阳区', '5-10年', '本科', '招1人']);
+  assert.deepEqual(info.tags, ['CSS', 'Vue']);
+  assert.match(info.description, /前端工程化体系建设/);
+});
+
+// 猎聘客户端渲染页用带哈希前缀的驼峰 class
+const LIEPIN_CSR_HTML = `
+<html>
+  <head><title>Java开发招聘-北京-猎聘</title></head>
+  <body>
+    <div class="_40108veEPX">
+      <div class="_40108ZRrnt jobTitleBox"><div class="ellipsis-1">Java开发工程师</div></div>
+      <span class="_40108qjbMk jobSalary">20-30k·14薪</span>
+      <span class="_40108KCzFk companyName ellipsis-1">某某科技有限公司</span>
+      <div class="job-intro-container"><div class="paragraph">负责交易系统研发与稳定性建设。</div></div>
+    </div>
+  </body>
+</html>`;
+
+test('extractJobInfo：猎聘客户端渲染页（驼峰 class）也能抓到字段', () => {
+  installDom(LIEPIN_CSR_HTML, { url: 'https://www.liepin.com/job/1986994767.shtml' });
+
+  const info = extractJobInfo();
+  assert.equal(info.source, 'liepin');
+  assert.equal(info.title, 'Java开发工程师');
+  assert.equal(info.salary, '20-30k·14薪');
+  assert.equal(info.company, '某某科技有限公司');
+  assert.match(info.description, /交易系统研发/);
+});

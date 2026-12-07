@@ -84,14 +84,26 @@ const BOSS: DetailAdapter = {
   description: ['.job-sec-text', '.job-detail-section .job-sec-text', '.job-detail .text', '.job-sec .text'],
 };
 
+// 猎聘同时存在两套 class：SSR/SEO 页是 job-title-box 这类连字符命名，
+// 客户端渲染页是带哈希前缀的驼峰命名（_40108ZRrnt jobTitleBox），两套都要覆盖。
 const LIEPIN: DetailAdapter = {
-  title: ['.job-title-box h1', '.title-box h1', '.name-box h1', '.job-detail-box h1', 'h1'],
-  salary: ['.job-salary', '.salary-box .salary', '.job-title-box .salary', '[class*="job-salary"]'],
+  // h1 优先于卡片里的标题：猎聘详情页有 h1，而列表页的 job-title-box 会是第一张卡片的标题
+  title: [
+    '.job-title-box h1',
+    '.job-detail-box h1',
+    '.title-box h1',
+    '.name-box h1',
+    'h1',
+    '.job-title-box .ellipsis-1',
+    '[class*="jobTitleBox"] .ellipsis-1',
+  ],
+  salary: ['.job-salary', '[class*="job-salary"]', '[class*="jobSalary"]', '.salary-box .salary', '.job-title-box .salary'],
   company: [
-    '.company-info .company-name',
-    '.company-info .name',
     '.company-name',
     '[class*="company-name"]',
+    '[class*="companyName"]',
+    '.company-info .company-name',
+    '.company-info .name',
     '[class*="company-info"] a',
   ],
   meta: [
@@ -99,40 +111,78 @@ const LIEPIN: DetailAdapter = {
     '.job-properties span',
     '.job-qualifications span',
     '.job-condition span',
-    '.job-title-box .job-properties',
+    '.job-dq-box',
     '[class*="job-properties"]',
+    '[class*="jobLabelsBox"]',
   ],
-  tags: ['.job-labels span', '.job-labels .label', '.job-tags span', '.comp-tags span', '[class*="job-label"] span'],
-  description: ['.job-intro-container', '.job-description', '.job-detail-box', '[class*="job-intro"]'],
-  descriptionBlocks: ['.job-intro-container .paragraph', '.job-intro-container .content', '.job-description .paragraph'],
+  tags: [
+    '.job-labels-box span',
+    '.job-labels span',
+    '[class*="job-labels"] span',
+    '[class*="jobLabelsBox"] span',
+    '.labels span',
+    '.job-tags span',
+  ],
+  description: ['.job-intro-container', '.job-description', '[class*="job-intro"]', '.job-detail-box'],
+  descriptionBlocks: [
+    '.job-intro-container .paragraph',
+    '.job-intro-container .paragraph-box',
+    '.job-description .paragraph',
+  ],
 };
 
+// 智联新版详情页用 summary-planes__(复数) 与 company-summary__ / describtion-card__；
+// 旧版是 summary-plane__ 那一套，保留在后面兜底。
 const ZHILIAN: DetailAdapter = {
-  title: ['.summary-plane__title', '.summary-plane__title h3', '.job-summary__title', '.job-detail h1', 'h1'],
-  salary: ['.summary-plane__salary', '.job-summary__salary', '[class*="salary"]'],
+  title: [
+    '.summary-planes__title',
+    '.summary-planes__title span',
+    '[class*="summary-planes__title"]',
+    '.summary-plane__title',
+    '.job-summary h1',
+    '.job-detail h1',
+    'h1',
+  ],
+  salary: [
+    '.summary-planes__salary',
+    '[class*="summary-planes__salary"]',
+    '.summary-plane__salary',
+    '[class*="salary"]',
+  ],
   company: [
+    '.company-summary__name',
+    '.company-summary__name-link',
+    '[class*="company-summary__name"]',
     '.company-info__title',
     '.company-title',
-    '.company-info .company-name',
-    '.company-name',
     '[class*="company-name"]',
   ],
   meta: [
+    '.summary-planes__info li',
+    '[class*="summary-planes__info"] li',
     '.summary-plane__info li',
-    '.summary-plane__info span',
-    '.job-summary__info li',
-    '.job-requirements span',
     '[class*="summary-plane__info"] li',
+    '.job-requirements span',
   ],
-  tags: ['.welfare__item', '.tag-all__item', '.highlights__item', '[class*="welfare"] span', '.job-tags span'],
+  tags: [
+    '.describtion-card__skills-item',
+    '.welfare__item',
+    '.tag-all__item',
+    '[class*="welfare"] span',
+    '[class*="skill-tag"]',
+  ],
   description: [
+    '.describtion-card__content-wrap',
     '.describtion__detail-content',
+    '[class*="describtion-card"]',
     '.describtion',
-    '.job-description',
     '[class*="describtion"]',
     '[class*="job-description"]',
   ],
-  descriptionBlocks: ['.describtion__detail-content .paragraph', '.describtion .paragraph'],
+  descriptionBlocks: [
+    '.describtion-card__content-wrap .paragraph',
+    '.describtion__detail-content .paragraph',
+  ],
 };
 
 const ADAPTERS: Record<JobSource, DetailAdapter> = {
@@ -161,7 +211,15 @@ function sectionByHeading(): string {
 
 function splitMeta(text: string): string[] {
   if (!text) return [];
-  return [...new Set(text.split(/[\s|、]+/).map((s) => s.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      text
+        .split(/[\s|、]+/)
+        // 猎聘把城市包在【】里，括号单独成项没有意义
+        .map((s) => s.replace(/^[【\[(（]+|[】\])）]+$/g, '').trim())
+        .filter((s) => s && !/^[【】\[\]()（）·]+$/.test(s)),
+    ),
+  ];
 }
 
 /** meta 常被拆成多个节点（猎聘的 .text、智联的 li），要把首个命中选择器的所有节点拼起来 */

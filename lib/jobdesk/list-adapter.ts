@@ -55,51 +55,96 @@ const BOSS_LIST: ListAdapter = {
   idAttrs: ['data-jid', 'data-encrypt-id'],
 };
 
+// 猎聘列表有两套 class：SSR/SEO 页是 job-card-pc-container / job-title-box，
+// 客户端渲染页是 jobCardPcContainer / jobTitleBox（带哈希前缀），两套都要覆盖。
 const LIEPIN_LIST: ListAdapter = {
   cardSelectors: [
-    'div.job-card-box',
-    'li.job-card-box',
+    '[class*="job-card-pc-container"]',
+    '[class*="jobCardPcContainer"]',
     '.job-card-wrapper',
-    '.job-card-pc-container',
     'li[class*="job-list-item"]',
+    '[class*="job-card-box"]',
   ],
-  fallbackCardSelector: '[class*="job-card"]',
+  fallbackCardSelector: '[class*="job-card"], [class*="jobCard"]',
   linkSelector: 'a[href*=".shtml"]',
-  title: ['.job-title-box .job-title', '.job-title', '.job-name', '.job-title-box a', 'a[href*=".shtml"]'],
-  salary: ['.job-salary', '.salary', '[class*="job-salary"]'],
-  company: ['.company-name', '.company-name a', '.company-info .name', '[class*="company-name"]', 'a[href*="/company/"]'],
-  tags: ['.job-labels-box span', '.job-labels span', '.tag-list span', '[class*="job-label"] span', '.labels span'],
+  title: [
+    '[class*="job-title-box"] .ellipsis-1',
+    '[class*="jobTitleBox"] .ellipsis-1',
+    '[class*="job-title-box"]',
+    '[class*="jobTitleBox"]',
+    '.job-title',
+    '.job-name',
+    'a[href*=".shtml"]',
+  ],
+  salary: ['.job-salary', '[class*="job-salary"]', '[class*="jobSalary"]', '[class*="salary"]'],
+  company: [
+    '.company-name',
+    '[class*="company-name"]',
+    '[class*="companyName"]',
+    '.company-info .name',
+    'a[href*="/company/"]',
+  ],
+  tags: [
+    '[class*="job-labels-box"] span',
+    '[class*="jobLabelsBox"] span',
+    '.job-labels span',
+    '.labels span',
+    '[class*="job-label"] span',
+  ],
   hrActive: [
+    '[class*="recruiter-name"]',
+    '[class*="recruiterName"]',
+    '[class*="recruiter-info"]',
+    '.job-card-right-box',
     '[class*="recruit"] [class*="active"]',
-    '[class*="recruiter"]',
-    '.job-card-right',
     '[class*="online"]',
-    '.job-card-footer',
   ],
   idAttrs: ['data-job-id', 'data-jid'],
 };
 
+// 智联新版搜索页 `www.zhaopin.com/jobs/` 的卡片是 .job-card（title-main / salary / company-name /
+// skill-tag），且卡片里**没有**详情页链接与 data-* 属性 —— 岗位 ID 只能为空，
+// 列表上的来源角标不受影响，但「已看」匹配不到。
 const ZHILIAN_LIST: ListAdapter = {
   cardSelectors: [
+    '.job-card',
     '.joblist-box__item',
-    'div.joblist-box__item',
     '.positionlist__item',
     '.job-item',
-    'li[class*="joblist-box__item"]',
   ],
   fallbackCardSelector: '[class*="joblist-box__item"], [class*="job-item"]',
-  linkSelector: 'a[href*="/jobdetail/"], a[href*=".htm"]',
-  title: ['.jobinfo__name', '[class*="jobinfo__name"]', '.job-title', '.job-name', 'a[href*="/jobdetail/"]'],
-  salary: ['.jobinfo__salary', '[class*="jobinfo__salary"]', '[class*="salary"]'],
-  company: ['.companyinfo__name', '[class*="companyinfo__name"]', '.company-name', '[class*="company-name"]'],
-  tags: [
-    '.jobinfo__other-info-item',
-    '[class*="other-info-item"]',
-    '.jobinfo__tag',
-    '.tag-list span',
-    '[class*="other-info"] span',
+  linkSelector: 'a[href*="/jobdetail/"]',
+  title: [
+    '.job-card__title-main',
+    '.job-card__title-clamp',
+    '[class*="job-card__title"]',
+    '.jobinfo__name',
+    '[class*="jobinfo__name"]',
+    '.job-name',
   ],
-  hrActive: ['[class*="active"]', '[class*="online"]', '.jobinfo__other-info', '.job-item__footer'],
+  salary: [
+    '.job-card__salary',
+    '[class*="job-card__salary"]',
+    '.jobinfo__salary',
+    '[class*="jobinfo__salary"]',
+    '[class*="salary"]',
+  ],
+  company: [
+    '.job-card__company-name',
+    '[class*="job-card__company-name"]',
+    '.companyinfo__name',
+    '[class*="companyinfo__name"]',
+    '.company-name',
+    '[class*="company-name"]',
+  ],
+  tags: ['.job-card__skill-tag', '[class*="skill-tag"]', '.jobinfo__other-info-item', '.tag-list span'],
+  hrActive: [
+    '.job-card__location',
+    '[class*="job-card__active"]',
+    '[class*="active"]',
+    '[class*="online"]',
+    '.jobinfo__other-info',
+  ],
   idAttrs: ['data-number', 'data-job-id', 'data-jid'],
 };
 

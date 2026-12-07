@@ -7,7 +7,6 @@ import type { Assessment, Options as GreetOptions } from '../bindings/jobdesk/in
 import type { Job } from '../bindings/jobdesk/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
 import { Badge, Button, EmptyState, Notice, SourceBadge, cn } from './ui'
-import { NavRailCard } from './NavRail'
 import { SidebarFrame } from './SidebarFrame'
 import JobBoard from './JobBoard'
 import JobProgress, { STAGE_OPTIONS, stageMeta } from './JobProgress'
@@ -339,22 +338,145 @@ export default function JobsView({
     </div>
   )
 
+  // 搜索 + 匹配度 / 阶段筛选（列表与看板共用）
+  const sidebarFilters = (
+    <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
+      <div className="relative flex items-center">
+        <IconSearch size={14} className="pointer-events-none absolute left-2.5 text-muted" />
+        <input
+          value={jobQuery}
+          onChange={(event) => setJobQuery(event.target.value)}
+          placeholder="搜索岗位、公司或薪资…"
+          className="h-8 w-full rounded-xl border border-transparent bg-chrome-subtle pl-8 pr-7 text-[13px] text-body transition-all placeholder:text-muted/75 hover:bg-chrome-hover focus:border-accent/40 focus:bg-canvas focus:ring-2 focus:ring-accent/20 focus:outline-none"
+        />
+        {jobQuery && (
+          <button
+            type="button"
+            aria-label="清空搜索"
+            onClick={() => setJobQuery('')}
+            className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-body"
+          >
+            <IconX size={12} />
+          </button>
+        )}
+      </div>
+
+      {/* 匹配度筛选胶囊 */}
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按匹配度筛选">
+        {MATCH_FILTERS.map((item) => {
+          const active = matchFilter === item.value
+          return (
+            <button
+              key={item.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setMatchFilter(item.value)}
+              className={cn(
+                'h-[22px] rounded-full px-2 text-[11.5px] transition-all duration-150',
+                active
+                  ? 'bg-accent font-medium text-accent-fg shadow-[var(--shadow-xs)]'
+                  : 'bg-chrome-subtle text-muted hover:bg-chrome-hover hover:text-body',
+              )}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 求职阶段筛选 */}
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按求职阶段筛选">
+        {(
+          [
+            { value: 'all', label: '全部阶段' },
+            { value: 'active', label: '进行中' },
+            ...STAGE_OPTIONS.filter((item) => item.value !== '').map((item) => ({
+              value: item.value,
+              label: item.label,
+            })),
+          ] as { value: StageFilter; label: string }[]
+        ).map((item) => {
+          const active = stageFilter === item.value
+          return (
+            <button
+              key={item.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setStageFilter(item.value)}
+              className={cn(
+                'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
+                active
+                  ? 'bg-accent font-medium text-accent-fg shadow-[var(--shadow-xs)]'
+                  : 'bg-chrome-subtle text-muted hover:bg-chrome-hover hover:text-body',
+              )}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex items-center justify-end gap-1" role="radiogroup" aria-label="岗位排序">
+        {(
+          [
+            { value: 'recent', label: '最近浏览' },
+            { value: 'match', label: '匹配度优先' },
+          ] as const
+        ).map((opt) => {
+          const active = sortMode === opt.value
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setSortMode(opt.value)}
+              className={cn(
+                'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
+                active
+                  ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
+                  : 'text-muted hover:text-body',
+              )}
+            >
+              {opt.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+
   if (viewMode === 'board') {
     return (
       <div className="flex min-h-0 flex-1">
-        <NavRailCard />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="h-[52px] shrink-0 [--wails-draggable:drag]" />
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-4">
+        {/* 看板也用同一个侧栏（375px），但只放筛选，不重复列岗位 */}
+        <SidebarFrame ariaLabel="岗位筛选">
+          <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
+
+          <div
+            className="flex h-9 shrink-0 items-center justify-between gap-2 px-3 [--wails-draggable:drag]"
+            onDoubleClick={() => void Window.ToggleMaximise()}
+          >
             <div className="flex items-center gap-2">
-              <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
-              {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
-              <span className="text-[11.5px] text-muted">全部岗位，不受左侧筛选影响</span>
+              <h1 className="text-[14px] font-semibold text-body">岗位</h1>
+              {filteredJobs.length > 0 && <Badge tone="neutral">{filteredJobs.length}</Badge>}
             </div>
             {viewToggle}
           </div>
+
+          {sidebarFilters}
+        </SidebarFrame>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
+          <div className="flex h-9 shrink-0 items-center gap-2 px-4">
+            <h1 className="text-[14px] font-semibold text-body">求职看板</h1>
+            <span className="text-[11.5px] text-muted">拖卡片换阶段，受左侧筛选影响</span>
+          </div>
           <JobBoard
-            jobs={jobs}
+            jobs={filteredJobs}
             onSelect={(id) => {
               setViewMode('list')
               onSelect(id)
@@ -384,113 +506,7 @@ export default function JobsView({
           {viewToggle}
         </div>
 
-        <div className="flex flex-col gap-2 px-2 pb-2 pt-1">
-          <div className="relative flex items-center">
-            <IconSearch size={14} className="pointer-events-none absolute left-2.5 text-muted" />
-            <input
-              value={jobQuery}
-              onChange={(event) => setJobQuery(event.target.value)}
-              placeholder="搜索岗位、公司或薪资…"
-              className="h-8 w-full rounded-xl border border-transparent bg-chrome-subtle pl-8 pr-7 text-[13px] text-body transition-all placeholder:text-muted/75 hover:bg-chrome-hover focus:border-accent/40 focus:bg-canvas focus:ring-2 focus:ring-accent/20 focus:outline-none"
-            />
-            {jobQuery && (
-              <button
-                type="button"
-                aria-label="清空搜索"
-                onClick={() => setJobQuery('')}
-                className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-body"
-              >
-                <IconX size={12} />
-              </button>
-            )}
-          </div>
-
-          {/* 匹配度筛选胶囊 */}
-          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按匹配度筛选">
-            {MATCH_FILTERS.map((item) => {
-              const active = matchFilter === item.value
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setMatchFilter(item.value)}
-                  className={cn(
-                    'h-[22px] rounded-full px-2 text-[11.5px] transition-all duration-150',
-                    active
-                      ? 'bg-accent font-medium text-accent-fg shadow-[var(--shadow-xs)]'
-                      : 'bg-chrome-subtle text-muted hover:bg-chrome-hover hover:text-body',
-                  )}
-                >
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* 求职阶段筛选 */}
-          <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="按求职阶段筛选">
-            {(
-              [
-                { value: 'all', label: '全部阶段' },
-                { value: 'active', label: '进行中' },
-                ...STAGE_OPTIONS.filter((item) => item.value !== '').map((item) => ({
-                  value: item.value,
-                  label: item.label,
-                })),
-              ] as { value: StageFilter; label: string }[]
-            ).map((item) => {
-              const active = stageFilter === item.value
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setStageFilter(item.value)}
-                  className={cn(
-                    'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
-                    active
-                      ? 'bg-accent font-medium text-accent-fg shadow-[var(--shadow-xs)]'
-                      : 'bg-chrome-subtle text-muted hover:bg-chrome-hover hover:text-body',
-                  )}
-                >
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="flex items-center justify-end gap-1" role="radiogroup" aria-label="岗位排序">
-            {(
-              [
-                { value: 'recent', label: '最近浏览' },
-                { value: 'match', label: '匹配度优先' },
-              ] as const
-            ).map((opt) => {
-              const active = sortMode === opt.value
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setSortMode(opt.value)}
-                  className={cn(
-                    'h-[22px] rounded-full px-2 text-[11px] transition-all duration-150',
-                    active
-                      ? 'bg-canvas font-medium text-body shadow-[var(--shadow-xs)]'
-                      : 'text-muted hover:text-body',
-                  )}
-                >
-                  {opt.label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
+        {sidebarFilters}
         <ul className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
           {filteredJobs.length === 0 && (
             <li className="px-3 py-8 text-center text-[13px] leading-relaxed text-muted">

@@ -12,7 +12,7 @@ import {
 import { cn } from './index'
 
 // v2：宽度规则改过一次（旧值是 750 一套），旧记忆当作废，避免首启被旧宽度顶到上限
-const STORAGE_PREFIX = 'jobdesk.sidebar.width.v2.'
+const STORAGE_PREFIX = 'jobdesk.sidebar.width.v3.'
 
 const KEYBOARD_STEP = 16
 
@@ -52,7 +52,7 @@ export interface ResizableSidebarProps {
 export function ResizableSidebar({
   storageKey,
   defaultRatio = 0.17,
-  minWidth = 375,
+  minWidth = 350,
   maxWidth = 780,
   rail,
   ariaLabel,

@@ -495,7 +495,7 @@ export default function JobsView({
           {filteredJobs.length === 0 && (
             <li className="px-3 py-8 text-center text-[13px] leading-relaxed text-muted">
               {jobs.length === 0
-                ? '还没有岗位记录，在浏览器里浏览 BOSS 岗位页会自动同步。'
+                ? '还没有岗位记录，在浏览器里浏览 BOSS 直聘 / 猎聘 / 智联招聘的岗位页会自动同步。'
                 : '没有匹配的岗位。'}
             </li>
           )}
@@ -880,7 +880,7 @@ export default function JobsView({
             </article>
           ) : (
             <EmptyState icon={<IconJobs size={20} />} title="选择左侧岗位查看详情" className="h-full">
-              浏览 BOSS 直聘岗位详情页时，扩展会自动将职位描述、薪资与公司信息同步到这里。
+              浏览 BOSS 直聘 / 猎聘 / 智联招聘的岗位详情页时，扩展会自动将职位描述、薪资与公司信息同步到这里。
             </EmptyState>
           )}
         </div>

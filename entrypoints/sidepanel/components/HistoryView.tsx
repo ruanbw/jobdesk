@@ -127,7 +127,7 @@ export function HistoryView({ jobs, loading, offline, pending, onOpen }: Props) 
   if (!jobs.length) {
     return (
       <div className="rounded-xl border border-line bg-surface p-4 text-[14px] leading-relaxed text-muted">
-        {loading ? '正在读取岗位记录…' : '还没有岗位记录。打开任意 BOSS 直聘岗位详情页，职位信息会自动存入本地数据库。'}
+        {loading ? '正在读取岗位记录…' : '还没有岗位记录。打开 BOSS 直聘 / 猎聘 / 智联招聘的岗位详情页，职位信息会自动存入本地数据库。'}
       </div>
     )
   }

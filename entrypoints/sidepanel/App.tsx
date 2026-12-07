@@ -46,7 +46,7 @@ export default function App() {
         {status === 'loading' && <p>正在读取当前页面岗位信息…</p>}
         {status === 'not-job-page' && (
           <p className="leading-relaxed">
-            当前标签页不是 BOSS 直聘岗位详情页。打开任意岗位页后，这里会自动提取职位描述并同步到桌面端。
+            当前标签页不是 BOSS 直聘 / 猎聘 / 智联招聘的岗位详情页。打开任意岗位页后，这里会自动提取职位描述并同步到桌面端。
           </p>
         )}
         {status === 'no-data' && (

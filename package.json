@@ -2,7 +2,7 @@
   "name": "jobdesk",
   "version": "0.1.0",
   "private": true,
-  "description": "JobDesk · 求职台：BOSS 直聘求职工作台",
+  "description": "JobDesk · 求职台：BOSS 直聘 / 猎聘 / 智联招聘求职工作台",
   "type": "module",
   "packageManager": "pnpm@12.16.1",
   "scripts": {

@@ -9,7 +9,8 @@ info:
   companyName: "ruanbw" # The name of the company
   productName: "JobDesk" # The name of the application
   productIdentifier: "com.ruanbw.jobdesk" # The unique product identifier
-  description: "JobDesk · 求职台：BOSS 直聘求职工作台" # The application description
+  # 描述：三站求职工作台（BOSS 直聘 / 猎聘 / 智联招聘）
+  description: "JobDesk · 求职台：BOSS / 猎聘 / 智联" # The application description
   copyright: "(c) 2026, ruanbw" # Copyright text
   comments: "" # Comments
   version: "0.1.0" # The application version

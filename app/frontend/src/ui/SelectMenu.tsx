@@ -40,6 +40,9 @@ interface SelectMenuProps {
   menuClassName?: string
   minMenuWidth?: number
   maxMenuWidth?: number
+  /** 受控展开（例如输入框里的 /model 命令直接拉起菜单）；不传时组件自己管理。 */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 export default function SelectMenu({
@@ -60,8 +63,18 @@ export default function SelectMenu({
   menuClassName,
   minMenuWidth = 200,
   maxMenuWidth = 360,
+  open: controlledOpen,
+  onOpenChange,
 }: SelectMenuProps) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOpen === undefined) setUncontrolledOpen(next)
+      onOpenChange?.(next)
+    },
+    [controlledOpen, onOpenChange],
+  )
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({})
@@ -137,6 +150,7 @@ export default function SelectMenu({
 
   useEffect(() => {
     if (!open) return
+    setQuery('')
     const selectedIdx = filtered.findIndex((opt) => opt.value === value)
     setActiveIndex(selectedIdx >= 0 ? selectedIdx : 0)
     if (searchable) {

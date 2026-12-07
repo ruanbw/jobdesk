@@ -413,3 +413,30 @@ export function IconDownload(props: IconProps) {
     </IconBase>
   )
 }
+
+export function IconPaperclip(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M20 11.5 12.3 19a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 1 1 4.2 4.2l-8 8a1.5 1.5 0 0 1-2.1-2.1l7.3-7.3" />
+    </IconBase>
+  )
+}
+
+export function IconSlash(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="4" />
+      <path d="m13.5 9-3 6" />
+    </IconBase>
+  )
+}
+
+export function IconFileText(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 3.5h7l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+      <path d="M13 3.5V9h5" />
+      <path d="M8.5 13h7M8.5 16.5h4.5" />
+    </IconBase>
+  )
+}

@@ -284,8 +284,16 @@ func (s *Service) History(id string) (json.RawMessage, error) {
 }
 
 func (s *Service) Send(id, text string) error {
+	return s.SendWithAttachments(id, text, nil, nil)
+}
+
+// SendWithAttachments 发送消息并可携带附件与 @ 引用的岗位：
+//   - 图片直接走 pi 的 images 通道（模型原生视觉输入）；
+//   - PDF/DOCX/纯文本提取为 .txt 写入会话目录 attachments/，并在消息末尾
+//     说明路径，让 Agent 用 read 工具按需读取（避免把大段原文堆进聊天气泡）。
+func (s *Service) SendWithAttachments(id, text string, attachments []Attachment, jobs []JobRef) error {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(attachments) == 0 && len(jobs) == 0 {
 		return errors.New("消息不能为空")
 	}
 
@@ -296,7 +304,33 @@ func (s *Service) Send(id, text string) error {
 	if err := s.SyncContext(s.ConversationDir(id), s.focusedJob(id)); err != nil {
 		log.Printf("刷新聊天上下文失败: %v", err)
 	}
-	if err := client.Prompt(text); err != nil {
+
+	prepared, err := s.prepareAttachments(id, attachments)
+	if err != nil {
+		return err
+	}
+	jobNotes, err := s.prepareJobRefs(id, jobs)
+	if err != nil {
+		return err
+	}
+
+	prompt := text
+	if prompt == "" {
+		if len(prepared.images) > 0 || len(prepared.notes) > 0 {
+			prompt = "请查看我上传的附件。"
+		} else {
+			prompt = "请结合我引用的岗位回答。"
+		}
+	}
+	if len(prepared.notes) > 0 {
+		prompt += "\n\n[附件说明]\n" + strings.Join(prepared.notes, "\n")
+	}
+	if len(jobNotes) > 0 {
+		prompt += "\n\n[引用岗位]\n" + strings.Join(jobNotes, "\n") +
+			"\n请结合这些岗位的职位描述回答我的问题。"
+	}
+
+	if err := client.PromptWithImages(prompt, prepared.images); err != nil {
 		return err
 	}
 	// 先标忙再放行：restart 的闸门如果恰好在这个缝隙里看，要能看见这次请求。
@@ -754,6 +788,43 @@ func (s *Service) SetThinking(id, level string) error {
 		return err
 	}
 	_, err = client.Send("set_thinking_level", map[string]any{"level": level}, 20*time.Second)
+	return err
+}
+
+// Command 是 get_commands 返回的一条可用斜杠命令（prompt 模板 / skill / 扩展命令）。
+// 内置 TUI 命令不会出现在这里，应用自己的 /new、/compact 等由前端实现。
+type Command struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+}
+
+// Commands 列出当前会话可用的斜杠命令（通过 prompt 发 /name 执行）。
+func (s *Service) Commands(id string) ([]Command, error) {
+	client, err := s.client(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Send("get_commands", nil, 20*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var wrapped struct {
+		Commands []Command `json:"commands"`
+	}
+	if err := json.Unmarshal(resp.Data, &wrapped); err != nil {
+		return nil, err
+	}
+	return wrapped.Commands, nil
+}
+
+// Compact 手动压缩当前会话上下文；压缩过程通过事件流（compaction_*）同步给前端。
+func (s *Service) Compact(id string) error {
+	client, err := s.client(id)
+	if err != nil {
+		return err
+	}
+	_, err = client.Send("compact", nil, 5*time.Minute)
 	return err
 }
 

@@ -110,6 +110,9 @@ func (c *pdfCMap) decode(raw []byte) (string, bool) {
 	return out.String(), matched > 0
 }
 
+// ExtractPDFText 对外暴露 PDF 文本提取，聊天附件等场景复用同一套解析。
+func ExtractPDFText(data []byte) (string, error) { return extractPDFText(data) }
+
 func extractPDFText(data []byte) (string, error) {
 	if !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
 		return "", errors.New("无效的 PDF 文件头")

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import {
+  Commands as ListCommands,
+  Compact,
   DeleteSession,
   History,
   Models,
   NewJobSession,
   NewSession,
-  Send,
+  SendWithAttachments,
   Sessions,
   SetModel,
   SetThinking,
@@ -18,7 +20,7 @@ import { Providers } from '../../bindings/jobdesk/dataservice'
 import type { ModelOption, Session } from '../../bindings/jobdesk/internal/chat/models'
 import type { Provider } from '../../bindings/jobdesk/internal/store/models'
 import { activityFromStart } from './tools'
-import type { ChatMessage, PendingJobChat, ToolActivity } from './types'
+import type { Attachment, ChatImage, ChatMessage, JobRef, PendingJobChat, PendingJobMention, SlashCommand, ToolActivity } from './types'
 
 export interface UseChatOptions {
   /** 嵌入场景的会话记忆键：同一个 scope 下次打开接着用同一个会话。 */
@@ -29,6 +31,9 @@ export interface UseChatOptions {
   beforeSend?: (sessionID: string) => void | Promise<void>
   pendingJobChat?: PendingJobChat | null
   onPendingJobChatConsumed?: (nonce: number) => void
+  /** 从岗位列表点「@ 提问」：新建岗位会话并把岗位放进输入框 */
+  pendingJobMention?: PendingJobMention | null
+  onPendingJobMentionConsumed?: (nonce: number) => void
   /** 是否注册全局 ⌘N；多个面板同时挂载时只让主聊天页注册。 */
   enableShortcut?: boolean
 }
@@ -57,8 +62,16 @@ export interface UseChatResult {
   bottomRef: React.RefObject<HTMLDivElement>
   createSession: () => Promise<void>
   removeSession: (id: string) => Promise<void>
-  sendText: (text: string) => Promise<void>
+  sendText: (text: string, attachments?: Attachment[]) => Promise<void>
   stop: () => Promise<void>
+  compact: () => Promise<void>
+  /** 执行内置斜杠命令（/new、/compact、/stop） */
+  runCommand: (command: SlashCommand) => Promise<void>
+  commands: SlashCommand[]
+  /** 输入框里 @ 引用的岗位（发送后清空） */
+  mentions: JobRef[]
+  addMention: (job: JobRef) => void
+  removeMention: (id: string) => void
   changeModel: (key: string) => Promise<void>
   changeThinking: (level: string) => Promise<void>
   copyReply: (index: number, text: string) => Promise<void>
@@ -74,6 +87,18 @@ function textOf(content: unknown): string {
   return ''
 }
 
+function imagesOf(content: unknown): ChatImage[] {
+  if (!Array.isArray(content)) return []
+  const images: ChatImage[] = []
+  for (const part of content) {
+    if (!part || typeof part !== 'object') continue
+    const block = part as { type?: string; data?: unknown; mimeType?: unknown }
+    if (block.type !== 'image' || typeof block.data !== 'string' || !block.data) continue
+    images.push({ mimeType: typeof block.mimeType === 'string' ? block.mimeType : 'image/png', data: block.data })
+  }
+  return images
+}
+
 function normalize(raw: unknown): ChatMessage[] {
   const data = raw as { messages?: Array<Record<string, unknown>> } | null
   const list = data?.messages ?? []
@@ -81,7 +106,11 @@ function normalize(raw: unknown): ChatMessage[] {
   for (const message of list) {
     if (message.role !== 'assistant' && message.role !== 'user') continue
     const text = textOf(message.content)
-    if (text.trim()) out.push({ role: message.role as ChatMessage['role'], text })
+    const images = message.role === 'user' ? imagesOf(message.content) : []
+    if (!text.trim() && images.length === 0) continue
+    const entry: ChatMessage = { role: message.role as ChatMessage['role'], text }
+    if (images.length > 0) entry.images = images
+    out.push(entry)
   }
   return out
 }
@@ -144,6 +173,20 @@ function scopeStorageKey(scope: string): string {
   return `jobdesk:chat:session:${scope}`
 }
 
+/** 应用内置的斜杠命令（pi 的 get_commands 不包含这些 TUI 命令）。 */
+const BUILTIN_COMMANDS: SlashCommand[] = [
+  { name: 'new', description: '新建一个会话', source: 'builtin', group: '应用' },
+  { name: 'compact', description: '压缩当前上下文，腾出窗口', source: 'builtin', group: '应用' },
+  { name: 'stop', description: '停止当前回复', source: 'builtin', group: '应用' },
+  { name: 'model', description: '切换对话模型', source: 'builtin', group: '应用' },
+]
+
+const COMMAND_GROUP: Record<string, string> = {
+  prompt: '提示词模板',
+  skill: '技能',
+  extension: '扩展命令',
+}
+
 function readStoredSession(scope?: string): string | null {
   if (!scope) return null
   try {
@@ -174,6 +217,8 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     beforeSend,
     pendingJobChat,
     onPendingJobChatConsumed,
+    pendingJobMention,
+    onPendingJobMentionConsumed,
     enableShortcut = true,
   } = options
 
@@ -190,6 +235,10 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const [levels, setLevels] = useState<string[]>([])
   const [thinking, setThinking] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [resourceCommands, setResourceCommands] = useState<SlashCommand[]>([])
+  const [mentions, setMentions] = useState<JobRef[]>([])
+
+  const commands = useMemo<SlashCommand[]>(() => [...BUILTIN_COMMANDS, ...resourceCommands], [resourceCommands])
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -200,6 +249,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const pendingModelRef = useRef<string>('')
   const skipNextHistoryRef = useRef<string | null>(null)
   const handledJobChatNonceRef = useRef<number | null>(null)
+  const handledJobMentionNonceRef = useRef<number | null>(null)
+  // 「@ 提问」新建的会话要保留刚放进去的引用，切换其它会话时清掉
+  const keepMentionsRef = useRef<string | null>(null)
   const startingJobChatRef = useRef(false)
   // 发送已开始（含新建会话的 window）就用它封住重入，state 要等 await 之后才置位
   const sendingRef = useRef(false)
@@ -287,6 +339,12 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   }, [])
 
   useEffect(() => {
+    if (activeId !== keepMentionsRef.current) {
+      // 切到别的会话时丢掉未发送的 @ 引用（包括从列表新建的岗位会话）
+      setMentions([])
+    } else {
+      keepMentionsRef.current = null
+    }
     if (activeId && skipNextHistoryRef.current === activeId) {
       skipNextHistoryRef.current = null
       void loadModelState(activeId)
@@ -302,6 +360,34 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       setMessages([])
     }
   }, [activeId, loadHistory, loadModelState, scopeKey])
+
+  // 斜杠命令里的 prompt 模板 / skills / 扩展命令来自当前 pi 会话。
+  // 还没建会话时只有内置命令，避免为了列命令提前拉一个子进程。
+  useEffect(() => {
+    if (!activeId) {
+      setResourceCommands([])
+      return
+    }
+    let cancelled = false
+    void ListCommands(activeId)
+      .then((list) => {
+        if (cancelled) return
+        setResourceCommands(
+          (list ?? []).map((command) => ({
+            name: command.name,
+            description: command.description,
+            source: (command.source as SlashCommand['source']) ?? 'prompt',
+            group: COMMAND_GROUP[command.source ?? ''] ?? '命令',
+          })),
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setResourceCommands([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeId])
 
   useEffect(() => {
     const el = textareaRef.current
@@ -497,7 +583,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         setSessions((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
         await applyPendingModel(conversation.id)
         await beforeSendRef.current?.(conversation.id)
-        await Send(conversation.id, prompt)
+        await SendWithAttachments(conversation.id, prompt, null, null)
         await loadConversations()
       } catch (err) {
         setStreaming(false)
@@ -508,6 +594,41 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     }
     void run()
   }, [applyPendingModel, loadConversations, onPendingJobChatConsumed, pendingJobChat])
+
+  // 岗位列表的「@ 提问」：新建岗位会话（JD 会写进 context/current-job.md），
+  // 把岗位作为引用放进输入框，但不自动发消息，等用户自己提问。
+  useEffect(() => {
+    if (!pendingJobMention) return
+    if (handledJobMentionNonceRef.current === pendingJobMention.nonce) return
+    handledJobMentionNonceRef.current = pendingJobMention.nonce
+    onPendingJobMentionConsumed?.(pendingJobMention.nonce)
+
+    const run = async () => {
+      startingJobChatRef.current = true
+      setError('')
+      setDraft('')
+      setMessages([])
+      setStreaming(false)
+      try {
+        const conversation = await NewJobSession(pendingJobMention.jobId)
+        keepMentionsRef.current = conversation.id
+        activeIdRef.current = conversation.id
+        skipNextHistoryRef.current = conversation.id
+        setActiveId(conversation.id)
+        setSessions((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
+        await applyPendingModel(conversation.id)
+        setMentions([
+          { id: pendingJobMention.jobId, title: pendingJobMention.jobTitle, company: pendingJobMention.company },
+        ])
+        requestAnimationFrame(() => textareaRef.current?.focus())
+      } catch (err) {
+        setError(`打开岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        startingJobChatRef.current = false
+      }
+    }
+    void run()
+  }, [applyPendingModel, onPendingJobMentionConsumed, pendingJobMention])
 
   const removeSession = async (id: string) => {
     setError('')
@@ -525,11 +646,13 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     }
   }
 
-  const sendText = async (rawText: string) => {
+  const sendText = async (rawText: string, attachments: Attachment[] = []) => {
     const text = rawText.trim()
+    const files = attachments.map(({ name, mimeType, data }) => ({ name, mimeType, data }))
+    const refs = mentions.map(({ id, title, company }) => ({ id, title, company: company ?? '' }))
     // streaming 是 state，NewSession() 之前还没置位；用 ref 立即封住重入，
     // 否则连点 Enter 会建两个会话、并在两边各发一次
-    if (!text || streaming || sendingRef.current) return
+    if ((!text && files.length === 0 && refs.length === 0) || streaming || sendingRef.current) return
     sendingRef.current = true
     setDraft('')
     setError('')
@@ -551,13 +674,29 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       }
     }
 
+    const images: ChatImage[] = attachments
+      .filter((item) => item.mimeType.startsWith('image/'))
+      .map((item) => ({ mimeType: item.mimeType, data: item.data }))
+
+    // 只有附件没有文字时，气泡里至少把文件名列出来（否则文档附件看起来像空消息）
+    const displayText = text || (images.length === 0 ? attachments.map((item) => item.name).join('、') : '')
+
     setToolActivities([])
-    setMessages((current) => [...current, { role: 'user', text }])
+    setMessages((current) => [
+      ...current,
+      {
+        role: 'user',
+        text: displayText,
+        ...(images.length > 0 ? { images } : {}),
+        ...(refs.length > 0 ? { mentions } : {}),
+      },
+    ])
     setStreaming(true)
     try {
       // 先同步工作区（设计草稿等），再发消息：Agent 第一轮工具调用就能看到最新状态
       await beforeSendRef.current?.(targetId)
-      await Send(targetId, text)
+      await SendWithAttachments(targetId, text, files, refs)
+      setMentions([])
       await loadConversations()
     } catch (err) {
       setStreaming(false)
@@ -578,6 +717,46 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       // 否则界面永久卡在「正在思考」，发送按钮不出现
       finishStream()
       setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const compact = async () => {
+    const id = activeIdRef.current
+    if (!id) {
+      setError('还没有会话，先发一条消息再压缩')
+      return
+    }
+    setError('')
+    try {
+      await Compact(id)
+      await loadHistory(id)
+    } catch (err) {
+      setError(`压缩上下文失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const addMention = (job: JobRef) => {
+    if (!job.id) return
+    setMentions((prev) => (prev.some((item) => item.id === job.id) ? prev : [...prev, job].slice(0, 8)))
+  }
+
+  const removeMention = (id: string) => {
+    setMentions((prev) => prev.filter((item) => item.id !== id))
+  }
+
+  const runCommand = async (command: SlashCommand) => {
+    switch (command.name) {
+      case 'new':
+        await createSession()
+        return
+      case 'compact':
+        await compact()
+        return
+      case 'stop':
+        await stop()
+        return
+      default:
+        return
     }
   }
 
@@ -618,6 +797,12 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     removeSession,
     sendText,
     stop,
+    compact,
+    runCommand,
+    commands,
+    mentions,
+    addMention,
+    removeMention,
     changeModel,
     changeThinking,
     copyReply,

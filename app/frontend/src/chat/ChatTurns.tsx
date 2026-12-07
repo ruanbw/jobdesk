@@ -82,9 +82,36 @@ export default function ChatTurns({
                   compact ? 'max-w-[92%]' : 'max-w-[min(78%,72ch)]',
                 )}
               >
-                <pre className="whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-surface2/85 px-4 py-2.5 font-sans text-[13.5px] leading-[1.65] text-body">
-                  {message.text}
-                </pre>
+                {message.mentions && message.mentions.length > 0 && (
+                  <div className="flex flex-wrap justify-end gap-1">
+                    {message.mentions.map((job) => (
+                      <span
+                        key={job.id}
+                        className="inline-flex max-w-[240px] items-center gap-1 rounded-lg bg-accent-soft px-2 py-0.5 text-[11.5px] text-accent"
+                      >
+                        <span className="shrink-0 font-semibold">@</span>
+                        <span className="truncate">{job.title}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {message.images && message.images.length > 0 && (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {message.images.map((image, imageIndex) => (
+                      <img
+                        key={imageIndex}
+                        src={`data:${image.mimeType};base64,${image.data}`}
+                        alt="附件图片"
+                        className="max-h-40 max-w-[240px] rounded-xl object-contain ring-1 ring-sheet-ring"
+                      />
+                    ))}
+                  </div>
+                )}
+                {message.text.trim() && (
+                  <pre className="whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-surface2/85 px-4 py-2.5 font-sans text-[13.5px] leading-[1.65] text-body">
+                    {message.text}
+                  </pre>
+                )}
               </div>
             )
           }

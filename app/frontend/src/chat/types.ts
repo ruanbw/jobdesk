@@ -10,10 +10,55 @@ export interface PendingJobChat {
   nonce: number
 }
 
+/** 从岗位列表/详情页点「@ 提问」：新建岗位会话并把岗位放进输入框。 */
+export interface PendingJobMention {
+  jobId: string
+  jobTitle: string
+  company?: string
+  nonce: number
+}
+
+/** 输入框里 @ 引用的岗位（发送时后端按 ID 取最新 JD）。 */
+export interface JobRef {
+  id: string
+  title: string
+  company?: string
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant'
   text: string
   streaming?: boolean
+  /** 用户消息随附的图片（历史来自 pi 会话，发送时来自本地附件） */
+  images?: ChatImage[]
+  /** 本条消息 @ 引用的岗位（用于气泡展示） */
+  mentions?: JobRef[]
+}
+
+export interface ChatImage {
+  mimeType: string
+  /** base64，不含 data: 前缀 */
+  data: string
+}
+
+/** Composer 里待发送的附件（前端本地态）。 */
+export interface Attachment {
+  id: string
+  name: string
+  mimeType: string
+  /** base64，不含 data: 前缀 */
+  data: string
+  size: number
+  /** 图片的 data URL，用于缩略图预览 */
+  preview?: string
+}
+
+/** 斜杠命令：应用内置动作 + pi 的 prompt 模板 / skill / 扩展命令。 */
+export interface SlashCommand {
+  name: string
+  description?: string
+  source: 'builtin' | 'prompt' | 'skill' | 'extension'
+  group?: string
 }
 
 export interface ToolActivity {

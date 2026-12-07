@@ -368,6 +368,16 @@ func (c *ChatAPI) History(id string) (json.RawMessage, error) { return c.service
 
 func (c *ChatAPI) Send(id, text string) error { return c.service.Send(id, text) }
 
+// SendWithAttachments 发送带附件与 @ 引用岗位的消息（图片走视觉通道，文档/岗位 JD 提取为文本）。
+func (c *ChatAPI) SendWithAttachments(id, text string, attachments []chat.Attachment, jobs []chat.JobRef) error {
+	return c.service.SendWithAttachments(id, text, attachments, jobs)
+}
+
+// ReadAttachment 读取原生文件选择器选中的文件，供输入框附件使用。
+func (c *ChatAPI) ReadAttachment(path string) (chat.Attachment, error) {
+	return chat.ReadAttachmentFile(path)
+}
+
 func (c *ChatAPI) Stop(id string) error { return c.service.Stop(id) }
 
 func (c *ChatAPI) Models(id string) ([]chat.ModelOption, error) { return c.service.Models(id) }
@@ -385,6 +395,12 @@ func (c *ChatAPI) Thinking(id string) (map[string]any, error) {
 }
 
 func (c *ChatAPI) SetThinking(id, level string) error { return c.service.SetThinking(id, level) }
+
+// Commands 列出当前会话可用的斜杠命令（prompt 模板 / skills / 扩展命令）。
+func (c *ChatAPI) Commands(id string) ([]chat.Command, error) { return c.service.Commands(id) }
+
+// Compact 手动压缩当前会话上下文。
+func (c *ChatAPI) Compact(id string) error { return c.service.Compact(id) }
 
 func (c *ChatAPI) ChatPrompt() string { return c.service.ChatPrompt() }
 

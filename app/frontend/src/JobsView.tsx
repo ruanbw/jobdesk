@@ -14,6 +14,7 @@ import JobProgress, { STAGE_OPTIONS, stageMeta } from './JobProgress'
 import {
   IconAlert,
   IconBrain,
+  IconChat,
   IconCheck,
   IconCopy,
   IconExternalLink,
@@ -106,6 +107,7 @@ export default function JobsView({
   selectedId,
   onSelect,
   onStartJobChat,
+  onMentionJobChat,
   onOpenModelSettings,
   onJobUpdated,
   onRefreshJobs,
@@ -114,6 +116,7 @@ export default function JobsView({
   selectedId: string | null
   onSelect: (id: string) => void
   onStartJobChat: (job: Job, mode: 'analyze' | 'interview') => void
+  onMentionJobChat: (job: Job) => void
   onOpenModelSettings: () => void
   onJobUpdated: (id: string, patch: Partial<Job>) => void
   onRefreshJobs: () => Promise<void>
@@ -501,12 +504,12 @@ export default function JobsView({
             const badge = matchBadgeMeta(job.matchLevel)
             const hasGreeting = Boolean(job.lastGreeting?.trim())
             return (
-              <li key={job.id}>
+              <li key={job.id} className="group relative">
                 <button
                   type="button"
                   onClick={() => onSelect(job.id)}
                   className={cn(
-                    'flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 text-left transition-all duration-150',
+                    'flex w-full flex-col gap-1 rounded-xl px-3 py-2.5 pr-9 text-left transition-all duration-150',
                     active ? 'bg-accent-soft/80' : 'hover:bg-chrome-subtle',
                   )}
                 >
@@ -553,6 +556,15 @@ export default function JobsView({
                     </span>
                   </div>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onMentionJobChat(job)}
+                  title={`@ 提问：${job.title || job.company || '这个岗位'}`}
+                  aria-label={`@ 提问 ${job.title || job.company || ''}`}
+                  className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted opacity-0 transition-all duration-150 hover:bg-accent-soft hover:text-accent focus-visible:opacity-100 group-hover:opacity-100"
+                >
+                  <IconChat size={13} />
+                </button>
               </li>
             )
           })}
@@ -567,6 +579,10 @@ export default function JobsView({
           </span>
           {current && (
             <div className="flex shrink-0 items-center gap-1.5 [--wails-draggable:no-drag]">
+              <Button size="sm" variant="ghost" onClick={() => onMentionJobChat(current)} title="引用这个岗位，到聊天里提问">
+                <IconChat size={13} />
+                @ 提问
+              </Button>
               <Button size="sm" variant="ghost" onClick={() => onStartJobChat(current, 'analyze')}>
                 <IconSparkles size={13} className="text-accent" />
                 AI 分析岗位

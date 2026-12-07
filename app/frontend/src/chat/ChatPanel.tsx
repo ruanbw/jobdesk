@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import { BindDesign, UnbindDesign } from '../../bindings/jobdesk/chatapi'
+import type { Job } from '../../bindings/jobdesk/internal/store/models'
 import type { TemplateStyle as StoreTemplateStyle } from '../../bindings/jobdesk/internal/store/models'
-import ModelPicker from '../ModelPicker'
 import { EmptyState, Notice, cn } from '../ui'
 import { BrandMark, IconPalette, IconPlus, IconX } from '../ui/icons'
 import ChatTurns from './ChatTurns'
 import Composer from './Composer'
 import { useChat, type UseChatResult } from './useChat'
-import type { DesignContext, PendingJobChat } from './types'
+import type { DesignContext, PendingJobChat, PendingJobMention } from './types'
 
 const STARTERS_CHAT = [
   '帮我分析最近浏览的岗位核心要求与门槛',
@@ -33,8 +33,12 @@ export interface ChatPanelProps {
   onDesignSaved?: () => void
   onDesignTemplates?: () => void
   onOpenModelSettings?: () => void
+  /** 岗位库：输入框里 @ 引用岗位时用（嵌入面板不传则不显示选择器） */
+  jobs?: Job[]
   pendingJobChat?: PendingJobChat | null
   onPendingJobChatConsumed?: (nonce: number) => void
+  pendingJobMention?: PendingJobMention | null
+  onPendingJobMentionConsumed?: (nonce: number) => void
   onClose?: () => void
   className?: string
   /** 整页模式左侧的会话列表（拿到同一个 controller，与消息区共享状态） */
@@ -56,8 +60,11 @@ export default function ChatPanel({
   onDesignSaved,
   onDesignTemplates,
   onOpenModelSettings,
+  jobs,
   pendingJobChat,
   onPendingJobChatConsumed,
+  pendingJobMention,
+  onPendingJobMentionConsumed,
   onClose,
   className,
   sidebar,
@@ -96,6 +103,8 @@ export default function ChatPanel({
     beforeSend: designContext ? bindDesign : undefined,
     pendingJobChat,
     onPendingJobChatConsumed,
+    pendingJobMention,
+    onPendingJobMentionConsumed,
     // 主聊天页常驻挂载；嵌入面板不要再抢 ⌘N，否则一次按键会建两个会话
     enableShortcut: variant === 'page',
   })
@@ -218,24 +227,16 @@ export default function ChatPanel({
         )}
       >
         <div className={cn('flex min-w-0 items-center gap-1', !compact && '[--wails-draggable:no-drag]')}>
-          <ModelPicker
-            models={chat.models}
-            modelKey={chat.modelKey}
-            levels={chat.levels}
-            thinking={chat.thinking}
-            providerLabel={chat.providerLabel}
-            disabled={chat.streaming}
-            onModel={(key) => void chat.changeModel(key)}
-            onThinking={(level) => void chat.changeThinking(level)}
-            onOpenSettings={onOpenModelSettings}
-          />
-          {compact && <span className="ml-1 truncate text-[12px] text-muted">设计助手</span>}
+          {compact ? (
+            <span className="truncate text-[12px] text-muted">设计助手</span>
+          ) : (
+            <span className="truncate text-[12.5px] text-muted">
+              {chat.activeSession?.title && chat.activeSession.title !== '新会话' ? chat.activeSession.title : ''}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {!compact && chat.activeSession?.title && chat.activeSession.title !== '新会话' && (
-            <span className="truncate pr-2 text-[12.5px] text-muted">{chat.activeSession.title}</span>
-          )}
           {compact && (
             <button
               type="button"
@@ -283,15 +284,32 @@ export default function ChatPanel({
       <Composer
         draft={chat.draft}
         onDraftChange={chat.setDraft}
-        onSend={() => void chat.sendText(chat.draft)}
+        onSend={(attachments) => void chat.sendText(chat.draft, attachments)}
+        onCommand={(command) => void chat.runCommand(command)}
         onStop={() => void chat.stop()}
         streaming={chat.streaming}
         textareaRef={chat.textareaRef}
         compact={compact}
+        commands={chat.commands}
+        jobs={jobs}
+        mentions={chat.mentions}
+        onAddMention={chat.addMention}
+        onRemoveMention={chat.removeMention}
+        model={{
+          models: chat.models,
+          modelKey: chat.modelKey,
+          levels: chat.levels,
+          thinking: chat.thinking,
+          providerLabel: chat.providerLabel,
+          disabled: chat.streaming,
+          onModel: (key) => void chat.changeModel(key),
+          onThinking: (level) => void chat.changeThinking(level),
+          onOpenSettings: onOpenModelSettings,
+        }}
         placeholder={
           compact
             ? '描述想要的风格，例如：强调色换成蓝色，标题用细线…'
-            : '输入问题，例如帮我分析这个岗位的核心要求…'
+            : '输入问题，@ 引用岗位，Enter 发送…'
         }
         context={designChip}
       />

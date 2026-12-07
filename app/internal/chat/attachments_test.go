@@ -1,0 +1,126 @@
+package chat
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"jobdesk/internal/appcfg"
+)
+
+func buildDocx(t *testing.T, paragraphs ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	doc, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var xml strings.Builder
+	xml.WriteString(`<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>`)
+	for _, p := range paragraphs {
+		xml.WriteString("<w:p><w:r><w:t>" + p + "</w:t></w:r></w:p>")
+	}
+	xml.WriteString("</w:body></w:document>")
+	if _, err := doc.Write([]byte(xml.String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestExtractAttachmentText(t *testing.T) {
+	text, kind, err := extractAttachmentText("jd.md", "text/markdown", []byte("# 岗位\n要求 Go"))
+	if err != nil || kind != "文本" || !strings.Contains(text, "要求 Go") {
+		t.Fatalf("text attachment = %q, %q, %v", text, kind, err)
+	}
+
+	text, kind, err = extractAttachmentText("resume.docx", "", buildDocx(t, "第一段", "第二段"))
+	if err != nil {
+		t.Fatalf("docx: %v", err)
+	}
+	if kind != "Word 文档" || text != "第一段\n第二段" {
+		t.Fatalf("docx = %q (%s)", text, kind)
+	}
+
+	if _, _, err := extractAttachmentText("scan.png", "image/png", []byte("x")); err == nil {
+		// 图片不会被当作文本处理，调用方会走 prepareImage；这里只保证二进制不会误判
+		t.Fatal("图像不应进入文本提取")
+	}
+	if _, _, err := extractAttachmentText("data.xlsx", "", []byte("xx")); err == nil {
+		t.Fatal("不支持的格式应报错")
+	}
+}
+
+func TestSafeAttachmentName(t *testing.T) {
+	cases := map[string]string{
+		"../../etc/passwd": "passwd",
+		"岗位 JD.pdf":        "岗位 JD.pdf",
+		"":                 "attachment-1",
+		"..":               "attachment-1",
+	}
+	for input, want := range cases {
+		if got := safeAttachmentName(input, 0); got != want {
+			t.Errorf("safeAttachmentName(%q) = %q, want %q", input, got, want)
+		}
+	}
+	long := strings.Repeat("很长的名字", 40) + ".pdf"
+	got := safeAttachmentName(long, 0)
+	if runes := []rune(got); len(runes) > 80 || !strings.HasSuffix(got, ".pdf") {
+		t.Errorf("长文件名未截断: %d %q", len(runes), got)
+	}
+}
+
+func TestUniqueAttachmentName(t *testing.T) {
+	dir := t.TempDir()
+	first := uniqueAttachmentName(dir, "a.txt")
+	if err := os.WriteFile(filepath.Join(dir, first), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if second := uniqueAttachmentName(dir, "a.txt"); second != "a-2.txt" {
+		t.Fatalf("重名附件应加序号，得到 %q", second)
+	}
+}
+
+func TestPrepareAttachments(t *testing.T) {
+	root := t.TempDir()
+	svc := &Service{paths: appcfg.Paths{Conversations: root}}
+	id := "test-session"
+
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	prepared, err := svc.prepareAttachments(id, []Attachment{
+		{Name: "截图.png", MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(png)},
+		{Name: "../../岗位.md", MimeType: "text/markdown", Data: base64.StdEncoding.EncodeToString([]byte("# JD"))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.images) != 1 || prepared.images[0].MimeType != "image/png" {
+		t.Fatalf("图片应走 images 通道: %+v", prepared.images)
+	}
+	dir := filepath.Join(root, id, attachmentsSubdir)
+	if _, err := os.Stat(filepath.Join(dir, "截图.png")); err != nil {
+		t.Errorf("图片未落盘: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "岗位.md.txt")); err != nil {
+		t.Errorf("文档文本未落盘: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "岗位.md.txt")); err == nil {
+		t.Error("附件不应写到 attachments 目录之外")
+	}
+	if len(prepared.notes) != 2 || !strings.Contains(prepared.notes[1], "attachments/岗位.md.txt") {
+		t.Errorf("附件说明不符: %v", prepared.notes)
+	}
+
+	if _, err := svc.prepareAttachments(id, []Attachment{
+		{Name: "a.exe", MimeType: "application/octet-stream", Data: base64.StdEncoding.EncodeToString([]byte("MZ"))},
+	}); err == nil {
+		t.Error("不支持的二进制格式应报错")
+	}
+}

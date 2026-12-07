@@ -15,6 +15,11 @@ interface Props {
   onModel: (key: string) => void
   onThinking: (level: string) => void
   onOpenSettings?: () => void
+  /** 受控展开模型菜单（/model 命令使用） */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** 紧凑模式：输入框工具条里限制宽度 */
+  dense?: boolean
 }
 
 const LEVEL_META: Record<string, { label: string; short: string; desc: string }> = {
@@ -37,6 +42,9 @@ export default function ModelPicker({
   onModel,
   onThinking,
   onOpenSettings,
+  open,
+  onOpenChange,
+  dense = false,
 }: Props) {
   const modelOptions: MenuOption[] = useMemo(
     () =>
@@ -87,10 +95,12 @@ export default function ModelPicker({
         disabled={disabled && models.length > 0}
         leadingIcon={<IconCpu size={14} className={modelKey ? 'text-accent' : 'text-muted'} />}
         title="切换对话模型"
-        className="max-w-[260px]"
+        className={cn(dense ? 'max-w-[150px]' : 'max-w-[260px]')}
         minMenuWidth={240}
         maxMenuWidth={320}
         footer={modelMenuFooter}
+        open={open}
+        onOpenChange={onOpenChange}
         onChange={onModel}
       />
 

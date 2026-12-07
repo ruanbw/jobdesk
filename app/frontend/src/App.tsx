@@ -4,7 +4,7 @@ import { Events } from '@wailsio/runtime'
 import { Connection, Jobs, Resume } from '../bindings/jobdesk/dataservice'
 import type { Job, Resume as ResumeModel } from '../bindings/jobdesk/internal/store/models'
 import { Settings as fetchSettings } from '../bindings/jobdesk/updateapi'
-import Chat, { type PendingJobChat } from './Chat'
+import Chat, { type PendingJobChat, type PendingJobMention } from './Chat'
 import JobsView from './JobsView'
 import ResumePage from './ResumePage'
 import Settings, { type SettingsSection } from './Settings'
@@ -23,7 +23,9 @@ export default function App() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [pendingJobChat, setPendingJobChat] = useState<PendingJobChat | null>(null)
+  const [pendingJobMention, setPendingJobMention] = useState<PendingJobMention | null>(null)
   const jobChatNonceRef = useRef(0)
+  const jobMentionNonceRef = useRef(0)
 
   const refreshData = useCallback(async () => {
     try {
@@ -119,6 +121,22 @@ export default function App() {
     setPendingJobChat((prev) => (prev?.nonce === nonce ? null : prev))
   }, [])
 
+  // 岗位列表/详情页的「@ 提问」：新建岗位会话，把岗位放进输入框等用户提问
+  const mentionJobChat = useCallback((job: Job) => {
+    jobMentionNonceRef.current += 1
+    setPendingJobMention({
+      jobId: job.id,
+      jobTitle: job.title || job.company || '目标岗位',
+      company: job.company,
+      nonce: jobMentionNonceRef.current,
+    })
+    setTab('chat')
+  }, [])
+
+  const handlePendingJobMentionConsumed = useCallback((nonce: number) => {
+    setPendingJobMention((prev) => (prev?.nonce === nonce ? null : prev))
+  }, [])
+
   // patch 语义：调用方只说自己改了哪几个字段，避免各自用点击时的整份快照回写，
   // 让并发写入（备注 onBlur 与阶段 onClick、生成打招呼语期间改阶段）互相覆盖
   const handleJobUpdated = useCallback((id: string, patch: Partial<Job>) => {
@@ -142,8 +160,11 @@ export default function App() {
           <div className={cn('min-h-0 flex-1', tab === 'chat' ? 'flex' : 'hidden')}>
             <Chat
               onOpenModelSettings={openModelSettings}
+              jobs={jobs}
               pendingJobChat={pendingJobChat}
               onPendingJobChatConsumed={handlePendingJobChatConsumed}
+              pendingJobMention={pendingJobMention}
+              onPendingJobMentionConsumed={handlePendingJobMentionConsumed}
             />
           </div>
 
@@ -153,6 +174,7 @@ export default function App() {
               selectedId={selectedJobId}
               onSelect={setSelectedJobId}
               onStartJobChat={startJobChat}
+              onMentionJobChat={mentionJobChat}
               onOpenModelSettings={openModelSettings}
               onJobUpdated={handleJobUpdated}
               onRefreshJobs={refreshJobs}

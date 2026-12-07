@@ -281,9 +281,23 @@ func (c *Client) Send(command string, payload map[string]any, timeout time.Durat
 	}
 }
 
+// Image 与 pi 的 ImageContent 对齐：data 为 base64（不带 data: 前缀）。
+type Image struct {
+	Type     string `json:"type"`
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+}
+
 // Prompt 发一条用户消息；应答只代表「已受理」，内容从事件流里取。
-func (c *Client) Prompt(text string) error {
-	_, err := c.Send("prompt", map[string]any{"message": text}, 60*time.Second)
+func (c *Client) Prompt(text string) error { return c.PromptWithImages(text, nil) }
+
+// PromptWithImages 同 Prompt，并附带图片（pi 的 prompt 命令原生支持 images）。
+func (c *Client) PromptWithImages(text string, images []Image) error {
+	payload := map[string]any{"message": text}
+	if len(images) > 0 {
+		payload["images"] = images
+	}
+	_, err := c.Send("prompt", payload, 60*time.Second)
 	return err
 }
 

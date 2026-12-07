@@ -1,0 +1,79 @@
+# 内置 Agent 工具与可嵌入聊天面板
+
+> 2026-12 起，聊天面板是一个可复用模块；桌面端通过 MCP 把「当前工作区」暴露成
+> 内置工具，模型可以在聊天里直接操作界面（第一个落地的是简历模板设计）。
+
+## 结构
+
+```text
+pi 子进程（每个会话一个）
+  │  --tools read,grep,find,ls,mcp__jobdesk__*,mcp__<用户服务>__*
+  │  mcp.json → jobdesk = 本二进制 --agent-mcp（stdio, exposure=direct）
+  ▼
+app/internal/agentmcp   MCP JSON-RPC server（initialize / tools/list / tools/call）
+  │  POST /api/agent/tool  (Bearer token, 127.0.0.1)
+  ▼
+app/internal/api        token 鉴权后转给 agenttools.Bridge
+app/internal/agenttools 设计工作区状态 + 5 个工具实现 + chat:design 事件
+  ▲                                    │
+  │ BindDesign(当前草稿)                │ Wails event
+  │                                    ▼
+app/frontend/src/chat   useChat / ChatPanel / ChatTurns / Composer / SessionList
+```
+
+设计工作区是**应用级**的：同一时间只有一个模板设计页在绑定草稿，因此工具不需要
+会话 ID 就能定位；主聊天页与嵌入面板操作的是同一份草稿。
+
+## 为什么用 MCP 而不是 pi 扩展
+
+随应用打包的 pi 运行时只有 `dist`（`scripts/fetch-runtime.sh` 用 `npm pack` 解包，
+不含 `node_modules`）。pi 的扩展加载器依赖 `jiti`，加载任何 `.ts` / `.js` 扩展都会
+报 `Cannot find module 'jiti'`。MCP 是 pi 的 builtin 扩展，能直接工作；应用本来也
+用 `mcp.json` 管理外部 MCP 服务，内置工具走同一条路。
+
+`--tools` 是白名单：MCP 工具必须显式匹配 `mcp__<server>__*`，否则不会声明给模型
+（只能从 codemode 里调用）。`chat.Service.toolAllowList()` 会读取 `mcp.json`，把
+内置服务和用户自己配置的服务一起列进去。
+
+## 工具
+
+| 工具 | 作用 |
+| --- | --- |
+| `resume_style_get` | 读当前样式（16 个参数）、内置模板与「我的模板」列表 |
+| `resume_style_update` | 只传要改的字段，实时改到设计预览 |
+| `resume_template_apply` | 整套套用 `preset:*` 或用户模板 ID |
+| `resume_design_save` | 把草稿写入当前简历（只改外观），用户确认后再调 |
+| `resume_template_save` | 把当前草稿存成「我的模板」，需要 `title` |
+
+模型看到的完整名字是 `mcp__jobdesk__resume_style_update`。
+
+写类工具要求当前有绑定的设计草稿，否则返回可读错误（提示用户打开
+「简历 → 模板 → 设计参数」），不会静默改库。所有改动先生效于草稿并广播
+`chat:design` 事件，前端实时更新预览；落库只发生在 `resume_design_save` 或用户点保存。
+
+## 每次发消息前的上下文
+
+`chat.SyncContext` 会把设计工作区写成会话目录下的 `context/design.md`：绑定状态、
+16 个参数的当前值与合法范围、内置/自定义模板列表、工具用法。模型不必先调
+`resume_style_get` 也能直接给方案。
+
+## 扩展方式（把聊天面板嵌到别的功能）
+
+前端：
+
+1. 用 `useChat()` 拿状态机（会话、流式事件、模型/推理强度、工具活动）。
+2. 用 `<ChatPanel variant="panel" scopeKey="..." designContext={...} />` 渲染面板；
+   `scopeKey` 决定会话记忆（localStorage），`beforeSend` 可以在每次发送前同步工作区。
+3. 监听对应事件（当前是 `chat:design`）把 Agent 的改动应用到本地状态。
+
+后端：
+
+1. 在 `agenttools.Bridge` 里加一类工作区（参考 `DesignBinding`）与对应工具；
+2. 在 `agentmcp.toolDefinitions()` 里补 `inputSchema`，
+   `Bridge.Call()` 里补分发；
+3. 在 `chat.Service.toolAllowList()` 已经覆盖的前提下无需再改白名单；
+4. 给前端加 Wails 绑定（`ChatAPI` 已有 `BindDesign` / `UnbindDesign` 的先例）。
+
+安全边界：工具通道只监听 `127.0.0.1`，用应用启动时随机生成的 Bearer token 鉴权；
+token 与端口写在 `~/.jobdesk/.pi/mcp.json` 的内置服务条目里（权限 0600），
+每次启动 pi 前重写。用户编辑 `mcp.json` 保存后，内置条目会被自动合并回来。

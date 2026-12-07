@@ -1,0 +1,651 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Events } from '@wailsio/runtime'
+
+import {
+  ContextSummary as fetchContextSummary,
+  DeleteSession,
+  History,
+  Models,
+  NewJobSession,
+  NewSession,
+  Send,
+  Sessions,
+  SetModel,
+  SetThinking,
+  Stop,
+  Thinking,
+} from '../../bindings/jobdesk/chatapi'
+import { Providers } from '../../bindings/jobdesk/dataservice'
+import type { ContextSummary, ModelOption, Session } from '../../bindings/jobdesk/internal/chat/models'
+import type { Provider } from '../../bindings/jobdesk/internal/store/models'
+import { activityFromStart } from './tools'
+import type { ChatMessage, PendingJobChat, ToolActivity } from './types'
+
+export interface UseChatOptions {
+  /** 嵌入场景的会话记忆键：同一个 scope 下次打开接着用同一个会话。 */
+  scopeKey?: string
+  /** 首次加载时是否自动选中最近一个会话（整页聊天用 true，嵌入面板用 false）。 */
+  autoSelect?: boolean
+  /** 每次发送前调用（嵌入设计页时用来把最新设计草稿同步给工具）。 */
+  beforeSend?: (sessionID: string) => void | Promise<void>
+  pendingJobChat?: PendingJobChat | null
+  onPendingJobChatConsumed?: (nonce: number) => void
+  /** 是否注册全局 ⌘N；多个面板同时挂载时只让主聊天页注册。 */
+  enableShortcut?: boolean
+}
+
+export interface UseChatResult {
+  sessions: Session[]
+  activeId: string | null
+  activeSession: Session | undefined
+  setActiveId: (id: string | null) => void
+  messages: ChatMessage[]
+  toolActivities: ToolActivity[]
+  draft: string
+  setDraft: (value: string) => void
+  streaming: boolean
+  error: string
+  setError: (value: string) => void
+  models: ModelOption[]
+  modelKey: string
+  providerLabel: string
+  levels: string[]
+  thinking: string
+  contextSummary: ContextSummary | null
+  copiedIdx: number | null
+  textareaRef: React.RefObject<HTMLTextAreaElement>
+  scrollRef: React.RefObject<HTMLDivElement>
+  atBottomRef: React.MutableRefObject<boolean>
+  bottomRef: React.RefObject<HTMLDivElement>
+  createSession: () => Promise<void>
+  removeSession: (id: string) => Promise<void>
+  sendText: (text: string) => Promise<void>
+  stop: () => Promise<void>
+  changeModel: (key: string) => Promise<void>
+  changeThinking: (level: string) => Promise<void>
+  copyReply: (index: number, text: string) => Promise<void>
+  reloadContext: () => void
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (part && typeof part === 'object' && 'text' in part ? String((part as { text: unknown }).text) : ''))
+      .join('')
+  }
+  return ''
+}
+
+function normalize(raw: unknown): ChatMessage[] {
+  const data = raw as { messages?: Array<Record<string, unknown>> } | null
+  const list = data?.messages ?? []
+  const out: ChatMessage[] = []
+  for (const message of list) {
+    if (message.role !== 'assistant' && message.role !== 'user') continue
+    const text = textOf(message.content)
+    if (text.trim()) out.push({ role: message.role as ChatMessage['role'], text })
+  }
+  return out
+}
+
+function modelsFromProviders(providers: Provider[]): {
+  options: ModelOption[]
+  defaultKey: string
+  providerLabel: string
+} {
+  const active = providers.find((item) => {
+    if (!item.baseUrl?.trim()) return false
+    if (item.defaultModel?.trim()) return true
+    return (item.models ?? []).some((m) => m.trim())
+  })
+  if (!active) return { options: [], defaultKey: '', providerLabel: '' }
+
+  const ids: string[] = []
+  const seen = new Set<string>()
+  const primary = active.defaultModel?.trim() || (active.models ?? []).find((m) => m.trim())?.trim() || ''
+  if (primary) {
+    seen.add(primary)
+    ids.push(primary)
+  }
+  for (const raw of active.models ?? []) {
+    const id = raw.trim()
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return {
+    options: ids.map((id) => ({ provider: 'jobdesk', id, name: id })),
+    defaultKey: primary ? `jobdesk/${primary}` : '',
+    providerLabel: active.name?.trim() || active.kind || '默认平台',
+  }
+}
+
+function buildJobChatPrompt(req: PendingJobChat): string {
+  const title = req.jobTitle.trim() || '当前岗位'
+  if (req.mode === 'interview') {
+    return [
+      `请先读取 context/current-job.md（目标岗位：${title}）和 context/resume.md（我的简历），接下来作为该岗位的面试官对我进行模拟面试。`,
+      '',
+      '规则：',
+      '1. 结合该岗位 JD 与我简历里的真实经历，由浅入深出题，覆盖项目深挖、核心能力与业务场景题。',
+      '2. 每次只提 1 道题，等我回答后先给出简明点评（亮点、不足与改进方向），再根据情况追问或进入下一题。',
+      '3. 请先简短开场，然后直接提出第 1 道面试题。',
+    ].join('\n')
+  }
+  return [
+    `请读取 context/current-job.md（目标岗位：${title}）和 context/resume.md（我的简历），帮我做一次完整的岗位分析：`,
+    '1. 拆解核心门槛与关键要求（硬性要求 vs 加分项）',
+    '2. 对照我的简历，梳理最直接的匹配点与可迁移亮点',
+    '3. 指出当前明显的缺口或潜在风险点',
+    '4. 给出具体的投递建议、简历微调重点和沟通切入点',
+  ].join('\n')
+}
+
+function scopeStorageKey(scope: string): string {
+  return `jobdesk:chat:session:${scope}`
+}
+
+function readStoredSession(scope?: string): string | null {
+  if (!scope) return null
+  try {
+    return localStorage.getItem(scopeStorageKey(scope))
+  } catch {
+    return null
+  }
+}
+
+function writeStoredSession(scope: string | undefined, id: string | null) {
+  if (!scope) return
+  try {
+    if (id) localStorage.setItem(scopeStorageKey(scope), id)
+    else localStorage.removeItem(scopeStorageKey(scope))
+  } catch {
+    // localStorage 不可用时不影响聊天
+  }
+}
+
+/**
+ * 聊天状态机：会话列表、历史、流式事件、模型/推理强度、工具活动。
+ * 页面与嵌入面板共用这一份逻辑，UI 由 ChatPanel / ChatTurns / Composer 组合。
+ */
+export function useChat(options: UseChatOptions = {}): UseChatResult {
+  const {
+    scopeKey,
+    autoSelect = true,
+    beforeSend,
+    pendingJobChat,
+    onPendingJobChatConsumed,
+    enableShortcut = true,
+  } = options
+
+  const [sessions, setSessions] = useState<Session[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [toolActivities, setToolActivities] = useState<ToolActivity[]>([])
+  const [draft, setDraft] = useState('')
+  const [streaming, setStreaming] = useState(false)
+  const [error, setError] = useState('')
+  const [models, setModels] = useState<ModelOption[]>([])
+  const [modelKey, setModelKey] = useState('')
+  const [providerLabel, setProviderLabel] = useState('')
+  const [levels, setLevels] = useState<string[]>([])
+  const [thinking, setThinking] = useState('')
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
+  const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null)
+
+  const bottomRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // 用户上滑看历史时不再强行拽回底部
+  const atBottomRef = useRef(true)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const activeIdRef = useRef<string | null>(null)
+  const pendingModelRef = useRef<string>('')
+  const skipNextHistoryRef = useRef<string | null>(null)
+  const handledJobChatNonceRef = useRef<number | null>(null)
+  const startingJobChatRef = useRef(false)
+  // 发送已开始（含新建会话的 window）就用它封住重入，state 要等 await 之后才置位
+  const sendingRef = useRef(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const beforeSendRef = useRef(beforeSend)
+  const scopedInitializedRef = useRef(false)
+  activeIdRef.current = activeId
+  beforeSendRef.current = beforeSend
+
+  const loadContextSummary = useCallback(async () => {
+    try {
+      const summary = await fetchContextSummary()
+      setContextSummary(summary ?? null)
+    } catch {
+      // ignore context summary errors
+    }
+  }, [])
+
+  const loadConversations = useCallback(async () => {
+    const list = (await Sessions()) ?? []
+    setSessions(list)
+    if (startingJobChatRef.current) return
+
+    setActiveId((current) => {
+      if (current) return current
+      if (!scopedInitializedRef.current) {
+        scopedInitializedRef.current = true
+        const stored = readStoredSession(scopeKey)
+        if (stored && list.some((item) => item.id === stored)) return stored
+      }
+      return autoSelect ? (list[0]?.id ?? null) : null
+    })
+  }, [autoSelect, scopeKey])
+
+  const loadHistory = useCallback(async (id: string) => {
+    setError('')
+    try {
+      const raw = await History(id)
+      if (activeIdRef.current !== id) return
+      setMessages(normalize(raw))
+    } catch (err) {
+      if (activeIdRef.current !== id) return
+      setMessages([])
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  const loadConfiguredProviders = useCallback(async () => {
+    try {
+      const list = (await Providers()) ?? []
+      const derived = modelsFromProviders(list)
+      setProviderLabel(derived.providerLabel)
+      if (derived.options.length > 0) {
+        setModels((prev) => (prev.length > 0 ? prev : derived.options))
+        setModelKey((prev) => prev || derived.defaultKey)
+      }
+    } catch {
+      // ignore provider preload failure
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadConfiguredProviders()
+    void loadContextSummary()
+    void loadConversations().catch(() => {})
+    const off = Events.On('chat:sessions', () => {
+      void loadConversations().catch(() => {})
+    })
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadContextSummary()
+    }, 10_000)
+    const onVisible = () => {
+      if (!document.hidden) void loadContextSummary()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      if (typeof off === 'function') off()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      clearTimeout(copyTimerRef.current)
+    }
+  }, [loadConfiguredProviders, loadContextSummary, loadConversations])
+
+  const loadModelState = useCallback(async (id: string) => {
+    const [modelsRes, thinkingRes] = await Promise.allSettled([Models(id), Thinking(id)])
+    if (activeIdRef.current !== id) return
+
+    if (modelsRes.status === 'fulfilled') {
+      const list = (modelsRes.value ?? []) as ModelOption[]
+      if (list.length > 0) {
+        setModels(list)
+        setModelKey((prev) => prev || `${list[0].provider}/${list[0].id}`)
+      }
+    }
+    if (thinkingRes.status === 'fulfilled') {
+      // SAFETY: ChatAPI.Thinking 返回 map{levels,current,model}（见 app/main.go），
+      // 各字段都是 string / []string；Go 侧改结构体时 TS 不会报错，所以在这里
+      // 显式断言、并在下游用 ?? 兼容缺字段。
+      const state = thinkingRes.value as unknown as { levels?: string[]; current?: string; model?: string }
+      setLevels(state.levels ?? [])
+      setThinking(state.current ?? '')
+      if (state.model) setModelKey(state.model)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeId && skipNextHistoryRef.current === activeId) {
+      skipNextHistoryRef.current = null
+      void loadModelState(activeId)
+      return
+    }
+    setStreaming(false)
+    setToolActivities([])
+    if (activeId) {
+      void loadHistory(activeId)
+      void loadModelState(activeId)
+      writeStoredSession(scopeKey, activeId)
+    } else {
+      setMessages([])
+    }
+  }, [activeId, loadHistory, loadModelState, scopeKey])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`
+  }, [draft])
+
+  const applyPendingModel = useCallback(async (sessionId: string) => {
+    const pending = pendingModelRef.current
+    if (!pending) return
+    pendingModelRef.current = ''
+    const [provider, ...rest] = pending.split('/')
+    const modelId = rest.join('/')
+    if (!modelId) return
+    try {
+      await SetModel(sessionId, provider ?? 'jobdesk', modelId)
+    } catch {
+      // ignore if session already uses it or fails
+    }
+  }, [])
+
+  const changeModel = async (value: string) => {
+    setModelKey(value)
+    if (!activeId) {
+      pendingModelRef.current = value
+      return
+    }
+    const [provider, ...rest] = value.split('/')
+    const modelId = rest.join('/')
+    try {
+      await SetModel(activeId, provider ?? '', modelId)
+      await loadModelState(activeId)
+    } catch (err) {
+      setError(`切换模型失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const changeThinking = async (level: string) => {
+    if (!activeId) return
+    setThinking(level)
+    try {
+      await SetThinking(activeId, level)
+    } catch (err) {
+      setError(`设置推理强度失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // 流结束的唯一入口：中断、进程退出、agent_settled 都走它，
+  // 同时清掉最后一条消息的 streaming 标记（否则气泡没有复制按钮、迟到 delta 还会继续写）
+  const finishStream = useCallback(() => {
+    setStreaming(false)
+    setMessages((current) => {
+      const last = current[current.length - 1]
+      if (!last?.streaming) return current
+      return [...current.slice(0, -1), { role: last.role, text: last.text }]
+    })
+    // 没有真正执行的工具（参数校验失败等）不会发 tool_execution_end，这里兜底收尾
+    setToolActivities((current) =>
+      current.map((item) => (item.status === 'running' ? { ...item, status: 'done' as const } : item)),
+    )
+  }, [])
+
+  // pi 的事件流：用 activeIdRef 实时匹配，避免新建/切换瞬间漏掉首个事件
+  useEffect(() => {
+    const off = Events.On('chat:event', (payload: any) => {
+      const event = payload?.data ?? payload
+      if (!event || event.conversationId !== activeIdRef.current) return
+
+      if (event.type === 'agent_start' || event.type === 'turn_start') {
+        setStreaming(true)
+        if (event.type === 'agent_start') setToolActivities([])
+      }
+      // agent_end 只关闭一次底层 run：自动重试、overflow recovery、steering、
+      // follow-up 之后还会继续出 delta（pi 文档 json.md）。真正的收尾只认
+      // agent_settled，否则一次自动重试会把一条回复拆成两个气泡
+      if (event.type === 'agent_settled') finishStream()
+      if (event.type === 'process_exit') {
+        finishStream()
+        setError('连接中断，请重新发送。')
+      }
+      if (event.type === 'tool_execution_start') {
+        const id = String(event.toolCallId ?? '')
+        const name = String(event.toolName ?? '')
+        if (!id || !name) return
+        setToolActivities((current) =>
+          current.some((item) => item.id === id)
+            ? current
+            : [...current, activityFromStart(id, name, event.args)],
+        )
+      }
+      if (event.type === 'tool_execution_end') {
+        const id = String(event.toolCallId ?? '')
+        if (!id) return
+        const failed = Boolean(event.isError)
+        setToolActivities((current) =>
+          current.map((item) =>
+            item.id === id ? { ...item, status: failed ? ('error' as const) : ('done' as const) } : item,
+          ),
+        )
+      }
+      if (event.type === 'message_update') {
+        const update = event.raw?.assistantMessageEvent
+        if (update?.type === 'text_delta' && typeof update.delta === 'string' && update.delta) {
+          setMessages((current) => {
+            const last = current[current.length - 1]
+            if (last?.role === 'assistant' && last.streaming) {
+              return [...current.slice(0, -1), { ...last, text: last.text + update.delta }]
+            }
+            return [...current, { role: 'assistant', text: update.delta, streaming: true }]
+          })
+        }
+      }
+      if (event.type === 'message_end') {
+        const message = event.raw?.message
+        const role = message?.role
+        if (role !== 'assistant' && role !== 'user') return
+        const text = textOf(message?.content)
+        if (!text.trim()) return
+
+        setMessages((current) => {
+          const last = current[current.length - 1]
+          if (role === 'user' && last?.role === 'user' && last.text.trim() === text.trim()) {
+            return current
+          }
+          if (role === 'assistant' && last?.role === 'assistant' && last.streaming) {
+            return [...current.slice(0, -1), { role: 'assistant', text }]
+          }
+          return [...current, { role, text }]
+        })
+      }
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [finishStream])
+
+  useEffect(() => {
+    if (!atBottomRef.current) return
+    // 瞬时跳到底：流式期间 messages 每秒变十几次，smooth 会被反复重启、位置持续抖动
+    const el = scrollRef.current
+    if (el) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    bottomRef.current?.scrollIntoView()
+  }, [messages, streaming, toolActivities])
+
+  const createSession = useCallback(async () => {
+    setError('')
+    try {
+      const conversation = await NewSession()
+      await applyPendingModel(conversation.id)
+      await loadConversations()
+      setActiveId(conversation.id)
+      setMessages([])
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    } catch (err) {
+      setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }, [applyPendingModel, loadConversations])
+
+  useEffect(() => {
+    if (!enableShortcut) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        void createSession()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [createSession, enableShortcut])
+
+  useEffect(() => {
+    if (!pendingJobChat) return
+    if (handledJobChatNonceRef.current === pendingJobChat.nonce) return
+    handledJobChatNonceRef.current = pendingJobChat.nonce
+    onPendingJobChatConsumed?.(pendingJobChat.nonce)
+
+    const prompt = buildJobChatPrompt(pendingJobChat)
+    const run = async () => {
+      startingJobChatRef.current = true
+      setError('')
+      setDraft('')
+      setMessages([{ role: 'user', text: prompt }])
+      setStreaming(true)
+      try {
+        const conversation = await NewJobSession(pendingJobChat.jobId)
+        activeIdRef.current = conversation.id
+        skipNextHistoryRef.current = conversation.id
+        setActiveId(conversation.id)
+        setSessions((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
+        await applyPendingModel(conversation.id)
+        await beforeSendRef.current?.(conversation.id)
+        await Send(conversation.id, prompt)
+        await loadConversations()
+        void loadContextSummary()
+      } catch (err) {
+        setStreaming(false)
+        setError(`发起岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        startingJobChatRef.current = false
+      }
+    }
+    void run()
+  }, [applyPendingModel, loadContextSummary, loadConversations, onPendingJobChatConsumed, pendingJobChat])
+
+  const removeSession = async (id: string) => {
+    setError('')
+    try {
+      await DeleteSession(id)
+      const list = (await Sessions()) ?? []
+      setSessions(list)
+      if (activeId === id) {
+        const next = list[0]?.id ?? null
+        setActiveId(next)
+        setMessages([])
+      }
+    } catch (err) {
+      setError(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const sendText = async (rawText: string) => {
+    const text = rawText.trim()
+    // streaming 是 state，NewSession() 之前还没置位；用 ref 立即封住重入，
+    // 否则连点 Enter 会建两个会话、并在两边各发一次
+    if (!text || streaming || sendingRef.current) return
+    sendingRef.current = true
+    setDraft('')
+    setError('')
+
+    let targetId = activeIdRef.current
+    if (!targetId) {
+      try {
+        const conversation = await NewSession()
+        targetId = conversation.id
+        activeIdRef.current = targetId
+        skipNextHistoryRef.current = targetId
+        setActiveId(targetId)
+        setSessions((prev) => [conversation, ...prev.filter((item) => item.id !== conversation.id)])
+        await applyPendingModel(targetId)
+      } catch (err) {
+        sendingRef.current = false
+        setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+    }
+
+    setToolActivities([])
+    setMessages((current) => [...current, { role: 'user', text }])
+    setStreaming(true)
+    try {
+      // 先同步工作区（设计草稿等），再发消息：Agent 第一轮工具调用就能看到最新状态
+      await beforeSendRef.current?.(targetId)
+      await Send(targetId, text)
+      await loadConversations()
+    } catch (err) {
+      setStreaming(false)
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      // 发送请求已返回；后续回复走事件流，因此这里就允许下一次发送
+      sendingRef.current = false
+    }
+  }
+
+  const stop = async () => {
+    if (!activeId) return
+    try {
+      await Stop(activeId)
+      finishStream()
+    } catch (err) {
+      // pi 子进程已退出时 Stop 会报错；这时同样要结束流式态，
+      // 否则界面永久卡在「正在思考」，发送按钮不出现
+      finishStream()
+      setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const copyReply = async (idx: number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedIdx(idx)
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopiedIdx((prev) => (prev === idx ? null : prev)), 1500)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return {
+    sessions,
+    activeId,
+    activeSession: sessions.find((item) => item.id === activeId),
+    setActiveId,
+    messages,
+    toolActivities,
+    draft,
+    setDraft,
+    streaming,
+    error,
+    setError,
+    models,
+    modelKey,
+    providerLabel,
+    levels,
+    thinking,
+    contextSummary,
+    copiedIdx,
+    textareaRef,
+    scrollRef,
+    atBottomRef,
+    bottomRef,
+    createSession,
+    removeSession,
+    sendText,
+    stop,
+    changeModel,
+    changeThinking,
+    copyReply,
+    reloadContext: loadContextSummary,
+  }
+}

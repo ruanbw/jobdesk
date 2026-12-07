@@ -137,7 +137,7 @@ export default function Agent() {
 
       <SettingGroup
         title="MCP 服务配置（mcp.json）"
-        description="服务名仅允许字母、数字、下划线和连字符。"
+        description="服务名仅允许字母、数字、下划线和连字符。内置的 jobdesk 服务由应用自动维护（本二进制 --agent-mcp），提供简历模板设计工具；保存后会自动合并回来。"
       >
         <div className="flex flex-col gap-3 p-4">
           <TextArea

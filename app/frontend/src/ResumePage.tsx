@@ -33,6 +33,7 @@ import ResumeEditor from './resume/ResumeEditor'
 import SectionBody from './resume/SectionBody'
 import TemplateGallery, { type TemplateCardData } from './resume/TemplateGallery'
 import DesignPanel from './resume/DesignPanel'
+import ChatPanel from './chat/ChatPanel'
 import PaperPreview from './resume/paper'
 import { SAMPLE_DOC } from './resume/sample'
 import { DEFAULT_STYLE, resolveStyle, type TemplateStyle } from './resume/style'
@@ -57,6 +58,7 @@ import {
   IconFolderOpen,
   IconPlus,
   IconResume,
+  IconSparkles,
   IconSwap,
   IconTrash,
   IconUpload,
@@ -65,6 +67,17 @@ import {
 
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024 // 10MB
 const ACCEPT_EXTS = ['.pdf', '.md', '.markdown', '.txt']
+
+// 模板设计页的聊天面板开关：按窗口宽度不一定好看，所以记住用户上次的选择。
+const DESIGN_CHAT_STORAGE_KEY = 'jobdesk:resume:design-chat'
+
+function readDesignChatOpen(): boolean {
+  try {
+    return localStorage.getItem(DESIGN_CHAT_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 interface ResumePageProps {
   activeResume: ResumeModel | null
@@ -360,6 +373,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [onlyChanges, setOnlyChanges] = useState(false)
   const [detailView, setDetailView] = useState<'paper' | 'outline'>('paper')
   const [pendingApply, setPendingApply] = useState<TemplateCardData | null>(null)
+  const [designChatOpen, setDesignChatOpen] = useState(readDesignChatOpen)
 
   const [dragging, setDragging] = useState(false)
   const dragDepthRef = useRef(0)
@@ -487,6 +501,45 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const currentTemplateTitle =
     cardTemplates.find((tpl) => tpl.id === currentTemplateId)?.title ?? '自定义样式'
   const designStyle = designDraft ?? currentStyle
+
+  // 设计工作区绑定：把当前草稿同步给聊天面板里的 Agent 工具。
+  const designContext = useMemo(() => {
+    if (mode !== 'templates' || templatesView !== 'design') return null
+    return {
+      resumeId: current?.id ?? null,
+      resumeName: current ? resumeDisplayTitle(current) : '',
+      templateId: currentTemplateId,
+      templateTitle: currentTemplateTitle,
+      style: designStyle,
+      dirty: designDraft !== null,
+    }
+  }, [mode, templatesView, current, currentTemplateId, currentTemplateTitle, designStyle, designDraft])
+
+  const applyAgentStyle = useCallback((style: unknown) => {
+    setDesignDraft(resolveStyle(style as Partial<TemplateStyle>))
+  }, [])
+
+  const handleAgentSaved = useCallback(() => {
+    setDesignDraft(null)
+    void refreshList(current?.id ?? null)
+    showNotice('ok', '助手已保存设计')
+  }, [current?.id, refreshList, showNotice])
+
+  const handleAgentTemplates = useCallback(() => {
+    void refreshTemplates()
+  }, [refreshTemplates])
+
+  const toggleDesignChat = useCallback(() => {
+    setDesignChatOpen((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(DESIGN_CHAT_STORAGE_KEY, next ? '1' : '0')
+      } catch {
+        // localStorage 不可用不影响使用
+      }
+      return next
+    })
+  }, [])
 
   const startBlankResume = () => {
     if (editorDirty) {
@@ -1355,7 +1408,14 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
         <div className="min-h-0 flex-1 overflow-y-auto">
           {mode === 'templates' ? (
             templatesView === 'design' ? (
-              <div className="grid min-h-0 gap-5 px-5 py-4 min-[1180px]:grid-cols-[minmax(340px,380px)_minmax(0,1fr)]">
+              <div
+                className={cn(
+                  'grid min-h-0 gap-5 px-5 py-4 min-[1180px]:grid-cols-[minmax(340px,380px)_minmax(0,1fr)]',
+                  // 宽窗口把聊天面板作为第三列常驻；窄窗口放到预览下方（占满整行、固定高度）
+                  designChatOpen &&
+                    'min-[1360px]:grid-cols-[minmax(320px,360px)_minmax(0,1fr)_minmax(320px,360px)]',
+                )}
+              >
                 {/* 参数面板固定宽度、自己滚动；预览占满剩余宽度 */}
                 <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
                   <DesignPanel
@@ -1373,15 +1433,41 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                   </Button>
                 </div>
                 <aside aria-label="设计预览" className="flex min-h-0 flex-col gap-2">
-                  <div className="flex items-center gap-2 text-[12px] text-muted">
-                    实时预览 · {currentTemplateTitle}
-                    {current ? '' : ' · 示例内容'}
-                    {designDraft !== null ? ' · 未保存' : ''}
+                  <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+                    <span className="truncate">
+                      实时预览 · {currentTemplateTitle}
+                      {current ? '' : ' · 示例内容'}
+                      {designDraft !== null ? ' · 未保存' : ''}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant={designChatOpen ? 'primary' : 'subtle'}
+                      onClick={toggleDesignChat}
+                      aria-pressed={designChatOpen}
+                      title="让助手在聊天里直接调整模板样式"
+                    >
+                      <IconSparkles size={13} />
+                      {designChatOpen ? '收起 AI 助手' : 'AI 助手'}
+                    </Button>
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto rounded-[10px] bg-surface2/40 p-2">
                     <PaperPreview doc={current ? docFromResume(current) : SAMPLE_DOC} style={designStyle} zoom="fit" />
                   </div>
                 </aside>
+
+                {designChatOpen && (
+                  <div className="col-span-full h-[min(56vh,520px)] min-h-[360px] min-[1360px]:col-span-1 min-[1360px]:h-auto min-[1360px]:min-h-0">
+                    <ChatPanel
+                      variant="panel"
+                      scopeKey="design"
+                      designContext={designContext}
+                      onDesignStyle={applyAgentStyle}
+                      onDesignSaved={handleAgentSaved}
+                      onDesignTemplates={handleAgentTemplates}
+                      onClose={toggleDesignChat}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-col gap-3 px-6 py-5">

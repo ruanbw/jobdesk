@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Events } from '@wailsio/runtime'
 
 import {
-  ContextSummary as fetchContextSummary,
   DeleteSession,
   History,
   Models,
@@ -16,7 +15,7 @@ import {
   Thinking,
 } from '../../bindings/jobdesk/chatapi'
 import { Providers } from '../../bindings/jobdesk/dataservice'
-import type { ContextSummary, ModelOption, Session } from '../../bindings/jobdesk/internal/chat/models'
+import type { ModelOption, Session } from '../../bindings/jobdesk/internal/chat/models'
 import type { Provider } from '../../bindings/jobdesk/internal/store/models'
 import { activityFromStart } from './tools'
 import type { ChatMessage, PendingJobChat, ToolActivity } from './types'
@@ -51,7 +50,6 @@ export interface UseChatResult {
   providerLabel: string
   levels: string[]
   thinking: string
-  contextSummary: ContextSummary | null
   copiedIdx: number | null
   textareaRef: React.RefObject<HTMLTextAreaElement>
   scrollRef: React.RefObject<HTMLDivElement>
@@ -64,7 +62,6 @@ export interface UseChatResult {
   changeModel: (key: string) => Promise<void>
   changeThinking: (level: string) => Promise<void>
   copyReply: (index: number, text: string) => Promise<void>
-  reloadContext: () => void
 }
 
 function textOf(content: unknown): string {
@@ -193,7 +190,6 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const [levels, setLevels] = useState<string[]>([])
   const [thinking, setThinking] = useState('')
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
-  const [contextSummary, setContextSummary] = useState<ContextSummary | null>(null)
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -212,15 +208,6 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const scopedInitializedRef = useRef(false)
   activeIdRef.current = activeId
   beforeSendRef.current = beforeSend
-
-  const loadContextSummary = useCallback(async () => {
-    try {
-      const summary = await fetchContextSummary()
-      setContextSummary(summary ?? null)
-    } catch {
-      // ignore context summary errors
-    }
-  }, [])
 
   const loadConversations = useCallback(async () => {
     const list = (await Sessions()) ?? []
@@ -267,25 +254,15 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
 
   useEffect(() => {
     void loadConfiguredProviders()
-    void loadContextSummary()
     void loadConversations().catch(() => {})
     const off = Events.On('chat:sessions', () => {
       void loadConversations().catch(() => {})
     })
-    const timer = setInterval(() => {
-      if (!document.hidden) void loadContextSummary()
-    }, 10_000)
-    const onVisible = () => {
-      if (!document.hidden) void loadContextSummary()
-    }
-    document.addEventListener('visibilitychange', onVisible)
     return () => {
       if (typeof off === 'function') off()
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
       clearTimeout(copyTimerRef.current)
     }
-  }, [loadConfiguredProviders, loadContextSummary, loadConversations])
+  }, [loadConfiguredProviders, loadConversations])
 
   const loadModelState = useCallback(async (id: string) => {
     const [modelsRes, thinkingRes] = await Promise.allSettled([Models(id), Thinking(id)])
@@ -522,7 +499,6 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         await beforeSendRef.current?.(conversation.id)
         await Send(conversation.id, prompt)
         await loadConversations()
-        void loadContextSummary()
       } catch (err) {
         setStreaming(false)
         setError(`发起岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
@@ -531,7 +507,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       }
     }
     void run()
-  }, [applyPendingModel, loadContextSummary, loadConversations, onPendingJobChatConsumed, pendingJobChat])
+  }, [applyPendingModel, loadConversations, onPendingJobChatConsumed, pendingJobChat])
 
   const removeSession = async (id: string) => {
     setError('')
@@ -633,7 +609,6 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     providerLabel,
     levels,
     thinking,
-    contextSummary,
     copiedIdx,
     textareaRef,
     scrollRef,
@@ -646,6 +621,5 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     changeModel,
     changeThinking,
     copyReply,
-    reloadContext: loadContextSummary,
   }
 }

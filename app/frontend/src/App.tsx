@@ -139,7 +139,6 @@ export default function App() {
           <div className={cn('min-h-0 flex-1', tab === 'chat' ? 'flex' : 'hidden')}>
             <Chat
               onOpenModelSettings={openModelSettings}
-              onOpenResume={() => setTab('resume')}
               pendingJobChat={pendingJobChat}
               onPendingJobChatConsumed={handlePendingJobChatConsumed}
             />

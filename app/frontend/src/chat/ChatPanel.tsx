@@ -33,59 +33,12 @@ export interface ChatPanelProps {
   onDesignSaved?: () => void
   onDesignTemplates?: () => void
   onOpenModelSettings?: () => void
-  onOpenResume?: () => void
   pendingJobChat?: PendingJobChat | null
   onPendingJobChatConsumed?: (nonce: number) => void
   onClose?: () => void
   className?: string
   /** 整页模式左侧的会话列表（拿到同一个 controller，与消息区共享状态） */
   sidebar?: (chat: UseChatResult) => ReactNode
-}
-
-function ContextSummaryChip({
-  hasResume,
-  resumeName,
-  jobCount,
-  onOpenResume,
-}: {
-  hasResume: boolean
-  resumeName?: string
-  jobCount: number
-  onOpenResume?: () => void
-}) {
-  return (
-    <div className="mb-2 flex w-full items-center justify-between gap-2 px-1">
-      <div
-        title="简历与最近浏览的岗位会作为上下文提供给助手"
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[12px] text-muted"
-      >
-        <span
-          aria-hidden="true"
-          className={cn('h-1.5 w-1.5 shrink-0 rounded-full', hasResume ? 'bg-success' : 'bg-muted/60')}
-        />
-        {hasResume ? (
-          <span className="truncate">
-            已挂载：{resumeName ? `我的简历（${resumeName}）` : '我的简历'}
-            {' · '}
-            {jobCount > 0 ? `${jobCount} 个岗位` : '暂无岗位'}
-          </span>
-        ) : (
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <span className="truncate">未同步简历{jobCount > 0 ? ` · 已挂载 ${jobCount} 个岗位` : ''}</span>
-            {onOpenResume && (
-              <button
-                type="button"
-                onClick={onOpenResume}
-                className="shrink-0 font-medium text-accent transition-colors hover:underline"
-              >
-                去同步
-              </button>
-            )}
-          </span>
-        )}
-      </div>
-    </div>
-  )
 }
 
 /**
@@ -103,7 +56,6 @@ export default function ChatPanel({
   onDesignSaved,
   onDesignTemplates,
   onOpenModelSettings,
-  onOpenResume,
   pendingJobChat,
   onPendingJobChatConsumed,
   onClose,
@@ -249,16 +201,6 @@ export default function ChatPanel({
       </div>
     ) : null
 
-  const pageContext =
-    !compact && chat.contextSummary ? (
-      <ContextSummaryChip
-        hasResume={chat.contextSummary.hasResume}
-        resumeName={chat.contextSummary.resumeName}
-        jobCount={chat.contextSummary.jobCount}
-        onOpenResume={onOpenResume}
-      />
-    ) : null
-
   return (
     <>
       {sidebar?.(chat)}
@@ -351,7 +293,7 @@ export default function ChatPanel({
             ? '描述想要的风格，例如：强调色换成蓝色，标题用细线…'
             : '输入问题，例如帮我分析这个岗位的核心要求…'
         }
-        context={compact ? designChip : pageContext}
+        context={designChip}
       />
     </section>
     </>

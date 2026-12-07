@@ -6,7 +6,6 @@ export type { PendingJobChat }
 
 interface ChatProps {
   onOpenModelSettings?: () => void
-  onOpenResume?: () => void
   pendingJobChat?: PendingJobChat | null
   onPendingJobChatConsumed?: (nonce: number) => void
 }
@@ -17,7 +16,6 @@ interface ChatProps {
  */
 export default function Chat({
   onOpenModelSettings,
-  onOpenResume,
   pendingJobChat,
   onPendingJobChatConsumed,
 }: ChatProps) {
@@ -26,7 +24,6 @@ export default function Chat({
       <ChatPanel
         variant="page"
         onOpenModelSettings={onOpenModelSettings}
-        onOpenResume={onOpenResume}
         pendingJobChat={pendingJobChat}
         onPendingJobChatConsumed={onPendingJobChatConsumed}
         sidebar={(chat) => (

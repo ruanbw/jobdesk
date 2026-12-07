@@ -266,6 +266,7 @@ export default function ChatPanel({
         messages={chat.messages}
         toolActivities={chat.toolActivities}
         streaming={chat.streaming}
+        retry={chat.retry}
         copiedIdx={chat.copiedIdx}
         onCopy={(index, text) => void chat.copyReply(index, text)}
         empty={emptyState}

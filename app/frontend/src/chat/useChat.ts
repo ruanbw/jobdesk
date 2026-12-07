@@ -20,7 +20,7 @@ import { Providers } from '../../bindings/jobdesk/dataservice'
 import type { ModelOption, Session } from '../../bindings/jobdesk/internal/chat/models'
 import type { Provider } from '../../bindings/jobdesk/internal/store/models'
 import { activityFromStart } from './tools'
-import type { Attachment, ChatImage, ChatMessage, JobRef, PendingJobChat, PendingJobMention, SlashCommand, ToolActivity } from './types'
+import type { Attachment, ChatImage, ChatMessage, JobRef, PendingJobChat, PendingJobMention, RetryState, SlashCommand, ToolActivity } from './types'
 
 export interface UseChatOptions {
   /** 嵌入场景的会话记忆键：同一个 scope 下次打开接着用同一个会话。 */
@@ -45,6 +45,8 @@ export interface UseChatResult {
   setActiveId: (id: string | null) => void
   messages: ChatMessage[]
   toolActivities: ToolActivity[]
+  /** 非空表示模型请求失败、pi 正在自动重试 */
+  retry: RetryState | null
   draft: string
   setDraft: (value: string) => void
   streaming: boolean
@@ -99,13 +101,32 @@ function imagesOf(content: unknown): ChatImage[] {
   return images
 }
 
+/**
+ * SendWithAttachments（见 app/internal/chat/service.go）会往用户消息末尾拼一段内部说明，
+ * pi 把整条提示词原样存成用户消息，回放历史时这段说明不该出现在气泡里。
+ */
+const INJECTED_NOTE_MARKERS = ['\n\n[附件说明]\n', '\n\n[引用岗位]\n']
+
+function stripInjectedNotes(text: string): string {
+  let out = text
+  for (const marker of INJECTED_NOTE_MARKERS) {
+    const index = out.indexOf(marker)
+    if (index >= 0) out = out.slice(0, index)
+  }
+  return out.trim()
+}
+
 function normalize(raw: unknown): ChatMessage[] {
   const data = raw as { messages?: Array<Record<string, unknown>> } | null
   const list = data?.messages ?? []
   const out: ChatMessage[] = []
   for (const message of list) {
     if (message.role !== 'assistant' && message.role !== 'user') continue
-    const text = textOf(message.content)
+    // 失败的那次尝试（stopReason=error）通常会被自动重试后重新生成，正文只是半截废稿，
+    // 历史里留着它会让会话多出一条比真实回答短的助手气泡
+    if (message.role === 'assistant' && message.stopReason === 'error') continue
+    const body = textOf(message.content)
+    const text = message.role === 'user' ? stripInjectedNotes(body) : body
     const images = message.role === 'user' ? imagesOf(message.content) : []
     if (!text.trim() && images.length === 0) continue
     const entry: ChatMessage = { role: message.role as ChatMessage['role'], text }
@@ -228,6 +249,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const [toolActivities, setToolActivities] = useState<ToolActivity[]>([])
   const [draft, setDraft] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [retry, setRetry] = useState<RetryState | null>(null)
   const [error, setError] = useState('')
   const [models, setModels] = useState<ModelOption[]>([])
   const [modelKey, setModelKey] = useState('')
@@ -253,6 +275,12 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   // 「@ 提问」新建的会话要保留刚放进去的引用，切换其它会话时清掉
   const keepMentionsRef = useRef<string | null>(null)
   const startingJobChatRef = useRef(false)
+  // 每个会话「正在输出、但还没写进 pi 历史」的那条助手消息正文。
+  // pi 只在 message_end 才把消息落库，切走再切回来时历史里没有这段，
+  // 没有缓冲就只剩切换之后收到的增量。
+  const streamTextRef = useRef<Map<string, string>>(new Map())
+  // 已经 agent_start、还没 settled 的会话：切回这类会话要保持流式态（哪怕还没出首个 delta）
+  const runningRef = useRef<Set<string>>(new Set())
   // 发送已开始（含新建会话的 window）就用它封住重入，state 要等 await 之后才置位
   const sendingRef = useRef(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -282,7 +310,11 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     try {
       const raw = await History(id)
       if (activeIdRef.current !== id) return
-      setMessages(normalize(raw))
+      const list = normalize(raw)
+      // 正在输出的那条消息还不在历史里：用实时缓冲把尾巴接回去
+      const live = streamTextRef.current.get(id)
+      if (live && live.trim()) list.push({ role: 'assistant', text: live, streaming: true })
+      setMessages(list)
     } catch (err) {
       if (activeIdRef.current !== id) return
       setMessages([])
@@ -350,7 +382,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       void loadModelState(activeId)
       return
     }
-    setStreaming(false)
+    setRetry(null)
+    // 仍在输出的会话保持流式态；历史里的缺口由 loadHistory 用实时缓冲接上
+    setStreaming(activeId ? runningRef.current.has(activeId) : false)
     setToolActivities([])
     if (activeId) {
       void loadHistory(activeId)
@@ -439,11 +473,15 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   // 流结束的唯一入口：中断、进程退出、agent_settled 都走它，
   // 同时清掉最后一条消息的 streaming 标记（否则气泡没有复制按钮、迟到 delta 还会继续写）
   const finishStream = useCallback(() => {
+    streamTextRef.current.delete(activeIdRef.current ?? '')
+    runningRef.current.delete(activeIdRef.current ?? '')
     setStreaming(false)
+    setRetry(null)
     setMessages((current) => {
       const last = current[current.length - 1]
       if (!last?.streaming) return current
-      return [...current.slice(0, -1), { role: last.role, text: last.text }]
+      // 只摘掉流式标记：气泡上的图片与 @引用 要留着（中断时最后一条就是用户自己的消息）
+      return [...current.slice(0, -1), { ...last, streaming: false }]
     })
     // 没有真正执行的工具（参数校验失败等）不会发 tool_execution_end，这里兜底收尾
     setToolActivities((current) =>
@@ -451,19 +489,63 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     )
   }, [])
 
-  // pi 的事件流：用 activeIdRef 实时匹配，避免新建/切换瞬间漏掉首个事件
+  // pi 的事件流。记账（实时正文缓冲）对所有会话都做，渲染只做当前会话：
+  // 切走的会话仍在输出，切回来要能接上；否则只剩切换之后收到的增量。
   useEffect(() => {
     const off = Events.On('chat:event', (payload: any) => {
       const event = payload?.data ?? payload
-      if (!event || event.conversationId !== activeIdRef.current) return
+      if (!event) return
+      const conversationId = String(event.conversationId ?? '')
+      if (!conversationId) return
 
+      // —— 对所有会话都要记的账 ——
+      if (event.type === 'agent_start' || event.type === 'turn_start') runningRef.current.add(conversationId)
+      if (event.type === 'message_update') {
+        const update = event.raw?.assistantMessageEvent
+        if (update?.type === 'text_delta' && typeof update.delta === 'string' && update.delta) {
+          streamTextRef.current.set(conversationId, (streamTextRef.current.get(conversationId) ?? '') + update.delta)
+        }
+      }
+      if (
+        event.type === 'agent_start' ||
+        event.type === 'message_end' ||
+        event.type === 'agent_settled' ||
+        event.type === 'process_exit'
+      ) {
+        // 新的一轮开始、消息落库、或这一轮结束：缓冲里的正文都不再需要
+        streamTextRef.current.delete(conversationId)
+      }
+      if (event.type === 'agent_settled' || event.type === 'process_exit') runningRef.current.delete(conversationId)
+
+      if (conversationId !== activeIdRef.current) return
+
+      // —— 以下只影响当前会话的渲染 ——
       if (event.type === 'agent_start' || event.type === 'turn_start') {
         setStreaming(true)
-        if (event.type === 'agent_start') setToolActivities([])
+        if (event.type === 'agent_start') {
+          setToolActivities([])
+          setRetry(null)
+        }
       }
       // agent_end 只关闭一次底层 run：自动重试、overflow recovery、steering、
       // follow-up 之后还会继续出 delta（pi 文档 json.md）。真正的收尾只认
       // agent_settled，否则一次自动重试会把一条回复拆成两个气泡
+      if (event.type === 'agent_end' && event.raw?.willRetry === false) {
+        // 重试耗尽：最后一次尝试是失败的，界面必须说一句话，否则屏幕上什么都不变
+        const messages = Array.isArray(event.raw?.messages) ? event.raw.messages : []
+        const last = messages[messages.length - 1]
+        if (last?.role === 'assistant' && last.stopReason === 'error') {
+          const detail = typeof last.errorMessage === 'string' ? last.errorMessage.trim() : ''
+          setError(detail ? `模型请求失败：${detail}` : '模型请求失败，请稍后重试。')
+        }
+      }
+      if (event.type === 'auto_retry_start') {
+        setRetry({
+          attempt: Number(event.attempt ?? 1),
+          maxAttempts: Number(event.maxAttempts ?? 1),
+        })
+      }
+      if (event.type === 'auto_retry_end') setRetry(null)
       if (event.type === 'agent_settled') finishStream()
       if (event.type === 'process_exit') {
         finishStream()
@@ -492,31 +574,40 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       if (event.type === 'message_update') {
         const update = event.raw?.assistantMessageEvent
         if (update?.type === 'text_delta' && typeof update.delta === 'string' && update.delta) {
+          // 用记账后的全文，切回来时接着写同一条气泡（缓冲里是这条消息的完整正文）
+          const text = streamTextRef.current.get(conversationId) ?? ''
           setMessages((current) => {
             const last = current[current.length - 1]
             if (last?.role === 'assistant' && last.streaming) {
-              return [...current.slice(0, -1), { ...last, text: last.text + update.delta }]
+              return [...current.slice(0, -1), { ...last, text }]
             }
-            return [...current, { role: 'assistant', text: update.delta, streaming: true }]
+            return [...current, { role: 'assistant', text, streaming: true }]
           })
         }
       }
       if (event.type === 'message_end') {
         const message = event.raw?.message
         const role = message?.role
-        if (role !== 'assistant' && role !== 'user') return
-        const text = textOf(message?.content)
-        if (!text.trim()) return
+        // 用户消息的回音一律不看：本地气泡在发送时就插进列表了，而 pi 记的是拼接了
+        // [附件说明] / [引用岗位] 的原文（见 service.go SendWithAttachments），
+        // 拿文本比对既比不平，也会把那段内部说明露出来
+        if (role !== 'assistant') return
 
+        const text = textOf(message?.content)
+        const failed = message?.stopReason === 'error'
         setMessages((current) => {
           const last = current[current.length - 1]
-          if (role === 'user' && last?.role === 'user' && last.text.trim() === text.trim()) {
-            return current
+          const streamingBubble = last?.role === 'assistant' && last.streaming
+          if (failed) {
+            // 失败尝试的正文是废稿：重试会从头再答一遍，留着就成了半截回答
+            return streamingBubble ? current.slice(0, -1) : current
           }
-          if (role === 'assistant' && last?.role === 'assistant' && last.streaming) {
-            return [...current.slice(0, -1), { role: 'assistant', text }]
+          if (!text.trim()) {
+            // 只有工具调用、没有文字的消息：把上一条气泡收尾，不新增空气泡
+            return streamingBubble ? [...current.slice(0, -1), { ...last, streaming: false }] : current
           }
-          return [...current, { role, text }]
+          if (streamingBubble) return [...current.slice(0, -1), { role: 'assistant', text }]
+          return [...current, { role: 'assistant', text }]
         })
       }
     })
@@ -778,6 +869,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     setActiveId,
     messages,
     toolActivities,
+    retry,
     draft,
     setDraft,
     streaming,

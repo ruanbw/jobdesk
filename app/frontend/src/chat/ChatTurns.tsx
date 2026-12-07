@@ -3,12 +3,13 @@ import type { ReactNode, RefObject } from 'react'
 import Markdown from '../ui/Markdown'
 import { cn } from '../ui'
 import { IconAlert, IconCheck, IconCopy, IconSparkles } from '../ui/icons'
-import type { ChatMessage, ToolActivity } from './types'
+import type { ChatMessage, RetryState, ToolActivity } from './types'
 
 interface ChatTurnsProps {
   messages: ChatMessage[]
   toolActivities: ToolActivity[]
   streaming: boolean
+  retry?: RetryState | null
   copiedIdx: number | null
   onCopy: (index: number, text: string) => void
   empty?: ReactNode
@@ -52,6 +53,7 @@ export default function ChatTurns({
   messages,
   toolActivities,
   streaming,
+  retry,
   copiedIdx,
   onCopy,
   empty,
@@ -158,7 +160,7 @@ export default function ChatTurns({
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent [animation-delay:150ms]" />
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent [animation-delay:300ms]" />
             </span>
-            <span>正在思考与整理回复…</span>
+            <span>{retry ? `请求失败，正在重试（${retry.attempt}/${retry.maxAttempts}）…` : '正在思考与整理回复…'}</span>
           </div>
         )}
         <div ref={bottomRef} />

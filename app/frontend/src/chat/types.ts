@@ -61,6 +61,12 @@ export interface SlashCommand {
   group?: string
 }
 
+/** 模型请求失败后的自动重试状态（来自 pi 的 auto_retry_start / auto_retry_end 事件）。 */
+export interface RetryState {
+  attempt: number
+  maxAttempts: number
+}
+
 export interface ToolActivity {
   id: string
   name: string

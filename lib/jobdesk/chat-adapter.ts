@@ -77,16 +77,18 @@ const BOSS: ChatAdapter = {
   },
 };
 
+// 猎聘的聊天窗是 Ant Design 弹层（.ant-im-modal / .im-ui-chat-container），
+// 输入区与发送按钮都在 im- 前缀的 class 下。
 const LIEPIN: ChatAdapter = {
   editorSelector: '[contenteditable="true"], textarea, .im-editor [contenteditable]',
   containerSelector:
-    '[class*="chat"], [class*="im-"], [class*="dialog"], [class*="conversation"], [class*="message-box"]',
+    '.ant-im-modal, [class*="im-ui-chat"], [class*="im-chat"], [class*="im-"], [class*="chat"], [class*="dialog"]',
   sendButtonSelectors: [
     '[class*="im-send"]',
     '[class*="send-btn"]',
     '[class*="sendBtn"]',
-    'button[class*="send"]',
     '[class*="btn-send"]',
+    'button[class*="send"]',
   ],
   chatListSelectors: [
     '.im-message-list',
@@ -128,51 +130,52 @@ const LIEPIN: ChatAdapter = {
   },
 };
 
+// 智联的消息中心不在主站，而在 i.zhaopin.com/im/；选择器取自线上 IM 页实测：
+// 输入框 textarea.im-sender__input、发送按钮 button.im-sender__send-btn、
+// 时间线 .im-main-panel__timeline、对方气泡 .im-message__bubble（我方带 --me）。
 const ZHILIAN: ChatAdapter = {
-  editorSelector: '[contenteditable="true"], textarea, [class*="editor"] [contenteditable]',
+  editorSelector: 'textarea.im-sender__input, [contenteditable="true"], textarea',
   containerSelector:
-    '[class*="chat"], [class*="im-"], [class*="dialog"], [class*="conversation"], [class*="msg-container"]',
+    '[class*="im-main-panel"], [class*="im-chat"], [class*="im-"], [class*="chat"], [class*="dialog"]',
   sendButtonSelectors: [
+    'button.im-sender__send-btn',
+    'button.im-sender__send',
     '[class*="send-btn"]',
-    '[class*="sendBtn"]',
     '[class*="btn-send"]',
     'button[class*="send"]',
-    '[class*="sendBtn"]',
   ],
   chatListSelectors: [
-    '.message-list',
-    '.chat-list',
-    '.dialog-list',
+    '.im-main-panel__timeline',
+    '[class*="im-main-panel__timeline"]',
     '[class*="message-list"]',
+    '[class*="im-message"]',
     '[class*="chat-list"]',
     '[class*="msg-list"]',
-    '[class*="chat-message"]',
-    '[class*="dialog-list"]',
   ],
   messageItemSelectors: [
+    '.im-message__bubble',
+    '[class*="im-message__bubble"]',
     '[class*="message-item"]',
     '[class*="msg-item"]',
     '[class*="chat-item"]',
-    '[class*="dialog-item"]',
-    'li[class*="item"]',
   ],
   sidebarListRe: /friend-list|user-list|contact-list|session-list|conversation-list|chat-user|geek-list|dialog-list/i,
   systemClassRe:
     /(?:^|[-_\s])(item-system|system|msg-time|message-time|time-tip|chat-time|history-tip|divider|notice|recall|tip)(?:$|[-_\s])/i,
   selfClassRe:
-    /(?:^|[-_\s])(item-myself|myself|is-self|msg-self|msg-me|self-msg|chat-myself|mine|sender-me|msg-right|message-right|right)(?:$|[-_\s])/i,
+    /im-message__bubble--me|(?:^|[-_\s])(item-myself|myself|is-self|msg-self|msg-me|self-msg|chat-myself|mine|sender-me|msg-right|message-right)(?:$|[-_\s])/i,
   hrClassRe:
-    /(?:^|[-_\s])(item-friend|friend|item-other|other|msg-other|msg-left|receive|message-left|left)(?:$|[-_\s])/i,
+    /(?:^|[-_\s])(item-friend|friend|item-other|other|msg-other|msg-left|receive|message-left)(?:$|[-_\s])/i,
   jobHeader: {
     container: [
+      '[class*="im-chat-header"]',
+      '[class*="im-main-panel__header"]',
       '[class*="job-info"]',
       '[class*="position"]',
       '[class*="chat-header"]',
-      '[class*="chat-top"]',
-      '[class*="header"]',
     ],
     linkSelector: 'a[href*="/jobdetail/"], a[href*=".htm"]',
-    title: ['.job-title', '[class*="job-title"]', '[class*="job-name"]', '[class*="position-name"]'],
+    title: ['.im-chat-header__job-title', '.im-chat-header__job-main', '[class*="job-title"]', '[class*="job-name"]'],
     salary: ['.salary', '[class*="salary"]'],
     company: ['.company-name', '[class*="company-name"]', '[class*="company"]'],
   },

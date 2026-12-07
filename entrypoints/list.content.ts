@@ -22,7 +22,7 @@ const CLASS_HIDDEN = 'jobdesk-lf-hidden';
 const NOISE_CARD_CLASS_RE = /(?:^|[-_])(list|container|header|footer|body|left|right|info|tag|title|salary|company|desc|icon|btn|bar)(?:$|[-_])/i;
 
 const ACTIVE_PHRASE_RE =
-  /(?:刚刚活跃|今日活跃|今天活跃|昨日活跃|昨天活跃|本周活跃|本月活跃|半年前活跃|近半年活跃|半年内活跃|一年前活跃|1年前活跃|\d+\s*年前活跃|年前活跃|近?\s*(?:[2-9]|1[0-2]|[二两三四五六七八九十])\s*个?月(?:内|前)?\s*活跃|很久未活跃|长期未活跃|长时间未活跃|半年前|半年内)/;
+  /(?:刚刚活跃|今日活跃|今天活跃|昨日活跃|昨天活跃|本周活跃|本月活跃|半年前活跃|近半年活跃|半年内活跃|一年前活跃|1年前活跃|\d+\s*年前活跃|年前活跃|近?\s*(?:[2-9]|1[0-2]|[二两三四五六七八九十])\s*个?月(?:内|前)?\s*活跃|很久未活跃|长期未活跃|长时间未活跃|半年前|半年内|\d+\s*(?:分钟|小时|天|日)前在线|刚刚在线|当前在线|在线)/;
 
 interface ScanStats {
   total: number;
@@ -408,6 +408,23 @@ function pickCardTags(card: HTMLElement): string[] {
   return tags;
 }
 
+/** 猎聘客户端渲染卡的薪资没有稳定 class（只有哈希名），按文本形态兜底 */
+const SALARY_TEXT_RE =
+  /\d+(?:\.\d+)?\s*[-~—–至]\s*\d+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|\d+(?:\.\d+)?\s*[kK](?:·\d+薪)?/;
+
+function pickSalaryByText(card: HTMLElement): string {
+  for (const el of card.querySelectorAll<HTMLElement>('span, div, p, strong, b')) {
+    if (el.closest(`.${BAR_CLASS}`)) continue;
+    // 只看叶子节点，避免把整张卡片的文本当成薪资
+    if (el.querySelector('span, div, p')) continue;
+    const text = cleanText(el.textContent || '');
+    if (!text || text.length > 24) continue;
+    const match = SALARY_TEXT_RE.exec(text);
+    if (match?.[0]) return match[0];
+  }
+  return '';
+}
+
 function extractHrActive(card: HTMLElement): string {
   const selectors = currentListAdapter().hrActive;
   for (const selector of selectors.slice(0, 5)) {
@@ -439,7 +456,7 @@ function extractCard(card: HTMLElement) {
     id: cardJobId(card, adapter),
     title: pickCardText(card, adapter.title),
     company: pickCardText(card, adapter.company),
-    salary: pickCardText(card, adapter.salary),
+    salary: pickCardText(card, adapter.salary) || pickSalaryByText(card),
     hrActive: extractHrActive(card),
     tags: pickCardTags(card),
   };

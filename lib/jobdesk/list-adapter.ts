@@ -68,6 +68,8 @@ const LIEPIN_LIST: ListAdapter = {
   fallbackCardSelector: '[class*="job-card"], [class*="jobCard"]',
   linkSelector: 'a[href*=".shtml"]',
   title: [
+    '[class*="jobTitleBox"] [title]',
+    '[class*="job-title-box"] [title]',
     '[class*="job-title-box"] .ellipsis-1',
     '[class*="jobTitleBox"] .ellipsis-1',
     '[class*="job-title-box"]',

@@ -116,7 +116,6 @@ interface DesignPanelProps {
   onChange: (next: TemplateStyle) => void
   onSave: () => void
   onReset: () => void
-  children?: ReactNode
 }
 
 /**
@@ -131,7 +130,6 @@ export default function DesignPanel({
   onChange,
   onSave,
   onReset,
-  children,
 }: DesignPanelProps): JSX.Element {
   return (
     <div className="flex flex-col gap-3">
@@ -163,8 +161,6 @@ export default function DesignPanel({
           </div>
         </div>
       </Card>
-
-      {children}
 
       <Card>
         <SectionTitle>颜色</SectionTitle>

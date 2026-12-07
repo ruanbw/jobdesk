@@ -53,6 +53,7 @@ import {
   IconCopy,
   IconDownload,
   IconEdit,
+  IconEye,
   IconFolderOpen,
   IconPlus,
   IconResume,
@@ -327,7 +328,7 @@ function readFileAsBase64(file: File): Promise<string> {
   })
 }
 
-type EditorState = { target: 'resume'; resumeId: number; doc: ResumeDoc; templateId: string; style: TemplateStyle }
+type EditorState = { target: 'resume'; doc: ResumeDoc; templateId: string; style: TemplateStyle }
 
 export default function ResumePage({ activeResume, onActiveChange }: ResumePageProps) {
   const [resumes, setResumes] = useState<ResumeModel[]>([])
@@ -357,6 +358,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [baseId, setBaseId] = useState<number | null>(null)
   const [targetId, setTargetId] = useState<number | null>(null)
   const [onlyChanges, setOnlyChanges] = useState(false)
+  const [detailView, setDetailView] = useState<'paper' | 'outline'>('paper')
+  const [pendingApply, setPendingApply] = useState<TemplateCardData | null>(null)
 
   const [dragging, setDragging] = useState(false)
   const dragDepthRef = useRef(0)
@@ -449,6 +452,12 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     return resumes.find((r) => r.id === selectedId) ?? resumes.find((r) => r.isActive) ?? resumes[0]
   }, [resumes, selectedId])
 
+  // 换选中简历时必须丢掉未保存的设计草稿，否则会把 A 的改动存进 B
+  useEffect(() => {
+    setDesignDraft(null)
+    setPendingApply(null)
+  }, [current?.id])
+
   const viewSections = useMemo<DocSection[]>(() => {
     if (!current) return []
     const docSections = current.doc?.sections ?? []
@@ -487,8 +496,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     const doc: ResumeDoc = { ...emptyDoc(), sections: SECTION_PRESETS.map((preset) => emptySection(preset)) }
     const style = cardTemplates.find((tpl) => tpl.id === 'preset:classic')?.style ?? DEFAULT_STYLE
     setMode('versions')
-    // resumeId 0 = 还没入库：保存时由 SaveResumeVersion 新建版本，避免先落一条空简历
-    setEditor({ target: 'resume', resumeId: 0, doc, templateId: 'preset:classic', style })
+    // 不预先落库：保存时由 SaveResumeVersion 新建版本，避免先存一条空简历
+    setEditor({ target: 'resume', doc, templateId: 'preset:classic', style })
     setEditorDirty(false)
     setExportedPath('')
   }
@@ -503,6 +512,19 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     setMode('templates')
     setTemplatesView(view)
     if (view === 'design') setDesignDraft(null)
+  }
+
+  const requestApplyTemplate = (tpl: TemplateCardData) => {
+    if (!current) {
+      showNotice('error', '先在左侧选一份简历，再套用模板')
+      return
+    }
+    // 有没保存的设计改动时先问一句，避免点一下就丢掉调了半天的参数
+    if (designDraft !== null) {
+      setPendingApply(tpl)
+      return
+    }
+    void applyTemplate(tpl)
   }
 
   const applyTemplate = async (tpl: TemplateCardData) => {
@@ -574,7 +596,6 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     }
     setEditor({
       target: 'resume',
-      resumeId: current.id,
       doc: docFromResume(current),
       templateId: currentTemplateId,
       style: currentStyle,
@@ -1205,6 +1226,15 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                   </Button>
                 )}
 
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  onClick={() => setDetailView(detailView === 'paper' ? 'outline' : 'paper')}
+                >
+                  {detailView === 'paper' ? <IconResume size={13} /> : <IconEye size={13} />}
+                  {detailView === 'paper' ? '结构视图' : '纸面预览'}
+                </Button>
+
                 <Button size="sm" variant="subtle" onClick={openResumeEditor}>
                   <IconEdit size={13} />
                   编辑简历
@@ -1386,7 +1416,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                     templates={cardTemplates}
                     activeId={currentTemplateId}
                     sample={current ? docFromResume(current) : SAMPLE_DOC}
-                    onApply={(tpl) => void applyTemplate(tpl)}
+                    onApply={requestApplyTemplate}
                     onDelete={(tpl) => {
                       const matched = templates.find((item) => String(item.id) === tpl.id)
                       if (matched) void handleDeleteTemplate(matched)
@@ -1511,6 +1541,18 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 })
               )}
             </div>
+          ) : current && detailView === 'paper' ? (
+            <div className="flex w-full flex-col gap-4 px-6 pb-10 pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[18px] font-semibold leading-snug tracking-[-0.02em] text-body">
+                  {current.name || resumeDisplayTitle(current)}
+                </h2>
+                <Badge tone="neutral">{currentTemplateTitle}</Badge>
+                {isItemActive(current) ? <Badge tone="success">当前使用</Badge> : <Badge tone="neutral">历史快照</Badge>}
+                <span className="text-[12.5px] text-muted">与导出的 PDF 同一套版式</span>
+              </div>
+              <PaperPreview doc={docFromResume(current)} style={currentStyle} zoom="fit" />
+            </div>
           ) : current ? (
             <div className="flex w-full flex-col gap-6 px-9 pb-14 pt-4">
               <header className="flex flex-col gap-2">
@@ -1591,6 +1633,50 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
         </div>
         )}
       </section>
+
+      {pendingApply !== null && (
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/25 p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="套用模板"
+        >
+          <div className="ui-popover w-full max-w-[400px] rounded-2xl p-4">
+            <h3 className="text-[14px] font-semibold text-body">还有未保存的设计改动</h3>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+              套用「{pendingApply.title}」会丢弃当前调好但未保存的参数。
+            </p>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <Button variant="subtle" onClick={() => setPendingApply(null)}>
+                取消
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  const target = pendingApply
+                  setPendingApply(null)
+                  void saveDesign().then(() => {
+                    if (target) void applyTemplate(target)
+                  })
+                }}
+              >
+                先保存设计再套用
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const target = pendingApply
+                  setPendingApply(null)
+                  setDesignDraft(null)
+                  if (target) void applyTemplate(target)
+                }}
+              >
+                丢弃并套用
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {namingTemplate !== null && (
         <div

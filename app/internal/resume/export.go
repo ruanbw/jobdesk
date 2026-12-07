@@ -3,7 +3,6 @@ package resume
 import (
 	_ "embed"
 	"errors"
-	"math"
 	"strconv"
 	"strings"
 
@@ -115,10 +114,11 @@ func loadFonts() ([]entity.CustomFont, error) {
 type styleRenderer struct {
 	style store.TemplateStyle
 
-	ink    *props.Color
-	muted  *props.Color
-	accent *props.Color
-	rule   *props.Color // 由 muted 向白色调和，作为细线颜色（样式里没有独立的线色）
+	ink     *props.Color
+	muted   *props.Color
+	accent  *props.Color
+	rule    *props.Color // 由 muted 向白色调和，作为细线颜色（样式里没有独立的线色）
+	gapUnit float64      // 结构间距缩放系数（与前端 paper.tsx 同式）
 
 	nameSize       float64
 	fontSize       float64
@@ -141,7 +141,8 @@ func newStyleRenderer(style store.TemplateStyle) *styleRenderer {
 		subSize:        style.FontSize - 0.2,
 		timeSize:       style.FontSize - 0.6,
 	}
-	r.rule = tint(r.muted, 0.75)
+	r.rule = colorFromHex(style.RuleHex())
+	r.gapUnit = style.SpacingUnit()
 	return r
 }
 
@@ -153,15 +154,13 @@ func colorFromHex(value string) *props.Color {
 	return &props.Color{Red: int(v >> 16 & 0xFF), Green: int(v >> 8 & 0xFF), Blue: int(v & 0xFF)}
 }
 
-func tint(c *props.Color, whiteRatio float64) *props.Color {
-	mix := func(v int) int {
-		return int(math.Round(float64(v)*(1-whiteRatio) + 255*whiteRatio))
-	}
-	return &props.Color{Red: mix(c.Red), Green: mix(c.Green), Blue: mix(c.Blue)}
-}
-
 // linePadding 用 maroto 的 VerticalPadding 近似 CSS 的 line-height。
 // maroto 的行间距固定为字号高度，只能靠行间补白把 1.35~1.8 的行高做出来。
+// gap 让结构间距随字号与行高缩放（mm），与前端 paper.tsx 的 gap() 同一算法。
+func (r *styleRenderer) gap(mm float64) float64 {
+	return mm * r.gapUnit
+}
+
 func (r *styleRenderer) linePadding(size float64) float64 {
 	return (r.style.LineHeight - 1) * size * ptToMM
 }
@@ -210,7 +209,7 @@ func (r *styleRenderer) addHeader(m core.Maroto, doc store.TemplateDoc) {
 	}
 	if len(meta) > 0 {
 		m.AddRows(text.NewAutoRow(strings.Join(meta, r.metaSeparator()), props.Text{
-			Size: r.subSize, Color: r.muted, Top: 1.4, Align: nameAlign,
+			Size: r.subSize, Color: r.muted, Top: r.gap(1.4), Align: nameAlign,
 			BreakLineStrategy: breakline.DashStrategy,
 			VerticalPadding:   r.linePadding(r.subSize),
 		}))
@@ -259,19 +258,19 @@ func (r *styleRenderer) addHeading(m core.Maroto, title string) {
 	case "accentRule":
 		m.AddRows(text.NewAutoRow(title, props.Text{Size: r.sectionSize, Style: fontstyle.Bold, Color: r.accent}))
 		m.AddRows(line.NewRow(1.6, props.Line{
-			Style: linestyle.Solid, Thickness: 0.5, Color: r.accent, SizePercent: 100,
+			Style: linestyle.Solid, Thickness: store.AccentRuleThickness, Color: r.accent, SizePercent: 100,
 		}))
 	default: // rule
 		m.AddRows(text.NewAutoRow(title, props.Text{Size: r.sectionSize, Style: fontstyle.Bold, Color: r.ink}))
 		m.AddRows(line.NewRow(1.6, props.Line{
-			Style: linestyle.Solid, Thickness: 0.22, Color: r.rule, SizePercent: 100,
+			Style: linestyle.Solid, Thickness: store.RuleThickness, Color: r.rule, SizePercent: 100,
 		}))
 	}
 }
 
 func (r *styleRenderer) addFields(m core.Maroto, fields []store.TemplateField) {
 	for _, f := range fields {
-		m.AddRows(row.New(0.8))
+		m.AddRows(row.New(r.gap(0.8)))
 		label := f.Label
 		value := f.Value
 		if label == "" {
@@ -293,13 +292,13 @@ func (r *styleRenderer) addFields(m core.Maroto, fields []store.TemplateField) {
 func (r *styleRenderer) addEntries(m core.Maroto, entries []store.TemplateEntry) {
 	for i, entry := range entries {
 		if i > 0 {
-			m.AddRows(row.New(2.4))
+			m.AddRows(row.New(r.gap(2.4)))
 		}
-		m.AddRows(row.New(0.6))
+		m.AddRows(row.New(r.gap(0.6)))
 		r.addEntryHeader(m, entry)
 		if entry.Subtitle != "" {
 			m.AddRows(text.NewAutoRow(entry.Subtitle, props.Text{
-				Size: r.subSize, Color: r.muted, Top: 0.5, BreakLineStrategy: breakline.DashStrategy,
+				Size: r.subSize, Color: r.muted, Top: r.gap(0.5), BreakLineStrategy: breakline.DashStrategy,
 				VerticalPadding: r.linePadding(r.subSize),
 			}))
 		}
@@ -316,69 +315,52 @@ func (r *styleRenderer) addEntryHeader(m core.Maroto, entry store.TemplateEntry)
 		return
 	}
 
-	titleProp := props.Text{Size: r.entryTitleSize, Style: fontstyle.Bold, Color: r.ink, BreakLineStrategy: breakline.DashStrategy}
+	base := props.Text{Size: r.entryTitleSize, Style: fontstyle.Bold, Color: r.ink, BreakLineStrategy: breakline.DashStrategy}
 	periodProp := props.Text{Size: r.timeSize, Color: r.muted}
-	bar := r.style.EntryAccent == "bar"
+	band := r.style.EntryAccent == "band"
+	if band {
+		// 底色块内要留内边距，否则文字贴着色块边缘
+		base.Left = 1.6
+		base.Right = 1.6
+		periodProp.Left = 1.6
+		periodProp.Right = 1.6
+	}
+	titleProp := base
+	cell := &props.Cell{BackgroundColor: colorFromHex(r.style.BandHex())}
 
 	if r.style.EntryLayout == "stacked" {
-		// 时间在标题下一行；bar 时每一行左侧都画一段色条，拼起来是连续的侧条。
-		if bar {
-			m.AddRows(row.New().Add(
-				col.New(1).Add(r.barComponent()),
-				col.New(gridColumns-1).Add(text.New(title, titleProp)),
-			))
-			if period != "" {
-				m.AddRows(row.New().Add(
-					col.New(1).Add(r.barComponent()),
-					col.New(gridColumns-1).Add(text.New(period, periodProp)),
-				))
-			}
+		// 时间在标题下一行；band 只铺标题行，避免两块底色之间出现接缝
+		if band {
+			m.AddRows(row.New().Add(col.New(gridColumns).WithStyle(cell).Add(text.New(title, titleProp))))
 		} else {
 			m.AddRows(text.NewAutoRow(title, titleProp))
-			if period != "" {
-				m.AddRows(text.NewAutoRow(period, periodProp))
-			}
+		}
+		if period != "" {
+			m.AddRows(text.NewAutoRow(period, periodProp))
 		}
 	} else {
 		periodProp.Align = align.Right
-		indent := 0
-		if bar {
-			indent = 1
+		titleCol := col.New(gridColumns - 7).Add(text.New(title, titleProp))
+		periodCol := col.New(7).Add(text.New(period, periodProp))
+		if band {
+			titleCol = col.New(gridColumns - 7).WithStyle(cell).Add(text.New(title, titleProp))
+			periodCol = col.New(7).WithStyle(cell).Add(text.New(period, periodProp))
 		}
-		cols := []core.Col{
-			col.New(gridColumns - 7 - indent).Add(text.New(title, titleProp)),
-			col.New(7).Add(text.New(period, periodProp)),
-		}
-		if bar {
-			cols = append([]core.Col{col.New(1).Add(r.barComponent())}, cols...)
-		}
-		m.AddRows(row.New().Add(cols...))
+		m.AddRows(row.New().Add(titleCol, periodCol))
 	}
 
 	if r.style.EntryAccent == "rule" {
 		m.AddRows(line.NewRow(1.2, props.Line{
-			Style: linestyle.Solid, Thickness: 0.18, Color: r.rule, SizePercent: 100,
+			Style: linestyle.Solid, Thickness: store.EntryRuleThickness, Color: r.rule, SizePercent: 100,
 		}))
 	}
-}
-
-// barComponent 是条目头左侧的竖条。maroto 网格最小 1 格（约 7mm），
-// 用竖线代替整块背景，避免色条过宽；OffsetPercent 让线条贴近格子左缘（MakeValid 下限 5%）。
-func (r *styleRenderer) barComponent() core.Component {
-	return line.New(props.Line{
-		Orientation:   orientation.Vertical,
-		Thickness:     1.1,
-		Color:         r.accent,
-		OffsetPercent: 8,
-		SizePercent:   100,
-	})
 }
 
 func (r *styleRenderer) addTags(m core.Maroto, tags []string) {
 	if len(tags) == 0 {
 		return
 	}
-	m.AddRows(row.New(1.4))
+	m.AddRows(row.New(r.gap(1.4)))
 	m.AddRows(r.bodyRow(strings.Join(tags, r.tagSeparator())))
 }
 
@@ -391,7 +373,7 @@ func (r *styleRenderer) addParagraphs(m core.Maroto, raw string) {
 			continue
 		}
 		if !started {
-			m.AddRows(row.New(1.4))
+			m.AddRows(row.New(r.gap(1.4)))
 			started = true
 		}
 		if isBulletLine(line) {

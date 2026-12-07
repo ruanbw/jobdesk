@@ -8,7 +8,7 @@
 
 export type HeadingStyle = 'plain' | 'rule' | 'accentRule' | 'boxed'
 export type EntryLayout = 'inline' | 'stacked'
-export type EntryAccent = 'none' | 'rule' | 'bar'
+export type EntryAccent = 'none' | 'rule' | 'band'
 export type TagStyle = 'inline' | 'comma'
 export type BulletStyle = 'dot' | 'dash'
 export type MetaSep = 'dot' | 'pipe'
@@ -93,7 +93,7 @@ export const ENTRY_LAYOUT_LABELS: Record<EntryLayout, string> = {
 export const ENTRY_ACCENT_LABELS: Record<EntryAccent, string> = {
   none: '无',
   rule: '细分隔线',
-  bar: '左侧色条',
+  band: '标题底色',
 }
 
 export const TAG_LABELS: Record<TagStyle, string> = {
@@ -114,7 +114,7 @@ export const META_SEP_LABELS: Record<MetaSep, string> = {
 const NAME_ALIGNS = ['left', 'center'] as const
 const HEADING_STYLES = ['plain', 'rule', 'accentRule', 'boxed'] as const
 const ENTRY_LAYOUTS = ['inline', 'stacked'] as const
-const ENTRY_ACCENTS = ['none', 'rule', 'bar'] as const
+const ENTRY_ACCENTS = ['none', 'rule', 'band'] as const
 const TAG_STYLES = ['inline', 'comma'] as const
 const BULLET_STYLES = ['dot', 'dash'] as const
 const META_SEPS = ['dot', 'pipe'] as const
@@ -137,7 +137,8 @@ function pickEnum<T extends string>(value: unknown, allowed: readonly T[], fallb
 }
 
 function pickNumber(value: unknown, [min, max]: readonly [number, number], fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  // 0 表示字段缺失（16 个数值字段的合法区间都不含 0），不能用它去 clamp 成最小值
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return fallback
   return Math.min(max, Math.max(min, value))
 }
 
@@ -185,4 +186,38 @@ export function deriveFontSizes(style: TemplateStyle): DerivedFontSizes {
     time: roundPt(base + DERIVED_FONT_STEPS.time),
     body: roundPt(base),
   }
+}
+
+
+/**
+ * 版式常量：与 Go 的 store/style.go 里同名常量逐项对应，改一边必须同步另一边。
+ * 预览和 PDF 各画一遍，只有这些数值一致时「所见即所得」才成立。
+ */
+export const PAPER_TOKENS = {
+  /** 细线 = 次要色向白调和 75% */
+  ruleTintRatio: 0.75,
+  /** 标题底色 = 强调色向白调和 88% */
+  bandTintRatio: 0.88,
+  ruleThickness: '0.22pt',
+  accentRuleThickness: '0.5mm',
+  entryRuleThickness: '0.18mm',
+  spacingBaseFontSize: 9.2,
+  spacingBaseLineHeight: 1.55,
+} as const
+
+/** 把 #rrggbb 向白色调和（0 = 原色，1 = 纯白）；非法输入原样返回。 */
+export function tintHex(hex: string, whiteRatio: number): string {
+  if (hex.length !== 7 || !HEX_COLOR_RE.test(hex)) return hex
+  const value = Number.parseInt(hex.slice(1), 16)
+  const mix = (channel: number) => Math.round(channel * (1 - whiteRatio) + 255 * whiteRatio)
+  const parts = [mix((value >> 16) & 0xff), mix((value >> 8) & 0xff), mix(value & 0xff)]
+  return `#${parts.map((part) => part.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** 结构间距的缩放系数，与 Go 的 TemplateStyle.SpacingUnit() 同一公式。 */
+export function spacingUnit(style: TemplateStyle): number {
+  return (
+    (style.fontSize / PAPER_TOKENS.spacingBaseFontSize) *
+    (style.lineHeight / PAPER_TOKENS.spacingBaseLineHeight)
+  )
 }

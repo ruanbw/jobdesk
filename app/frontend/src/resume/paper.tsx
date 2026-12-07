@@ -3,9 +3,11 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from '
 import type { DocSection, ResumeDoc } from './parse'
 import { isBulletLine, splitLines, stripBullet } from './parse'
 import {
-  DEFAULT_STYLE,
+  PAPER_TOKENS,
   deriveFontSizes,
   resolveStyle,
+  spacingUnit,
+  tintHex,
   type BulletStyle,
   type DerivedFontSizes,
   type MetaSep,
@@ -34,7 +36,7 @@ const PAGE_GAP_MM = 8
 const PAPER_FONT = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'
 
 const META_SEPARATORS: Record<MetaSep, string> = { dot: '   ·   ', pipe: '   |   ' }
-const TAG_SEPARATORS: Record<TagStyle, string> = { inline: '   ·   ', comma: '、' }
+const TAG_SEPARATORS: Record<TagStyle, string> = { inline: ' · ', comma: '、' }
 const BULLET_MARKS: Record<BulletStyle, string> = { dot: '•', dash: '–' }
 
 function baseText(style: TemplateStyle): CSSProperties {
@@ -45,14 +47,6 @@ function baseText(style: TemplateStyle): CSSProperties {
     lineHeight: style.lineHeight,
     overflowWrap: 'break-word',
   }
-}
-
-/**
- * 结构间距（条目之间、要点之间等）随字号与行高一起缩放，
- * 让 compact 收得更紧、airy 放得更松；分区间距由 style.sectionGap 直接给。
- */
-function spacingUnit(style: TemplateStyle): number {
-  return (style.fontSize / DEFAULT_STYLE.fontSize) * (style.lineHeight / DEFAULT_STYLE.lineHeight)
 }
 
 type BlockPayload =
@@ -298,6 +292,16 @@ function EntryHeader({
   unit: number
 }) {
   const stacked = style.entryLayout === 'stacked'
+  const band = style.entryAccent === 'band'
+  // 与 PDF 一致：band 只铺标题行（PDF 里是标题那一行的 cell 底色），
+  // 左右留 1.6mm 内边距，否则文字贴着色块边缘。
+  const bandBox = band
+    ? {
+        backgroundColor: tintHex(style.accentColor, PAPER_TOKENS.bandTintRatio),
+        paddingLeft: '1.6mm',
+        paddingRight: '1.6mm',
+      }
+    : {}
   const header = (
     <div
       style={{
@@ -305,8 +309,12 @@ function EntryHeader({
         flexDirection: stacked ? 'column' : 'row',
         alignItems: stacked ? 'flex-start' : 'baseline',
         gap: stacked ? `${0.2 * unit}mm` : `${3 * unit}mm`,
-        borderBottom: style.entryAccent === 'rule' ? `0.2pt solid ${style.mutedColor}` : undefined,
+        borderBottom:
+          style.entryAccent === 'rule'
+            ? `${PAPER_TOKENS.entryRuleThickness} solid ${tintHex(style.mutedColor, PAPER_TOKENS.ruleTintRatio)}`
+            : undefined,
         paddingBottom: style.entryAccent === 'rule' ? `${0.5 * unit}mm` : undefined,
+        ...(band && !stacked ? bandBox : {}),
       }}
     >
       {title && (
@@ -316,6 +324,7 @@ function EntryHeader({
             minWidth: 0,
             fontSize: `${sizes.entryTitle}pt`,
             fontWeight: 700,
+            ...(band && stacked ? bandBox : {}),
           }}
         >
           {title}
@@ -338,21 +347,7 @@ function EntryHeader({
     </div>
   )
 
-  if (style.entryAccent !== 'bar') return header
-  return (
-    <div style={{ display: 'flex', alignItems: 'stretch', gap: `${2 * unit}mm` }}>
-      <div
-        aria-hidden="true"
-        style={{
-          width: '0.8mm',
-          flexShrink: 0,
-          backgroundColor: style.accentColor,
-          borderRadius: '0.4mm',
-        }}
-      />
-      <div style={{ flex: 1, minWidth: 0 }}>{header}</div>
-    </div>
-  )
+  return header
 }
 
 function SectionHeading({
@@ -401,7 +396,13 @@ function SectionHeading({
       {style.heading !== 'plain' && (
         <div
           aria-hidden="true"
-          style={{ marginTop: `${1.6 * unit}mm`, borderTop: `0.22pt solid ${style.mutedColor}` }}
+          style={{
+            marginTop: `${1.6 * unit}mm`,
+            borderTop:
+              style.heading === 'accentRule'
+                ? `${PAPER_TOKENS.accentRuleThickness} solid ${style.accentColor}`
+                : `${PAPER_TOKENS.ruleThickness} solid ${tintHex(style.mutedColor, PAPER_TOKENS.ruleTintRatio)}`,
+          }}
         />
       )}
     </div>
@@ -449,7 +450,7 @@ function BlockBody({ payload, style, sizes, unit }: BlockBodyProps) {
           style={{
             display: 'grid',
             gridTemplateColumns: '25% 1fr',
-            columnGap: `${2 * unit}mm`,
+            columnGap: 0,
             alignItems: 'baseline',
           }}
         >

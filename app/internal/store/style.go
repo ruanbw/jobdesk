@@ -1,6 +1,11 @@
 package store
 
-import "math"
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
 
 // TemplateStyle 是简历模板的样式参数。模板 = 一组样式值，
 // 前端预览与 PDF 导出都从同一份值渲染，避免两套硬编码外观。
@@ -11,7 +16,7 @@ type TemplateStyle struct {
 	LineHeight  float64 `json:"lineHeight"`  // 1.35~1.8
 	Heading     string  `json:"heading"`     // plain | rule | accentRule | boxed
 	EntryLayout string  `json:"entryLayout"` // inline | stacked
-	EntryAccent string  `json:"entryAccent"` // none | rule | bar
+	EntryAccent string  `json:"entryAccent"` // none | rule | band
 	Tags        string  `json:"tags"`        // inline | comma
 	Bullet      string  `json:"bullet"`      // dot | dash
 	MetaSep     string  `json:"metaSep"`     // dot | pipe
@@ -96,10 +101,10 @@ var builtinTemplateDefs = []builtinTemplateDef{
 		},
 	},
 	{
-		key: "preset:bar", title: "侧条强调",
+		key: "preset:bar", title: "底色标题",
 		style: TemplateStyle{
 			NameAlign: "left", NameSize: 19, FontSize: 9.2, LineHeight: 1.55,
-			Heading: "accentRule", EntryLayout: "inline", EntryAccent: "bar",
+			Heading: "accentRule", EntryLayout: "inline", EntryAccent: "band",
 			Tags: "inline", Bullet: "dot", MetaSep: "dot",
 			SectionGap: 4.4, MarginX: 16, MarginY: 14,
 			TextColor: "#1f2328", MutedColor: "#6c727c", AccentColor: "#1d4ed8",
@@ -162,21 +167,69 @@ func (s *TemplateStyle) Normalize() {
 	}
 
 	s.NameAlign = enumOr(s.NameAlign, "left", "left", "center")
-	s.NameSize = clampFloat(s.NameSize, 18, 24)
-	s.FontSize = clampFloat(s.FontSize, 8.4, 10.4)
-	s.LineHeight = clampFloat(s.LineHeight, 1.35, 1.8)
+	s.NameSize = clampFloat(s.NameSize, 18, 24, classicStyle.NameSize)
+	s.FontSize = clampFloat(s.FontSize, 8.4, 10.4, classicStyle.FontSize)
+	s.LineHeight = clampFloat(s.LineHeight, 1.35, 1.8, classicStyle.LineHeight)
 	s.Heading = enumOr(s.Heading, "rule", "plain", "rule", "accentRule", "boxed")
 	s.EntryLayout = enumOr(s.EntryLayout, "inline", "inline", "stacked")
-	s.EntryAccent = enumOr(s.EntryAccent, "none", "none", "rule", "bar")
+	// 老数据里写过 bar，统一按 band 读（PDF 里的 bar 会占满 1/24 网格，已弃用）
+	if s.EntryAccent == "bar" {
+		s.EntryAccent = "band"
+	}
+	s.EntryAccent = enumOr(s.EntryAccent, "none", "none", "rule", "band")
 	s.Tags = enumOr(s.Tags, "inline", "inline", "comma")
 	s.Bullet = enumOr(s.Bullet, "dot", "dot", "dash")
 	s.MetaSep = enumOr(s.MetaSep, "dot", "dot", "pipe")
-	s.SectionGap = clampFloat(s.SectionGap, 2.5, 6.5)
-	s.MarginX = clampFloat(s.MarginX, 12, 22)
-	s.MarginY = clampFloat(s.MarginY, 10, 20)
+	s.SectionGap = clampFloat(s.SectionGap, 2.5, 6.5, classicStyle.SectionGap)
+	s.MarginX = clampFloat(s.MarginX, 12, 22, classicStyle.MarginX)
+	s.MarginY = clampFloat(s.MarginY, 10, 20, classicStyle.MarginY)
 	s.TextColor = colorOr(s.TextColor, classicStyle.TextColor)
 	s.MutedColor = colorOr(s.MutedColor, classicStyle.MutedColor)
 	s.AccentColor = colorOr(s.AccentColor, classicStyle.AccentColor)
+}
+
+// 版式常量：前端 paper.tsx 必须用同一组数值，否则预览和导出会各画各的。
+const (
+	// RuleTintRatio 细线 = 次要色向白色调和 75%（#6c727c -> #dadbde）
+	RuleTintRatio = 0.75
+	// BandTintRatio 标题底色 = 强调色向白色调和 88%
+	BandTintRatio = 0.88
+	// RuleThickness 普通细线厚度（mm）
+	RuleThickness = 0.22
+	// AccentRuleThickness 强调色细线厚度（mm）
+	AccentRuleThickness = 0.5
+	// EntryRuleThickness 条目分隔线厚度（mm）
+	EntryRuleThickness = 0.18
+	// SpacingBaseFontSize / SpacingBaseLineHeight 是间距缩放的基准（= classic）
+	SpacingBaseFontSize   = 9.2
+	SpacingBaseLineHeight = 1.55
+)
+
+// SpacingUnit 让条目间距、要点间距等结构间距跟字号与行高一起缩放，
+// 与前端 paper.tsx 的 spacingUnit() 同一公式；分区间距用 SectionGap 不参与缩放。
+func (s TemplateStyle) SpacingUnit() float64 {
+	return (s.FontSize / SpacingBaseFontSize) * (s.LineHeight / SpacingBaseLineHeight)
+}
+
+// RuleHex 是分区标题、条目分隔线的颜色。
+func (s TemplateStyle) RuleHex() string { return tintHex(s.MutedColor, RuleTintRatio) }
+
+// BandHex 是 entryAccent=band 时条目头的底色。
+func (s TemplateStyle) BandHex() string { return tintHex(s.AccentColor, BandTintRatio) }
+
+// tintHex 把 #rrggbb 向白色调和 whiteRatio（0=原色，1=纯白）；非法输入原样返回。
+func tintHex(hex string, whiteRatio float64) string {
+	if !validHexColor(hex) {
+		return hex
+	}
+	v, err := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
+	if err != nil {
+		return hex
+	}
+	mix := func(c uint64) uint64 {
+		return uint64(math.Round(float64(c)*(1-whiteRatio) + 255*whiteRatio))
+	}
+	return fmt.Sprintf("#%02x%02x%02x", mix(v>>16&0xFF), mix(v>>8&0xFF), mix(v&0xFF))
 }
 
 func enumOr(value, fallback string, allowed ...string) string {
@@ -188,8 +241,13 @@ func enumOr(value, fallback string, allowed ...string) string {
 	return fallback
 }
 
-func clampFloat(value, min, max float64) float64 {
-	if math.IsNaN(value) || value < min {
+// clampFloat 把数值夹到区间内。value 为 0（字段缺失）或 NaN 时用 fallback，
+// 否则缺字段的历史样式会被夹成「最小值」（8.4pt 正文 / 12mm 边距）而不是默认值。
+func clampFloat(value, min, max, fallback float64) float64 {
+	if math.IsNaN(value) || value == 0 {
+		return fallback
+	}
+	if value < min {
 		return min
 	}
 	if value > max {

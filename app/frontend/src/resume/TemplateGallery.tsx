@@ -25,12 +25,12 @@ interface TemplateGalleryProps {
 
 /** A4 宽 210mm 换算成 CSS px，与 paper.tsx 的 PAGE_WIDTH_PX 同源。 */
 const PAGE_WIDTH_PX = (210 * 96) / 25.4
-const MAX_THUMB_ZOOM = 0.34
-const INITIAL_THUMB_ZOOM = 0.28
+const INITIAL_THUMB_ZOOM = 0.4
 
 /**
- * 缩略图倍率跟着卡片实际宽度走：卡片宽 200~240px 时约 0.25~0.30，
- * 封顶 0.34（约 270px 纸宽），避免三栏大屏下把纸放得过大。
+ * 缩略图倍率 = 卡片宽度 / A4 宽度，让纸正好铺满卡片。
+ * 不设上限：之前封顶 0.34，三栏时纸只有 270px、卡片两侧各留一大片空白，
+ * 看起来又小又空。列数（见下方 grid）负责控制卡片大小，倍率只负责铺满。
  */
 function useThumbZoom(): { ref: RefObject<HTMLDivElement>; zoom: number } {
   const ref = useRef<HTMLDivElement>(null)
@@ -43,7 +43,7 @@ function useThumbZoom(): { ref: RefObject<HTMLDivElement>; zoom: number } {
     const update = () => {
       const width = element.clientWidth
       if (width <= 0) return
-      const next = Math.min(MAX_THUMB_ZOOM, width / PAGE_WIDTH_PX)
+      const next = width / PAGE_WIDTH_PX
       setZoom((prev) => (Math.abs(prev - next) < 0.001 ? prev : next))
     }
 
@@ -77,7 +77,7 @@ function TemplateCard({
   return (
     <div
       className={cn(
-        'group flex flex-col gap-2 rounded-2xl border p-2 transition-colors duration-150',
+        'group flex flex-col gap-2 rounded-2xl border p-1.5 transition-colors duration-150',
         active
           ? 'border-accent bg-accent-soft/40 ring-1 ring-accent/25'
           : 'border-line bg-surface hover:border-line-strong',
@@ -157,7 +157,10 @@ export default function TemplateGallery({
   saving = false,
 }: TemplateGalleryProps): JSX.Element {
   return (
-    <div className="grid grid-cols-2 items-stretch gap-3 min-[1100px]:grid-cols-3">
+    // 列数用容器查询而不是视口断点：窗口宽 ≠ 内容区宽（左侧还有 252px 导航栏），
+    // 用 min-[...]: 时 1792 宽的窗口会误判成三列，卡片被压窄。
+    <div className="@container">
+      <div className="grid grid-cols-1 items-stretch gap-4 @[720px]:grid-cols-2 @[1500px]:grid-cols-3">
       {templates.map((template) => (
         <TemplateCard
           key={template.id}
@@ -170,9 +173,9 @@ export default function TemplateGallery({
         />
       ))}
 
-      <button
-        type="button"
-        onClick={onSaveCurrent}
+        <button
+          type="button"
+          onClick={onSaveCurrent}
         disabled={saving}
         aria-label="保存当前设计为模板"
         title="保存当前设计为模板"
@@ -182,8 +185,9 @@ export default function TemplateGallery({
           <IconPlus size={16} />
         </span>
         <span className="text-[13.5px] font-medium">{saving ? '保存中…' : '保存当前设计为模板'}</span>
-        <span className="text-[12px] leading-snug text-muted">把当前样式存成「我的」模板</span>
-      </button>
+          <span className="text-[12px] leading-snug text-muted">把当前样式存成「我的」模板</span>
+        </button>
+      </div>
     </div>
   )
 }

@@ -14,7 +14,7 @@ func TestTemplateStyleNormalizeClampsAndFallsBack(t *testing.T) {
 		Tags:        "space",
 		Bullet:      "arrow",
 		MetaSep:     "slash",
-		SectionGap:  0,
+		SectionGap:  1,
 		MarginX:     100,
 		MarginY:     5,
 		TextColor:   "red",
@@ -70,7 +70,7 @@ func TestTemplateStyleNormalizeClampsAndFallsBack(t *testing.T) {
 func TestTemplateStyleNormalizeKeepsValidValues(t *testing.T) {
 	style := TemplateStyle{
 		NameAlign: "center", NameSize: 20, FontSize: 9.2, LineHeight: 1.6,
-		Heading: "boxed", EntryLayout: "stacked", EntryAccent: "bar",
+		Heading: "boxed", EntryLayout: "stacked", EntryAccent: "band",
 		Tags: "comma", Bullet: "dash", MetaSep: "pipe",
 		SectionGap: 4.8, MarginX: 16, MarginY: 14,
 		TextColor: "#0D9488", MutedColor: "#6C727C", AccentColor: "#334155",
@@ -79,6 +79,35 @@ func TestTemplateStyleNormalizeKeepsValidValues(t *testing.T) {
 	style.Normalize()
 	if style != want {
 		t.Fatalf("合法样式被改动:\n got = %+v\nwant = %+v", style, want)
+	}
+}
+
+// 0 表示「字段缺失」：部分字段有值、其余为 0 时，0 字段应回到默认值，
+// 而不是被夹成最小值（8.4pt 正文 / 12mm 边距）。
+func TestTemplateStyleNormalizeZeroFieldsUseDefaults(t *testing.T) {
+	style := TemplateStyle{AccentColor: "#0d9488"}
+	style.Normalize()
+	if style.FontSize != classicStyle.FontSize {
+		t.Errorf("FontSize = %v，期望默认 %v", style.FontSize, classicStyle.FontSize)
+	}
+	if style.MarginX != classicStyle.MarginX || style.MarginY != classicStyle.MarginY {
+		t.Errorf("边距 = %v/%v，期望默认 %v/%v", style.MarginX, style.MarginY, classicStyle.MarginX, classicStyle.MarginY)
+	}
+	if style.NameSize != classicStyle.NameSize || style.SectionGap != classicStyle.SectionGap {
+		t.Errorf("姓名/分区间距 = %v/%v，期望默认 %v/%v", style.NameSize, style.SectionGap, classicStyle.NameSize, classicStyle.SectionGap)
+	}
+	if style.AccentColor != "#0d9488" {
+		t.Errorf("已有的强调色被改写: %q", style.AccentColor)
+	}
+}
+
+// 老数据里的 entryAccent=bar 统一按 band 读（bar 在 PDF 里要占满 1/24 网格，已弃用）。
+func TestTemplateStyleNormalizeMapsLegacyBarToBand(t *testing.T) {
+	style := classicStyle
+	style.EntryAccent = "bar"
+	style.Normalize()
+	if style.EntryAccent != "band" {
+		t.Fatalf("EntryAccent = %q，期望 band", style.EntryAccent)
 	}
 }
 

@@ -135,7 +135,7 @@ export function NavRail() {
 /** 独立图标栏卡片：看板视图这类没有二级侧栏的页面用 */
 export function NavRailCard() {
   return (
-    <div className="ui-sheet my-2 ml-2 flex shrink-0 flex-col overflow-hidden rounded-[14px]">
+    <div className="ui-pane my-1.5 ml-1.5 flex shrink-0 flex-col overflow-hidden rounded-[10px]">
       <NavRail />
     </div>
   )

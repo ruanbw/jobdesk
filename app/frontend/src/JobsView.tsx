@@ -560,7 +560,7 @@ export default function JobsView({
       </SidebarFrame>
 
       {/* 岗位详情悬浮工作区 */}
-      <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
+      <section className="ui-pane my-1.5 mr-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px]">
         <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-6 [--wails-draggable:drag]">
           <span className="min-w-0 truncate text-[12.5px] text-muted tabular-nums">
             {current ? `最近查看于 ${formatTime(current.lastSeen)}` : '岗位详情'}

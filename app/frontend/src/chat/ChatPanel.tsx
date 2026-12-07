@@ -206,8 +206,8 @@ export default function ChatPanel({
       {sidebar?.(chat)}
       <section
         className={cn(
-          'ui-sheet flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[14px]',
-          compact ? 'h-full w-full' : 'my-2 mr-2 flex-1',
+          'flex min-h-0 min-w-0 flex-col overflow-hidden',
+          compact ? 'ui-sheet h-full w-full rounded-[14px]' : 'ui-pane my-1.5 mr-1.5 flex-1 rounded-[10px]',
           className,
         )}
       >

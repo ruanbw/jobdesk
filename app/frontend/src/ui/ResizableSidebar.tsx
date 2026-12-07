@@ -44,8 +44,7 @@ export interface ResizableSidebarProps {
 }
 
 /**
- * 可拖宽的左侧面板：整块面板 = 图标栏 + 二级侧栏，共用一张 `ui-sheet` 卡片
- * （白色背景 + 1px 环 + 14px 圆角），与右侧工作区同一套几何。
+ * 可拖宽的左侧面板：图标栏 + 二级侧栏，白底 + 1px 细边的圆角卡片，四周 8px 留白。
  * 拖动右边缘的 8px 热区改宽度，双击复位，键盘聚焦后 ←/→ 微调；
  * 宽度按 storageKey 记在 localStorage。
  */
@@ -161,12 +160,19 @@ export function ResizableSidebar({
   )
 
   return (
-    <div className="relative my-2 ml-2 mr-2 flex min-h-0 shrink-0" style={{ width }}>
-      <div className="ui-sheet flex min-h-0 w-full min-w-0 overflow-hidden rounded-[14px]">
+    <div
+      className={cn(
+        'relative z-30 my-1.5 ml-1.5 mr-1.5 flex min-h-0 shrink-0',
+        !dragging && 'transition-[width] duration-150 ease-out motion-reduce:transition-none',
+      )}
+      style={{ width }}
+    >
+      {/* 不裁面板本身：图标栏的 hover 气泡要能溢出到工作区上方 */}
+      <div className="ui-pane flex min-h-0 w-full min-w-0 rounded-[10px]">
         {rail}
         <aside
           aria-label={ariaLabel}
-          className={cn('flex min-h-0 min-w-0 flex-1 flex-col', className)}
+          className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-r-[10px]', className)}
         >
           {children}
         </aside>
@@ -185,7 +191,7 @@ export function ResizableSidebar({
         onLostPointerCapture={handlePointerEnd}
         onDoubleClick={resetWidth}
         onKeyDown={handleKeyDown}
-        className="group/resize absolute -right-2 top-0 z-20 flex h-full w-2 cursor-col-resize items-stretch justify-center outline-none [--wails-draggable:no-drag]"
+        className="group/resize absolute -right-1.5 top-0 z-20 flex h-full w-2 cursor-col-resize items-stretch justify-center outline-none [--wails-draggable:no-drag]"
       >
         <span
           aria-hidden="true"

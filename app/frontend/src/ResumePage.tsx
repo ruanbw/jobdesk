@@ -956,7 +956,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
         </div>
       )}
 
-      {/* 左侧历史版本栏：卡片背景 + 可拖宽，与右侧工作区同一套 ui-sheet 几何 */}
+      {/* 左侧历史版本栏：贴窗口边 + 可拖宽，与右侧工作区之间留灰缝 */}
       <SidebarFrame ariaLabel={mode === 'versions' ? '简历版本' : '简历模板'}>
         <div className="h-[44px] shrink-0 [--wails-draggable:drag]" />
 
@@ -1173,7 +1173,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
       </SidebarFrame>
 
       {/* 右侧圆角悬浮工作区 */}
-      <section className="ui-sheet my-2 mr-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px]">
+      <section className="ui-pane my-1.5 mr-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[10px]">
         <header className="flex h-[44px] shrink-0 items-center justify-between gap-3 px-4 [--wails-draggable:drag]">
           {editor ? (
             <>

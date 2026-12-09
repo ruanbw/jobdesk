@@ -80,6 +80,10 @@ test('isJobCardLink：只认三站详情页链接', () => {
   assert.equal(isJobCardLink('https://jobs.zhaopin.com/CC123J456.htm'), true);
   assert.equal(isJobCardLink('https://www.zhaopin.com/companydetail/CZL150.htm'), false);
   assert.equal(isJobCardLink(''), false);
+  // 站外宿主不能靠路径子串冒充招聘站详情（此前全网匹配 /job_detail/、只查串里有没有 liepin.com）
+  assert.equal(isJobCardLink('https://evil.example/job_detail/abc.html'), false);
+  assert.equal(isJobCardLink('https://evil.example/liepin.com/job/123.shtml'), false);
+  assert.equal(isJobCardLink('https://www.liepin.com/zhaopin/?from=/job/123.shtml'), false, '查询串子串不算详情页');
 });
 
 test('智联列表：线上 .job-card 卡片能识别，卡片内没有岗位链接时 ID 为空', () => {
@@ -135,6 +139,9 @@ test('salaryFromText：只认短文本里的薪资形态', () => {
   assert.equal(salaryFromText('20-30k·14薪'), '20-30k·14薪');
   assert.equal(salaryFromText('1.5-2万'), '1.5-2万');
   assert.equal(salaryFromText('25K'), '25K');
+  assert.equal(salaryFromText('8000-12000元/月'), '8000-12000元/月');
+  assert.equal(salaryFromText('20,000-30,000元/月'), '20,000-30,000元/月');
+  assert.equal(salaryFromText('8千'), '8千', '单值千应识别');
   assert.equal(salaryFromText('2天前在线'), '');
   assert.equal(salaryFromText('已读'), '');
   assert.equal(salaryFromText(''), '');

@@ -1,4 +1,4 @@
-import { detectSource, JOB_SOURCES, type JobSource } from './sources.ts';
+import { detectSource, isJobDetailUrl, JOB_SOURCES, type JobSource } from './sources.ts';
 import { jobId } from './url.ts';
 
 /**
@@ -206,18 +206,27 @@ export function cardJobId(card: HTMLElement, adapter: ListAdapter): string {
   }
   return '';
 }
-/** 卡片链接是否指向岗位详情（有的站列表里混着公司页、专题页链接） */
+/** 卡片链接是否指向岗位详情（有的站列表里混着公司页、专题页链接）。
+ *  统一走 sources 的判定（hostname + pathname）：此前 BOSS 分支是全网子串匹配、
+ *  猎聘只要求串里出现域名，站外推广链接会被抽成无前缀 ID 污染「已看」匹配。 */
 export function isJobCardLink(href: string): boolean {
   if (!href) return false;
-  if (/\/job_detail\//.test(href)) return true;
-  // 只认 .shtml 会把猎聘公司页（/company/123.shtml）也算成岗位
-  if (/liepin\.com/i.test(href) && /\/(?:job|a)\/[^/?#]+\.shtml(?:[?#]|$)/.test(href)) return true;
-  return /\/jobdetail\/[^/?#]+\.htm|^https?:\/\/jobs\.zhaopin\.com\/[A-Za-z0-9]+\.htm/i.test(href);
+  // 相对路径（尚未补全成绝对 URL 的调用方）：宿主不可知，只认带明确详情形态的路径
+  if (href.startsWith('/')) {
+    const path = href.split(/[?#]/)[0] ?? '';
+    return (
+      /^\/job_detail\/[^/]+\/?$/i.test(path) ||
+      /^\/(?:job|a)\/[^/]+\.(?:shtml|html?)\/?$/i.test(path) ||
+      /^\/jobdetail\/[^/]+\.html?\/?$/i.test(path) ||
+      /^\/[A-Za-z0-9]+\.html?\/?$/i.test(path)
+    );
+  }
+  return isJobDetailUrl(href);
 }
 
 /** 猎聘等站的薪资没有稳定 class（只有哈希名），按文本形态兜底 */
 const SALARY_TEXT_RE =
-  /[\d,]+(?:\.\d+)?\s*[-~—–至]\s*[\d,]+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|[\d,]+(?:\.\d+)?\s*[kK万](?:·\d+薪)?/;
+  /[\d,]+(?:\.\d+)?\s*[-~—–至]\s*[\d,]+(?:\.\d+)?\s*(?:[kK千万](?:·\d+薪)?|元(?:\s*\/\s*月)?)|[\d,]+(?:\.\d+)?\s*[kK万千](?:·\d+薪)?|[\d,]{4,}\s*元(?:\s*\/\s*月)?/;
 
 const SALARY_NOISE_RE = /已读|刚刚|在线|活跃|\d+\s*(?:分钟|小时|天|日)前/;
 

@@ -123,7 +123,8 @@ const LIEPIN: ChatAdapter = {
       '[class*="chat-top"]',
       '[class*="im-header"]',
     ],
-    linkSelector: 'a[href*=".shtml"]',
+    // 收窄到岗位路径：宽泛的 .shtml 会把同栏的公司页链接（/company/*.shtml）当成岗位链接
+    linkSelector: 'a[href*="/job/"], a[href*="/a/"]',
     title: ['.job-title', '[class*="job-title"]', '[class*="job-name"]', '[class*="position-name"]'],
     salary: ['.job-salary', '[class*="salary"]'],
     company: ['.company-name', '[class*="company-name"]', '[class*="company"]'],
@@ -174,7 +175,8 @@ const ZHILIAN: ChatAdapter = {
       '[class*="position"]',
       '[class*="chat-header"]',
     ],
-    linkSelector: 'a[href*="/jobdetail/"], a[href*=".htm"]',
+    // 只认 /jobdetail/：宽泛的 .htm 会把公司页（/companydetail/*.htm）选成岗位链接
+    linkSelector: 'a[href*="/jobdetail/"]',
     title: ['.im-chat-header__job-title', '.im-chat-header__job-main', '[class*="job-title"]', '[class*="job-name"]'],
     salary: ['.salary', '[class*="salary"]'],
     company: ['.company-name', '[class*="company-name"]', '[class*="company"]'],

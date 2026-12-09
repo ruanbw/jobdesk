@@ -11,7 +11,7 @@ test('chatAdapter：按站点返回不同的输入框与消息选择器', () => 
   assert.notEqual(boss.sendButtonSelectors, liepin.sendButtonSelectors);
   assert.notEqual(liepin.messageItemSelectors, zhilian.messageItemSelectors);
   assert.equal(boss.jobHeader.linkSelector, 'a[href*="/job_detail/"]');
-  assert.equal(liepin.jobHeader.linkSelector, 'a[href*=".shtml"]');
+  assert.equal(liepin.jobHeader.linkSelector, 'a[href*="/job/"], a[href*="/a/"]', '猎聘只认岗位路径，不选公司页');
   assert.match(zhilian.jobHeader.linkSelector, /jobdetail/);
 });
 

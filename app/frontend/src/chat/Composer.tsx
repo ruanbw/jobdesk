@@ -52,7 +52,8 @@ export interface ComposerModelProps {
 interface ComposerProps {
   draft: string
   onDraftChange: (value: string) => void
-  onSend: (attachments: Attachment[]) => void
+  /** 返回是否送达成功：失败时保留附件让用户重试，而不是静默吞掉 */
+  onSend: (attachments: Attachment[]) => Promise<boolean>
   /** 内置斜杠命令（/new、/compact、/stop）的执行入口 */
   onCommand: (command: SlashCommand) => void
   onStop: () => void
@@ -179,7 +180,7 @@ export default function Composer({
     let rejected = ''
     let acceptedBytes = 0
     for (const file of files) {
-      if (attachments.length + accepted.length >= MAX_ATTACHMENTS) {
+      if (accepted.length >= MAX_ATTACHMENTS) {
         rejected = `最多 ${MAX_ATTACHMENTS} 个附件，多余的已忽略`
         break
       }
@@ -216,23 +217,25 @@ export default function Composer({
     if (rejected) setHint(rejected)
   }
 
+  // 基于最新状态的函数式更新：两次添加在途（大文件读取时又粘贴/拖拽）时，
+  // 后完成者按闭包里旧 attachments 计算会把先完成者的批次整批覆盖。数量/字节预检也在 updater 内基于 prev 做
   const mergeAttachments = (incoming: Attachment[]) => {
     if (incoming.length === 0) return
-    const current = attachments
-    const room = Math.max(0, MAX_ATTACHMENTS - current.length)
-    const currentBytes = current.reduce((sum, item) => sum + (item.size ?? 0), 0)
-    const kept: Attachment[] = []
-    let keptBytes = currentBytes
-    for (const item of incoming) {
-      if (kept.length >= room) break
-      if (keptBytes + (item.size ?? 0) > MAX_TOTAL_BYTES) break
-      kept.push(item)
-      keptBytes += item.size ?? 0
-    }
-    if (kept.length < incoming.length) {
-      setHint(`最多 ${MAX_ATTACHMENTS} 个附件、总计 32 MB，多余的已忽略`)
-    }
-    if (kept.length > 0) setAttachments([...current, ...kept])
+    setAttachments((current) => {
+      const room = Math.max(0, MAX_ATTACHMENTS - current.length)
+      let keptBytes = current.reduce((sum, item) => sum + (item.size ?? 0), 0)
+      const kept: Attachment[] = []
+      for (const item of incoming) {
+        if (kept.length >= room) break
+        if (keptBytes + (item.size ?? 0) > MAX_TOTAL_BYTES) break
+        kept.push(item)
+        keptBytes += item.size ?? 0
+      }
+      if (kept.length < incoming.length) {
+        setHint(`最多 ${MAX_ATTACHMENTS} 个附件、总计 32 MB，多余的已忽略`)
+      }
+      return kept.length > 0 ? [...current, ...kept] : current
+    })
   }
 
   const removeAttachment = (id: string) => {
@@ -303,7 +306,7 @@ export default function Composer({
     return commands.find((command) => command.source === 'builtin' && command.name === name) ?? null
   }
 
-  const submit = (textOverride?: string) => {
+  const submit = async (textOverride?: string) => {
     const text = (textOverride ?? draft).trim()
     const builtin = builtinOf(text)
     // 流式回复期间普通发送会被 useChat 拒绝：这里若仍清空附件，附件会被静默吞掉。
@@ -319,9 +322,12 @@ export default function Composer({
       return
     }
     if (!text && attachments.length === 0) return
-    onSend(attachments)
-    setAttachments([])
-    setHint('')
+    // 附件只在发送成功后清：后端拒绝（魔数不符/PDF 解析失败等）时保留让用户换文件重试，草稿文本由 useChat 恢复
+    const sent = await onSend(attachments)
+    if (sent) {
+      setAttachments([])
+      setHint('')
+    }
   }
 
   const choose = (command: SlashCommand) => {

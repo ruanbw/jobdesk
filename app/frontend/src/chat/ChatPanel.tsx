@@ -353,7 +353,7 @@ export default function ChatPanel({
       <Composer
         draft={chat.draft}
         onDraftChange={chat.setDraft}
-        onSend={(attachments) => void chat.sendText(chat.draft, attachments)}
+        onSend={(attachments) => chat.sendText(chat.draft, attachments)}
         onCommand={(command) => void chat.runCommand(command)}
         onStop={() => void chat.stop()}
         streaming={chat.streaming}

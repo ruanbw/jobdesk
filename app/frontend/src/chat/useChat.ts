@@ -64,7 +64,8 @@ export interface UseChatResult {
   bottomRef: React.RefObject<HTMLDivElement>
   createSession: () => Promise<void>
   removeSession: (id: string) => Promise<void>
-  sendText: (text: string, attachments?: Attachment[]) => Promise<void>
+  /** 返回是否成功送达：false 时调用方（Composer）保留附件不清空，草稿文本由这里恢复 */
+  sendText: (text: string, attachments?: Attachment[]) => Promise<boolean>
   stop: () => Promise<void>
   compact: () => Promise<void>
   /** 执行内置斜杠命令（/new、/compact、/stop） */
@@ -268,6 +269,10 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const atBottomRef = useRef(true)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const activeIdRef = useRef<string | null>(null)
+  const messagesRef = useRef<ChatMessage[]>([])
+  messagesRef.current = messages
+  // 每会话已落库回复的结算序号（message_end/agent_settled 到达时递增）：loadHistory 快照与事件竞态时据此判断要不要重拉
+  const settledSeqRef = useRef<Map<string, number>>(new Map())
   const pendingModelRef = useRef<string>('')
   const skipNextHistoryRef = useRef<string | null>(null)
   const handledJobChatNonceRef = useRef<number | null>(null)
@@ -310,13 +315,20 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   const loadHistory = useCallback(async (id: string) => {
     setError('')
     try {
-      const raw = await History(id)
-      if (activeIdRef.current !== id) return
-      const list = normalize(raw)
-      // 正在输出的那条消息还不在历史里：用实时缓冲把尾巴接回去
-      const live = streamTextRef.current.get(id)
-      if (live && live.trim()) list.push({ role: 'assistant', text: live, streaming: true })
-      setMessages(list)
+      // 快照竞态：History 生成后、await 续行前，message_end 可能已到并清掉实时缓冲，
+      // 快照却还不含那条已落库回复，整表覆盖会把刚完成的回复吞掉。结算序号推进过就重拉一次。
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const settledAtStart = settledSeqRef.current.get(id) ?? 0
+        const raw = await History(id)
+        if (activeIdRef.current !== id) return
+        if (attempt === 0 && (settledSeqRef.current.get(id) ?? 0) !== settledAtStart) continue
+        const list = normalize(raw)
+        // 正在输出的那条消息还不在历史里：用实时缓冲把尾巴接回去
+        const live = streamTextRef.current.get(id)
+        if (live && live.trim()) list.push({ role: 'assistant', text: live, streaming: true })
+        setMessages(list)
+        return
+      }
     } catch (err) {
       if (activeIdRef.current !== id) return
       setMessages([])
@@ -360,6 +372,13 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         setModels(list)
         setModelKey((prev) => prev || `${list[0].provider}/${list[0].id}`)
       }
+    } else {
+      // 加载失败别留着上个会话的模型显示：选择器会谎称当前会话用的就是它
+      setModelKey('')
+    }
+    if (thinkingRes.status === 'rejected') {
+      setLevels([])
+      setThinking('')
     }
     if (thinkingRes.status === 'fulfilled') {
       // SAFETY: ChatAPI.Thinking 返回 map{levels,current,model}（见 app/main.go），
@@ -447,6 +466,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   }, [])
 
   const changeModel = async (value: string) => {
+    const prevKey = modelKey
     setModelKey(value)
     if (!activeId) {
       pendingModelRef.current = value
@@ -458,25 +478,32 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       await SetModel(activeId, provider ?? '', modelId)
       await loadModelState(activeId)
     } catch (err) {
+      if (activeIdRef.current === activeId) setModelKey(prevKey)
       setError(`切换模型失败：${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
   const changeThinking = async (level: string) => {
     if (!activeId) return
+    const prevLevel = thinking
     setThinking(level)
     try {
       await SetThinking(activeId, level)
     } catch (err) {
+      if (activeIdRef.current === activeId) setThinking(prevLevel)
       setError(`设置推理强度失败：${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
   // 流结束的唯一入口：中断、进程退出、agent_settled 都走它，
-  // 同时清掉最后一条消息的 streaming 标记（否则气泡没有复制按钮、迟到 delta 还会继续写）
-  const finishStream = useCallback(() => {
-    streamTextRef.current.delete(activeIdRef.current ?? '')
-    runningRef.current.delete(activeIdRef.current ?? '')
+  // 同时清掉最后一条消息的 streaming 标记（否则气泡没有复制按钮、迟到 delta 还会继续写）。
+  // 必须按目标会话收尾：stop/发送失败的 await 回来时用户可能已切到别的会话，
+  // 用当时的 activeId 会误伤新会话（删它缓冲、清它流式态、允许在它生成时并发发送）。
+  const finishStreamFor = useCallback((conversationId: string) => {
+    if (!conversationId) return
+    streamTextRef.current.delete(conversationId)
+    runningRef.current.delete(conversationId)
+    if (conversationId !== activeIdRef.current) return
     setStreaming(false)
     setRetry(null)
     setMessages((current) => {
@@ -490,6 +517,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       current.map((item) => (item.status === 'running' ? { ...item, status: 'done' as const } : item)),
     )
   }, [])
+  const finishStream = useCallback(() => {
+    finishStreamFor(activeIdRef.current ?? '')
+  }, [finishStreamFor])
 
   // pi 的事件流。记账（实时正文缓冲）对所有会话都做，渲染只做当前会话：
   // 切走的会话仍在输出，切回来要能接上；否则只剩切换之后收到的增量。
@@ -518,6 +548,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         streamTextRef.current.delete(conversationId)
       }
       if (event.type === 'agent_settled' || event.type === 'process_exit') runningRef.current.delete(conversationId)
+      if (event.type === 'message_end' || event.type === 'agent_settled' || event.type === 'process_exit') {
+        settledSeqRef.current.set(conversationId, (settledSeqRef.current.get(conversationId) ?? 0) + 1)
+      }
 
       if (conversationId !== activeIdRef.current) return
 
@@ -675,12 +708,17 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     const prompt = buildJobChatPrompt(pendingJobChat)
     const run = async () => {
       startingJobChatRef.current = true
+      // 先快照当前会话视图：新建/发送失败时恢复它，而不是把界面洗成幻影提示或空白
+      const snapshotMessages = messagesRef.current
+      const snapshotActiveId = activeIdRef.current
+      let createdId: string | null = null
       setError('')
       setDraft('')
       setMessages([{ role: 'user', text: prompt }])
       setStreaming(true)
       try {
         const conversation = await NewJobSession(pendingJobChat.jobId)
+        createdId = conversation.id
         activeIdRef.current = conversation.id
         skipNextHistoryRef.current = conversation.id
         setActiveId(conversation.id)
@@ -690,7 +728,14 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         await SendWithAttachments(conversation.id, prompt, [], [])
         await loadConversations()
       } catch (err) {
-        setStreaming(false)
+        // 仍停在本次新建的会话（或还未切走）才恢复快照；用户中途手动切了别的会话则不覆盖他的视图
+        const expectedActive = createdId ?? snapshotActiveId
+        if (activeIdRef.current === expectedActive) {
+          activeIdRef.current = snapshotActiveId
+          setActiveId(snapshotActiveId)
+          setMessages(snapshotMessages)
+          setStreaming(false)
+        }
         setError(`发起岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
       } finally {
         startingJobChatRef.current = false
@@ -709,12 +754,16 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
 
     const run = async () => {
       startingJobChatRef.current = true
+      const snapshotMessages = messagesRef.current
+      const snapshotActiveId = activeIdRef.current
+      let createdId: string | null = null
       setError('')
       setDraft('')
       setMessages([])
       setStreaming(false)
       try {
         const conversation = await NewJobSession(pendingJobMention.jobId)
+        createdId = conversation.id
         keepMentionsRef.current = conversation.id
         activeIdRef.current = conversation.id
         skipNextHistoryRef.current = conversation.id
@@ -726,6 +775,12 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         ])
         requestAnimationFrame(() => textareaRef.current?.focus())
       } catch (err) {
+        const expectedActive = createdId ?? snapshotActiveId
+        if (activeIdRef.current === expectedActive) {
+          activeIdRef.current = snapshotActiveId
+          setActiveId(snapshotActiveId)
+          setMessages(snapshotMessages)
+        }
         setError(`打开岗位对话失败：${err instanceof Error ? err.message : String(err)}`)
       } finally {
         startingJobChatRef.current = false
@@ -756,7 +811,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     const refs = mentions.map(({ id, title, company }) => ({ id, title, company: company ?? '' }))
     // streaming 是 state，NewSession() 之前还没置位；用 ref 立即封住重入，
     // 否则连点 Enter 会建两个会话、并在两边各发一次
-    if ((!text && files.length === 0 && refs.length === 0) || streaming || sendingRef.current) return
+    if ((!text && files.length === 0 && refs.length === 0) || streaming || sendingRef.current) return false
     sendingRef.current = true
     setDraft('')
     setError('')
@@ -775,7 +830,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         sendingRef.current = false
         setDraft((prev) => (prev.trim() === '' ? rawText : prev))
         setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
-        return
+        return false
       }
     }
 
@@ -801,12 +856,17 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       await SendWithAttachments(targetId, text, files, refs)
       setMentions([])
       await loadConversations()
+      return true
     } catch (err) {
-      setStreaming(false)
-      // 发送失败：恢复草稿并移除刚插的乐观气泡，避免文字丢失、界面留幻影气泡
-      setDraft((prev) => (prev.trim() === '' ? rawText : prev))
-      setMessages((current) => current.filter((item) => item !== optimistic))
+      // 发送失败的收尾只在仍停留在目标会话时改全局流式态；已切走则不误伤新会话的生成状态
+      if (activeIdRef.current === targetId) {
+        setStreaming(false)
+        // 恢复草稿并移除刚插的乐观气泡，避免文字丢失、界面留幻影气泡（附件由 Composer 按返回值保留）
+        setDraft((prev) => (prev.trim() === '' ? rawText : prev))
+        setMessages((current) => current.filter((item) => item !== optimistic))
+      }
       setError(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       // 发送请求已返回；后续回复走事件流，因此这里就允许下一次发送
       sendingRef.current = false
@@ -814,15 +874,18 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
   }
 
   const stop = async () => {
-    if (!activeId) return
+    const targetId = activeIdRef.current
+    if (!targetId) return
     try {
-      await Stop(activeId)
-      finishStream()
+      await Stop(targetId)
+      finishStreamFor(targetId)
     } catch (err) {
       // pi 子进程已退出时 Stop 会报错；这时同样要结束流式态，
       // 否则界面永久卡在「正在思考」，发送按钮不出现
-      finishStream()
-      setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
+      finishStreamFor(targetId)
+      if (activeIdRef.current === targetId) {
+        setError(`中断失败：${err instanceof Error ? err.message : String(err)}`)
+      }
     }
   }
 

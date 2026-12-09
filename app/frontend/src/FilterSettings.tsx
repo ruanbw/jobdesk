@@ -202,22 +202,27 @@ export default function FilterSettings() {
       // 数据到达前禁用保存：否则默认值会把服务器上已有的自定义规则覆盖掉
       if (!loaded) return
       const normalized = normalizeRules(nextRules)
+      const prevRules = rules
+      const prevSettings = settings
       setRules(normalized)
       setSaving(true)
       try {
-        const base = settings ?? (await Settings())
+        // 保活子页快照可能过期：重新拉取最新设置只覆盖 filterRules；先存成功再提交本地状态，失败回滚到保存前
+        const base = await Settings()
         const nextSettings: UpdateSettings = { ...base, filterRules: normalized }
         setSettings(nextSettings)
         await SaveSettings(nextSettings)
         setStatus({ text: okText, kind: 'ok' })
       } catch (err) {
+        setRules(prevRules)
+        setSettings(prevSettings)
         const msg = err instanceof Error ? err.message : String(err ?? '')
         setStatus({ text: `保存失败：${msg || '无法连接本地服务'}`, kind: 'error' })
       } finally {
         setSaving(false)
       }
     },
-    [loaded, settings],
+    [loaded, settings, rules],
   )
 
   const onSaveClick = async () => {

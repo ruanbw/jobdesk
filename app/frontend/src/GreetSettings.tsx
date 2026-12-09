@@ -78,7 +78,8 @@ function nearestMaxCharsOption(maxChars: number): string {
 }
 
 export default function GreetSettings() {
-  const [settings, setSettings] = useState<AppSettings | null>(null)
+  // 保存前总重新拉取最新设置（见 persist），这里只保留写回执、不再读本地快照做 base
+  const [, setSettings] = useState<AppSettings | null>(null)
   const [prefs, setPrefs] = useState<GreetPrefs>(DEFAULT_PREFS)
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -103,7 +104,9 @@ export default function GreetSettings() {
     setBusy(true)
     setStatus(null)
     try {
-      const base = settings ?? (await Settings())
+      // 子页被保活、settings 可能是首次挂载的过期快照：整对象保存前必须重新拉取最新设置再合并本页字段，
+      // 否则返回本页点保存会把其它子页刚改的主题/规则/更新偏好静默回滚
+      const base = await Settings()
       const cleaned: GreetPrefs = {
         ...nextPrefs,
         extraNote: nextPrefs.extraNote.trim(),

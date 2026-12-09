@@ -123,7 +123,8 @@ export default function Appearance() {
     setCurrentTheme(theme)
     applyTheme(theme)
     try {
-      const base = settings ?? (await Settings())
+      // 保活子页的 settings 快照可能已过期：保存前重新拉取，只覆盖 theme 字段
+      const base = await Settings()
       const next = { ...base, theme }
       setSettings(next)
       await SaveSettings(next)

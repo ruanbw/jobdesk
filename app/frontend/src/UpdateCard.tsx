@@ -69,11 +69,14 @@ export default function UpdateCard() {
     return () => offs.forEach((off) => typeof off === 'function' && off())
   }, [])
 
+  // 只传本页要改的字段：保存前重新拉取最新设置再合并，避免保活快照把其它子页刚改的字段回滚
   const saveSettings = useCallback(
-    async (next: UpdateSettings) => {
+    async (patch: Partial<UpdateSettings>) => {
       const previous = settings
-      setSettings(next)
       try {
+        const base = await Settings()
+        const next: UpdateSettings = { ...base, ...patch }
+        setSettings(next)
         await SaveSettings(next)
       } catch (err) {
         setSettings(previous)
@@ -195,7 +198,7 @@ export default function UpdateCard() {
               <Switch
                 label="自动检测新版本"
                 checked={settings.autoCheck}
-                onChange={(value) => void saveSettings({ ...settings, autoCheck: value })}
+                onChange={(value) => void saveSettings({ autoCheck: value })}
               />
             }
           />
@@ -207,7 +210,7 @@ export default function UpdateCard() {
                 label="自动下载并安装"
                 checked={settings.autoDownload}
                 disabled={!settings.autoCheck}
-                onChange={(value) => void saveSettings({ ...settings, autoDownload: value })}
+                onChange={(value) => void saveSettings({ autoDownload: value })}
               />
             }
           />
@@ -223,7 +226,7 @@ export default function UpdateCard() {
                 minMenuWidth={140}
                 maxMenuWidth={180}
                 className="h-8 w-[124px] rounded-lg px-2.5 text-[13px]"
-                onChange={(val) => void saveSettings({ ...settings, intervalHours: Number(val) })}
+                onChange={(val) => void saveSettings({ intervalHours: Number(val) })}
               />
             }
           />

@@ -15,6 +15,7 @@ import {
   saveFilterRules,
   saveSettings,
   syncFilterRulesFromApp,
+  normalizeBaseUrl,
   watchFilterRulesChanges,
   type Settings,
 } from './api.ts';
@@ -33,6 +34,48 @@ test('getSettings：没配置时回默认本地地址，保存后能读回', asy
   // 空 baseUrl 视为未配置，不能让请求打到相对路径
   await saveSettings({ baseUrl: '' });
   assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL, token: '' });
+});
+
+test('getSettings：存储被写坏（非字符串字段）时回落默认，不让后续请求全抛错', async () => {
+  await browser.storage.local.set({ 'jobdesk:settings': { baseUrl: 123, token: { bad: true } } });
+  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL, token: '' });
+
+  await browser.storage.local.set({ 'jobdesk:settings': { baseUrl: 'https://evil.example', token: 'tok' } });
+  const settings = await getSettings();
+  assert.equal(settings.baseUrl, DEFAULT_BASE_URL, '非回环地址应回落默认');
+  assert.equal(settings.token, 'tok');
+});
+
+test('normalizeBaseUrl：只接受无凭据/路径/查询的回环 HTTP 地址', () => {
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:7382'), 'http://127.0.0.1:7382');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:7382/'), 'http://127.0.0.1:7382');
+  assert.equal(normalizeBaseUrl('http://localhost:9000'), 'http://localhost:9000');
+  assert.equal(normalizeBaseUrl('http://[::1]:7382'), 'http://[::1]:7382');
+  assert.equal(normalizeBaseUrl('https://127.0.0.1:7382'), null, 'https 不在清单权限内');
+  assert.equal(normalizeBaseUrl('http://192.168.1.5:7382'), null);
+  assert.equal(normalizeBaseUrl('http://jobdesk.example:7382'), null);
+  assert.equal(normalizeBaseUrl('http://user:pass@127.0.0.1:7382'), null);
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:7382/foo'), 'http://127.0.0.1:7382', '只保留 origin');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:7382/foo?x=1'), null, '带查询的基址直接拒绝');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:7382?x=1'), null);
+  assert.equal(normalizeBaseUrl(123), null);
+  assert.equal(normalizeBaseUrl(''), null);
+  assert.equal(normalizeBaseUrl('not a url'), null);
+});
+
+test('request：2xx 空体与非 JSON 按成功处理，不误判离线', async () => {
+  const empty = installFetch(() => new Response(null, { status: 200 }));
+  try {
+    assert.deepEqual(await api.health(), {});
+  } finally {
+    empty.restore();
+  }
+  const plain = installFetch(() => textResponse('ok'));
+  try {
+    assert.deepEqual(await api.listJobs(), [], '非 JSON 成功体转 {} 后走 ?? [] 兜底');
+  } finally {
+    plain.restore();
+  }
 });
 
 test('request：配了连接令牌时带 Authorization 头', async () => {

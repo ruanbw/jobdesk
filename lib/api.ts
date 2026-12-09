@@ -164,10 +164,35 @@ const FILTER_RULES_KEY = 'jobdesk:filterRules';
 // 离线期间改过规则、还没推给桌面端
 const FILTER_RULES_DIRTY_KEY = 'jobdesk:filterRulesDirty';
 
+/** 连接令牌只配发往本机回环地址：桌面端本身只接受回环 Host，
+ *  非回环（含 https、局域网域名、带账号密码/路径/查询的地址）一律拒绝，
+ *  避免把令牌明文发给任意地址，也避免拼出畸形请求路径。 */
+export function normalizeBaseUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:') return null;
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1');
+  if (!['127.0.0.1', 'localhost', '::1'].includes(hostname)) return null;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  // 只保留 origin：桌面端 API 挂在根路径，带 pathname 的地址拼 /api 会拼错
+  return parsed.origin;
+}
+
 export async function getSettings(): Promise<Settings> {
   const stored = await browser.storage.local.get(SETTINGS_KEY);
   const value = (stored[SETTINGS_KEY] as Partial<Settings> | undefined) ?? {};
-  return { baseUrl: value.baseUrl || DEFAULT_BASE_URL, token: value.token || '' };
+  // 类型守卫：存储被写坏（如 {baseUrl:123}）时回落默认，而不是让此后每个请求都抛错
+  return {
+    baseUrl: normalizeBaseUrl(value.baseUrl) ?? DEFAULT_BASE_URL,
+    token: typeof value.token === 'string' ? value.token : '',
+  };
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
@@ -224,10 +249,14 @@ export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; on
     const pushed = await pushPendingFilterRules();
     return { rules: await loadCachedFilterRules(), online: pushed };
   }
+  const localBefore = await loadCachedFilterRules();
   try {
     const remote = await api.getSettings();
-    // 拉取期间本地可能刚产生未推送的修改：远端是旧值，不许覆盖
+    // 拉取期间本地可能刚产生未推送的修改：远端是旧值，不许覆盖（dirty 或本地缓存已变化都算）
     if (await hasPendingFilterRules()) {
+      return { rules: await loadCachedFilterRules(), online: true };
+    }
+    if (!sameRules(await loadCachedFilterRules(), localBefore)) {
       return { rules: await loadCachedFilterRules(), online: true };
     }
     if (remote.filterRules) {
@@ -246,12 +275,18 @@ export async function saveFilterRules(rules: FilterRules): Promise<{ rules: Filt
   const normalized = await saveCachedFilterRules(rules);
   try {
     const res = await api.saveFilterRules(normalized);
-    const saved = res.filterRules ? await saveCachedFilterRules(res.filterRules) : normalized;
-    // 推送期间本地被别的上下文改成了新值：不能清 dirty，否则新值会被下一次远端拉取覆盖
+    // 先比对再回写响应回显：推送在途窗口里另一个上下文可能已存了新值，
+    // 无条件回写旧回显会把它覆盖掉，且覆盖后一致性检查必然「相等」而误报同步成功
     const current = await loadCachedFilterRules();
-    if (!sameRules(current, saved)) {
+    if (!sameRules(current, normalized)) {
       await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: true });
       return { rules: current, synced: false };
+    }
+    const saved = res.filterRules ? await saveCachedFilterRules(res.filterRules) : normalized;
+    const after = await loadCachedFilterRules();
+    if (!sameRules(after, saved)) {
+      await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: true });
+      return { rules: after, synced: false };
     }
     await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
     return { rules: saved, synced: true };
@@ -298,9 +333,10 @@ async function request<T>(
   tokenOverride?: string,
 ): Promise<T> {
   const settings = await getSettings();
-  const baseUrl = baseUrlOverride ?? settings.baseUrl;
+  const baseUrl = normalizeBaseUrl(baseUrlOverride ?? settings.baseUrl);
+  if (!baseUrl) throw new Error('桌面端地址必须是本机回环 HTTP 地址（如 http://127.0.0.1:7382）');
   const token = tokenOverride ?? settings.token ?? '';
-  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
+  const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -316,7 +352,14 @@ async function request<T>(
     err.status = response.status;
     throw err;
   }
-  return (await response.json()) as T;
+  // 2xx 空体 / 非 JSON 按成功处理：此前无条件 response.json() 会把已成功的请求误判离线并反复重试（visit 还重复计数）
+  const text = await response.text().catch(() => '');
+  if (!text.trim()) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return {} as T;
+  }
 }
 
 export const api = {

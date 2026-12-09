@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,7 +120,7 @@ func TestNewerVersion(t *testing.T) {
 func TestCheckReportsBlocked(t *testing.T) {
 	withTempAppDir(t)
 
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestCheckReportsBlocked(t *testing.T) {
 	}))
 	defer server.Close()
 
-	service, err := New("0.1.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
+	service, err := New("0.1.0", server.URL, base64.StdEncoding.EncodeToString(pub), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

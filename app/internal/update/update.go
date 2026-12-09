@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -42,6 +43,11 @@ type Service struct {
 	up      *updater.Updater
 	current string
 	emit    func(string, any)
+
+	manifestURL string
+	publicKey   ed25519.PublicKey
+	// verifiedVersion 是最近一次整份清单验签通过的版本号，Install 据此决定是否还要重验
+	verifiedVersion string
 
 	// installMu 串行完整安装流程（prepare 在调用方、service 内只锁 DownloadAndInstall 段，
 	// 调用方层面的 prepareUpdate 竞态由 main 的安装入口顺序保证；这里防双击并发 Install 互踩状态）
@@ -102,7 +108,7 @@ func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, 
 		return nil, errors.New("没有配置更新清单地址")
 	}
 
-	service := &Service{current: currentVersion, emit: emit}
+	service := &Service{current: currentVersion, emit: emit, manifestURL: manifestURL}
 	service.up = updater.New(host{
 		emit: emit,
 		quit: quit,
@@ -134,6 +140,7 @@ func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, 
 		return nil, errors.New("没有配置更新公钥，拒绝初始化更新服务")
 	}
 	config.PublicKey = rawKey
+	service.publicKey = ed25519.PublicKey(rawKey)
 	if err := service.up.Init(config); err != nil {
 		return nil, err
 	}
@@ -151,6 +158,12 @@ func (s *Service) Check(ctx context.Context) (Info, error) {
 	}
 	if release == nil {
 		return info, nil
+	}
+
+	// 整份清单验签：Wails 只验产物 digest 签名，清单元数据（版本号）不在签名内——
+	// 控制清单者可把旧产物重排进大版本号重复降级。验不过直接报错，不报「有新版」。
+	if err := s.verifyReleaseManifest(ctx, release.Version); err != nil {
+		return info, err
 	}
 
 	s.mu.Lock()
@@ -193,6 +206,15 @@ func (s *Service) Install(ctx context.Context) error {
 			return err
 		}
 		version = info.Latest
+	}
+
+	s.mu.Lock()
+	alreadyVerified := s.verifiedVersion != "" && strings.TrimPrefix(s.verifiedVersion, "v") == strings.TrimPrefix(version, "v")
+	s.mu.Unlock()
+	if !alreadyVerified {
+		if err := s.verifyReleaseManifest(ctx, version); err != nil {
+			return err
+		}
 	}
 
 	err := s.up.DownloadAndInstall(ctx)
@@ -267,6 +289,11 @@ type manifest struct {
 
 	Artifacts []manifestArtifact `json:"artifacts"`
 	Runtime   *manifestRuntime   `json:"runtime,omitempty"`
+
+	// Signature 是整份清单（去掉本字段后的规范化 JSON）的 ed25519 签名。
+	// 产物级签名只覆盖 digest：控制清单者能把旧的合法签名产物重排进新版本号冒充新版安装（重复降级）。
+	// 清单级签名覆盖 version/publishedAt 与每产物的 platform/arch/url/size/digest，改任何一项都验不过。
+	Signature string `json:"signature,omitempty"`
 }
 
 // ManifestOptions 是 BuildManifest 的元信息。
@@ -309,7 +336,43 @@ func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.Priva
 		out.Runtime = &manifestRuntime{Version: opts.RuntimeVersion, Artifacts: runtimes}
 	}
 
+	canonical, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	out.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, canonical))
 	return json.MarshalIndent(out, "", "  ")
+}
+
+/** verifyManifestSignature 校验整份清单签名：解码后去掉 signature 字段重新规范化序列化，与签名比对。
+ *  struct 字段序固定，构建端与校验端用同一序列化，逐字节可复现。 */
+func verifyManifestSignature(raw []byte, publicKey ed25519.PublicKey) (*manifest, error) {
+	if len(publicKey) != ed25519.PublicKeySize {
+		return nil, errors.New("没有配置更新公钥，拒绝信任更新清单")
+	}
+	var doc manifest
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("更新清单解析失败: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, errors.New("更新清单包含尾随数据")
+	}
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(doc.Signature))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return nil, errors.New("更新清单缺少有效的整份签名")
+	}
+	doc.Signature = ""
+	canonical, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(publicKey, canonical, sig) {
+		return nil, errors.New("更新清单签名校验失败")
+	}
+	return &doc, nil
 }
 
 // buildArtifacts 把一个 Artifact 列表算成带 sha256 + ed25519 签名的清单条目。
@@ -403,7 +466,7 @@ func EnsureRuntime(ctx context.Context, manifestURL string, publicKey ed25519.Pu
 	// 没有已装运行时（thin 包无内置 runtime、或 appdata 里被删/损坏）时同样允许从清单自举下载：
 	// 此前直接返回假设由 ensureRuntime 复制，但 thin 包根本没有可复制的那份，运行时永久不可用。
 	// 有内置副本的包在 EnsureRuntime 之前已被 ensureRuntime 复制好，走下面的版本比对路径。
-	doc, err := fetchManifest(ctx, manifestURL)
+	doc, err := fetchManifest(ctx, manifestURL, publicKey)
 	if err != nil {
 		return "", err
 	}
@@ -546,10 +609,56 @@ func hasRuntimeBin(dir string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
-// manifestDoc 只取清单里运行时需要的部分；其余字段（应用产物、notes）不关心。
-type manifestDoc struct {
-	SchemaVersion int              `json:"schemaVersion"`
-	Runtime       *manifestRuntime `json:"runtime"`
+// fetchVerifiedManifest 拉取清单原文并验整份签名；任何验不过都拒绝信任（调用方据此中止更新）。
+func fetchVerifiedManifest(ctx context.Context, url string, publicKey ed25519.PublicKey) (*manifest, error) {
+	if err := checkDownloadURL(url); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := safeDownloadClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("更新清单: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("更新清单: %s", res.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if err != nil {
+		return nil, fmt.Errorf("更新清单: %w", err)
+	}
+	doc, err := verifyManifestSignature(raw, publicKey)
+	if err != nil {
+		return nil, err
+	}
+	if doc.SchemaVersion > 1 {
+		return nil, fmt.Errorf("更新清单的 schemaVersion %d 比客户端新", doc.SchemaVersion)
+	}
+	return doc, nil
+}
+
+// verifyReleaseManifest 确认 Wails 拿到的 Release 与我们验过签的清单是同一版本（防重排旧产物冒充新版）。
+func (s *Service) verifyReleaseManifest(ctx context.Context, releaseVersion string) error {
+	if len(s.publicKey) != ed25519.PublicKeySize || s.manifestURL == "" {
+		return errors.New("没有配置更新公钥/清单地址，拒绝安装未验签更新")
+	}
+	doc, err := fetchVerifiedManifest(ctx, s.manifestURL, s.publicKey)
+	if err != nil {
+		return err
+	}
+	if strings.TrimPrefix(doc.Version, "v") != strings.TrimPrefix(releaseVersion, "v") {
+		return fmt.Errorf("更新清单版本 %s 与检查到的发布版本 %s 不一致，拒绝安装", doc.Version, releaseVersion)
+	}
+	s.mu.Lock()
+	s.verifiedVersion = doc.Version
+	s.mu.Unlock()
+	return nil
 }
 
 // safeDownloadClient 逐跳复查重定向：每跳都过 checkDownloadURL，且禁止 https→http 降级
@@ -571,33 +680,10 @@ func safeDownloadClient() *http.Client {
 	}
 }
 
-func fetchManifest(ctx context.Context, url string) (*manifestDoc, error) {
-	if err := checkDownloadURL(url); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	res, err := safeDownloadClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("更新清单: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("更新清单: %s", res.Status)
-	}
-	var doc manifestDoc
-	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&doc); err != nil {
-		return nil, fmt.Errorf("更新清单: %w", err)
-	}
-	if doc.SchemaVersion > 1 {
-		return nil, fmt.Errorf("更新清单的 schemaVersion %d 比客户端新", doc.SchemaVersion)
-	}
-	return &doc, nil
+// fetchManifest 拉 runtime 清单走同一条整份验签路径（未签名/被篡改的清单一律不认，
+// 否则改清单里的 runtime version 就能配合旧签名 zip 绕版本地板）。
+func fetchManifest(ctx context.Context, url string, publicKey ed25519.PublicKey) (*manifest, error) {
+	return fetchVerifiedManifest(ctx, url, publicKey)
 }
 
 func pickArtifact(list []manifestArtifact, goos, goarch string) (manifestArtifact, bool) {

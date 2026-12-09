@@ -134,7 +134,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	service, err := New("0.1.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
+	service, err := New("0.1.0", server.URL, base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 		t.Errorf("notes = %q", info.Notes)
 	}
 
-	upToDate, err := New("0.2.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
+	upToDate, err := New("0.2.0", server.URL, base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +230,11 @@ func runtimeManifest(t *testing.T, version, url, file string, key ed25519.Privat
 			}},
 		},
 	}
+	canonical, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(key, canonical))
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -420,15 +425,19 @@ func TestUnzipRuntimeRejectsTraversal(t *testing.T) {
 }
 
 func TestEnsureRuntimeNeedsInstalledRuntime(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 目录里没有 bun（thin 包：没有内置副本可复制）：应去清单自举。
 	// 这里清单没有 runtime 段，所以拿不到可装的包、保持现状（不下载、不报错）。
+	unsigned := manifest{SchemaVersion: 1, Version: "0.2.0", Artifacts: []manifestArtifact{}}
+	canonical, _ := json.MarshalIndent(unsigned, "", "  ")
+	unsigned.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, canonical))
+	rawManifest, _ := json.Marshal(unsigned)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"schemaVersion":1,"version":"0.2.0","artifacts":[]}`))
+		_, _ = w.Write(rawManifest)
 	}))
 	defer server.Close()
 	dir := filepath.Join(t.TempDir(), "runtime")
@@ -551,4 +560,58 @@ func mustParseURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// 整份清单签名：构建出的清单必须能验过；改版本号或产物 URL 都要验不过
+// （此前签名只覆盖 digest，控制清单者可把旧产物重排进新版本号冒充新版反复降级）。
+func TestManifestSignatureCoversMetadata(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "jobdesk.zip")
+	if err := os.WriteFile(artifact, []byte("pkg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := BuildManifest(ManifestOptions{
+		Version: "0.2.0", BaseURL: "https://example.test/dl",
+	}, []Artifact{{Platform: "darwin", Arch: "arm64", File: artifact}}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := verifyManifestSignature(raw, pub)
+	if err != nil {
+		t.Fatalf("合法清单应验过: %v", err)
+	}
+	if doc.Version != "0.2.0" {
+		t.Fatalf("Version = %q", doc.Version)
+	}
+
+	// 篡改版本号（模拟重排旧产物冒充 999.0.0）
+	var tampered manifest
+	if err := json.Unmarshal(raw, &tampered); err != nil {
+		t.Fatal(err)
+	}
+	tampered.Version = "999.0.0"
+	tamperedRaw, _ := json.Marshal(tampered)
+	if _, err := verifyManifestSignature(tamperedRaw, pub); err == nil {
+		t.Fatal("改版本号的清单应验不过")
+	}
+
+	// 篡改产物 URL 指向攻击者服务器
+	var tampered2 manifest
+	if err := json.Unmarshal(raw, &tampered2); err != nil {
+		t.Fatal(err)
+	}
+	tampered2.Artifacts[0].URL = "https://evil.example/pkg.zip"
+	tampered2Raw, _ := json.Marshal(tampered2)
+	if _, err := verifyManifestSignature(tampered2Raw, pub); err == nil {
+		t.Fatal("改产物 URL 的清单应验不过")
+	}
+
+	// 未签名清单（旧格式）直接拒绝
+	if _, err := verifyManifestSignature([]byte(`{"schemaVersion":1,"version":"0.2.0","artifacts":[]}`), pub); err == nil {
+		t.Fatal("无签名清单应被拒绝")
+	}
 }

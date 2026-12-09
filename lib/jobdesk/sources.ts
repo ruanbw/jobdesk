@@ -48,13 +48,35 @@ export const JOB_SOURCE_IDS: JobSource[] = ['boss', 'liepin', 'zhilian'];
 
 const DEFAULT_SOURCE: JobSource = 'boss';
 
+/** 先用 URL 解析出 hostname 与 pathname，再分别判定来源与路径形态。
+ *  早期实现直接在整串上做子串正则，查询串里的 `/job_detail/` 会被误当成岗位 ID，
+ *  还可能与 BOSS 的无前缀 ID 碰撞；现在宿主与路径永远分开判定。 */
+function parseWebUrl(raw: string): { hostname: string; pathname: string } | null {
+  const value = raw.trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return { hostname: parsed.hostname.toLowerCase(), pathname: parsed.pathname };
+  } catch {
+    // 相对路径（列表卡片在补全成绝对 URL 之前）：只有路径、没有宿主
+    const path = value.split(/[?#]/)[0] ?? '';
+    return path.startsWith('/') ? { hostname: '', pathname: path } : null;
+  }
+}
+
+function sourceFromHostname(hostname: string): JobSource | null {
+  if (!hostname) return null;
+  if (hostname === 'zhipin.com' || hostname.endsWith('.zhipin.com')) return 'boss';
+  if (hostname === 'liepin.com' || hostname.endsWith('.liepin.com')) return 'liepin';
+  if (hostname === 'zhaopin.com' || hostname.endsWith('.zhaopin.com')) return 'zhilian';
+  return null;
+}
+
 /** 从任意 URL 识别来源；不属于三个站点时返回 null（不是招聘站页面） */
 export function detectSource(url?: string): JobSource | null {
   if (!url) return null;
-  for (const meta of JOB_SOURCE_IDS.map((id) => JOB_SOURCES[id])) {
-    if (meta.host.test(url)) return meta.id;
-  }
-  return null;
+  const parsed = parseWebUrl(url);
+  return parsed ? sourceFromHostname(parsed.hostname) : null;
 }
 
 /** 把可能来自旧数据 / 用户输入的来源值收敛成合法来源（空值按 BOSS 处理，与库里的默认值一致） */
@@ -76,49 +98,69 @@ export function sourceShort(value?: string | null): string {
   return sourceMeta(value).short;
 }
 
+/** 三站详情页路径形态（只对 pathname 匹配；后缀 .html/.htm/.shtml 统一剥除，容忍尾随斜杠）。
+ *  BOSS 的捕获组保留 `.html` 后缀：库里历史数据就是 `<id>.html`，改了会全部对不上。 */
+const BOSS_DETAIL_RE = /^\/job_detail\/([^/]+?)\/?$/i;
+const LIEPIN_DETAIL_RE = /^\/(?:job|a)\/([^/]+?)(?:\.shtml|\.html?)?\/?$/i;
+const ZHILIAN_DETAIL_RE = /^\/jobdetail\/([^/]+?)(?:\.html?)?\/?$/i;
+/** 老版智联详情页：只允许 jobs 子域的裸 ID 路径，主站的 /companydetail/ 是公司页 */
+const ZHILIAN_LEGACY_RE = /^\/([A-Za-z0-9]+)(?:\.html?)?\/?$/i;
+
+function isLegacyHost(hostname: string): boolean {
+  return hostname === 'jobs.zhaopin.com';
+}
+
 /**
  * 岗位 ID 必须跨站唯一：三站都可能有同一个纯数字 ID。
  * BOSS 沿用历史规则（`<id>.html`，库里的旧数据不能失效），新站点加来源前缀。
+ * 取不到 ID（非详情页、未知宿主）返回空串，由调用方门控，不要拿整条 URL 当 ID 用——
+ * 那会让同一岗位在「整串 ID」与「正常 ID」下各建一份档案，跨站还可能碰撞。
  */
 export function jobId(url: string): string {
-  const raw = (url || '').trim();
-  if (!raw) return '';
+  const parsed = parseWebUrl(url || '');
+  if (!parsed) return '';
+  const { hostname, pathname } = parsed;
+  const source = sourceFromHostname(hostname);
 
-  const bossID = /\/job_detail\/([^/?#]+)/.exec(raw)?.[1];
-  if (bossID) return bossID;
+  // 宿主不是三个招聘站：路径再像也不能认（防站外页面伪造 BOSS 式 ID）
+  if (hostname && !source) return '';
 
-  if (JOB_SOURCES.liepin.host.test(raw)) {
+  if (source === 'boss' || !hostname) {
+    const bossID = BOSS_DETAIL_RE.exec(pathname)?.[1];
+    if (bossID) return bossID;
+  }
+
+  if (source === 'liepin' || !hostname) {
     // 企业直招页 /job/<id>.shtml，猎头职位页 /a/<id>.shtml
-    const liepinID = /\/job\/([^/?#]+?)(?:\.shtml)?(?:[?#]|$)/.exec(raw)?.[1]
-      ?? /\/a\/([^/?#]+?)(?:\.shtml)?(?:[?#]|$)/.exec(raw)?.[1];
+    const liepinID = LIEPIN_DETAIL_RE.exec(pathname)?.[1];
     if (liepinID) return `liepin-${liepinID}`;
   }
 
-  if (JOB_SOURCES.zhilian.host.test(raw)) {
-    const modern = /\/jobdetail\/([^/?#]+?)(?:\.htm)?(?:[?#]|$)/.exec(raw)?.[1];
+  if (source === 'zhilian' || !hostname) {
+    const modern = ZHILIAN_DETAIL_RE.exec(pathname)?.[1];
     if (modern) return `zhilian-${modern}`;
-    // 老版详情页只在 jobs 子域：jobs.zhaopin.com/CC123J456.htm
-    // 主站的 /companydetail/xxx.htm 是公司页，不能当成岗位
-    const legacy =
-      /^https?:\/\/jobs\.zhaopin\.com\/([A-Za-z0-9]+)\.htm/.exec(raw)?.[1] ??
-      /^\/([A-Za-z0-9]+)\.htm/.exec(raw)?.[1];
-    if (legacy) return `zhilian-${legacy}`;
+    // 老版详情页只在 jobs 子域；相对路径无法核实宿主，按此形态兜底
+    if (!hostname || isLegacyHost(hostname)) {
+      const legacy = ZHILIAN_LEGACY_RE.exec(pathname)?.[1];
+      if (legacy) return `zhilian-${legacy}`;
+    }
   }
 
-  // 取不到时原样返回，调用方据此判断是否拿到了可用 ID
-  return raw;
+  return '';
 }
 
-/** 是否为某站的岗位详情页（列表页 / 沟通页都不算） */
+/** 是否为某站的岗位详情页（列表页 / 沟通页都不算）；只看 pathname，查询串里的子串不算 */
 export function isJobDetailUrl(url?: string): boolean {
   if (!url) return false;
-  const source = detectSource(url);
+  const parsed = parseWebUrl(url);
+  if (!parsed) return false;
+  const source = sourceFromHostname(parsed.hostname);
   if (!source) return false;
-  if (source === 'boss') return /\/job_detail\/[^/?#]+/i.test(url);
-  if (source === 'liepin') return /\/(?:job|a)\/[^/?#]+\.shtml(?:[?#]|$)/i.test(url);
+  if (source === 'boss') return BOSS_DETAIL_RE.test(parsed.pathname);
+  if (source === 'liepin') return LIEPIN_DETAIL_RE.test(parsed.pathname);
   return (
-    /\/jobdetail\/[^/?#]+\.htm(?:[?#]|$)/i.test(url) ||
-    /^https?:\/\/jobs\.zhaopin\.com\/[A-Za-z0-9]+\.htm(?:[?#]|$)/i.test(url)
+    ZHILIAN_DETAIL_RE.test(parsed.pathname) ||
+    (isLegacyHost(parsed.hostname) && ZHILIAN_LEGACY_RE.test(parsed.pathname))
   );
 }
 

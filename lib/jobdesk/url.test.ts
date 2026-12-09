@@ -10,9 +10,9 @@ test('jobId：从详情页 URL 里取岗位 ID', () => {
   assert.equal(jobId('https://www.zhipin.com/job_detail/xyz/'), 'xyz');
 });
 
-test('jobId：取不到时原样返回，不返回空串', () => {
-  const url = 'https://www.zhipin.com/web/geek/job?query=go';
-  assert.equal(jobId(url), url);
+test('jobId：取不到时返回空串，不拿整条 URL 当 ID', () => {
+  assert.equal(jobId('https://www.zhipin.com/web/geek/job?query=go'), '');
+  assert.equal(jobId('https://evil.example/job_detail/abc.html'), '');
   assert.equal(jobId(''), '');
 });
 

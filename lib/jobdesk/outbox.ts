@@ -49,9 +49,32 @@ function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** 存储内容不可信（旧版本迁移数据、写坏一半）：逐条校验形状，坏条目丢弃而不是让整个队列砖死。
+ *  此前直接断言为 OutboxOp[]，存入非数组后 enqueue/flush 每次都抛错且无法自愈。 */
+function isValidOp(value: unknown): value is OutboxOp {
+  if (!value || typeof value !== 'object') return false;
+  const op = value as { kind?: unknown; payload?: unknown; uid?: unknown; attempts?: unknown };
+  if (typeof op.kind !== 'string' || !['job', 'visit', 'resume'].includes(op.kind)) return false;
+  if (!op.payload || typeof op.payload !== 'object') return false;
+  const payload = op.payload as Record<string, unknown>;
+  if (op.kind === 'job' && (typeof payload.id !== 'string' || !payload.id)) return false;
+  if (op.kind === 'visit' && (typeof payload.jobId !== 'string' || !payload.jobId)) return false;
+  if (op.kind === 'visit' && payload.visitedAt !== undefined && typeof payload.visitedAt !== 'number') return false;
+  if (op.uid !== undefined && typeof op.uid !== 'string') return false;
+  if (op.attempts !== undefined && (typeof op.attempts !== 'number' || !Number.isFinite(op.attempts))) return false;
+  return true;
+}
+
 async function read(): Promise<OutboxOp[]> {
   const stored = await browser.storage.local.get(KEY);
-  return (stored[KEY] as OutboxOp[] | undefined) ?? [];
+  const raw = stored[KEY] as unknown;
+  if (!Array.isArray(raw)) return [];
+  const valid = raw.filter(isValidOp);
+  // 有条目被丢弃时回写干净队列，使损坏状态一次自愈而不是每次重复过滤
+  if (valid.length !== raw.length) {
+    await write(valid);
+  }
+  return valid;
 }
 
 async function write(ops: OutboxOp[]): Promise<void> {

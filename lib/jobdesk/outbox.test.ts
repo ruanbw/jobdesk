@@ -37,6 +37,45 @@ beforeEach(async () => {
   await browser.storage.local.clear();
 });
 
+test('read：存储整体损坏时重置为空队列，不把后续入队/刷新砖死', async () => {
+  await browser.storage.local.set({ 'jobdesk:outbox': 'garbage' });
+  assert.equal(await pendingCount(), 0);
+  await enqueue(visit('j1', 1));
+  assert.equal(await pendingCount(), 1);
+
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const result = await flush();
+    assert.equal(result.sent, 1);
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
+test('read：队列里混入坏条目时逐条丢弃，好条目照常送达', async () => {
+  await browser.storage.local.set({
+    'jobdesk:outbox': [
+      null,
+      'junk',
+      { kind: 'job' },
+      { kind: 'visit', payload: { jobId: 'bad', visitedAt: 'not-a-number' }, uid: 42 },
+      { kind: 'visit', payload: { jobId: 'good', visitedAt: 7 }, uid: 'u-good' },
+    ],
+  });
+  assert.equal(await pendingCount(), 1, '只有形状合法的条目应存活');
+
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const result = await flush();
+    assert.equal(result.sent, 1);
+    assert.equal((bodyOf(fetchStub.calls[0]!) as { jobId: string }).jobId, 'good');
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
 test('enqueue：同一岗位的同类操作只留最新一条，不同类型各自排队', async () => {
   await enqueue(visit('j1', 1));
   await enqueue(visit('j2', 1));

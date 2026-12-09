@@ -368,6 +368,13 @@ func (c *Client) Send(command string, payload map[string]any, timeout time.Durat
 		return resp, nil
 	case <-timer.C:
 		cleanup()
+		// 有副作用的命令（prompt/compact）超时不能只清 waiter 就当失败返回：
+		// pi 可能还在处理原命令，调用方清掉忙标记后重试会把同一命令投递第二遍（重复回复/重复压缩）。
+		// 这类命令超时视为会话楔死，杀进程让下次使用自动重启；查询类命令保持只清 waiter 的原行为。
+		if command == "prompt" || command == "compact" {
+			c.killProcess()
+			return Response{}, errors.New("等待 pi 应答超时，已终止会话进程（下次使用将自动重启）")
+		}
 		return Response{}, errors.New("等待 pi 应答超时")
 	case <-c.done:
 		cleanup()

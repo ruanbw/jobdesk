@@ -62,6 +62,9 @@ func TestFakeBunHelper(t *testing.T) {
 
 		switch req.Type {
 		case "prompt":
+			if req.Message == "__silent__" {
+				continue // 故意不回执：测有副作用命令的阶段二超时
+			}
 			// 先发事件再回执：验证事件与应答走的是两条不同的处理路径
 			_ = enc.Encode(map[string]any{"type": "message_delta", "text": req.Message})
 			respond(req.ID, map[string]any{"accepted": true})
@@ -231,6 +234,23 @@ func TestSendTimesOutWithoutLeakingWaiter(t *testing.T) {
 	// 超时不能把连接搞坏：后续命令照常可用
 	if _, err := client.Send("ping", nil, 5*time.Second); err != nil {
 		t.Fatalf("超时后连接应仍可用: %v", err)
+	}
+}
+
+// prompt 阶段二超时（已写入未应答）：进程可能还在执行原命令，必须杀掉而非只清 waiter，
+// 否则调用方清忙标记后重试会把同一 prompt 投递第二遍。
+func TestPromptTimeoutKillsProcess(t *testing.T) {
+	client, _ := startTestClient(t, nil)
+
+	_, err := client.Send("prompt", map[string]any{"message": "__silent__"}, 300*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "超时") {
+		t.Fatalf("应当超时，得到 %v", err)
+	}
+
+	select {
+	case <-client.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("prompt 超时后进程应被终止")
 	}
 }
 

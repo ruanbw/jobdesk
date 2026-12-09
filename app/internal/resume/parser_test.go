@@ -249,7 +249,7 @@ begincmap
 endbfrange
 endcmap
 `)
-	cm := parseToUnicodeCMap(cmapData)
+	cm := parseToUnicodeCMap(cmapData, maxCMapTotalEntries)
 	raw, _ := hex.DecodeString("001000110012")
 	got, ok := cm.decode(raw)
 	if !ok || got != "\u4E00\u4E01\u4E02" {

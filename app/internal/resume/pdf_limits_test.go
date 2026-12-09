@@ -95,6 +95,29 @@ func TestParsePDFObjectsObjStmOverlappingOffsetsRejected(t *testing.T) {
 	}
 }
 
+// entryLimit 是调用方按全局保留预算算出的剩余额度，单 CMap 不能突破它（此前每个 CMap 各自拿满额）。
+func TestParseToUnicodeCMapRespectsEntryLimit(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteString("200 beginbfrange\n")
+	for i := 0; i < 200; i++ {
+		buf.WriteString("<0000> <FFFF> <0000>\n")
+	}
+	buf.WriteString("endbfrange\n")
+	cm := parseToUnicodeCMap(buf.Bytes(), 10)
+	if len(cm.entries) > 10 {
+		t.Fatalf("条目数 %d 超过调用方额度 10", len(cm.entries))
+	}
+}
+
+// tokenizeCMap 对微型 token 泛滥也要封顶。
+func TestTokenizeCMapTokenCap(t *testing.T) {
+	data := []byte(strings.Repeat("<> ", maxCMapTokens*2))
+	toks := tokenizeCMap(data)
+	if len(toks) > maxCMapTokens {
+		t.Fatalf("token 数 %d 超过上限 %d", len(toks), maxCMapTokens)
+	}
+}
+
 // CMap 总条目上限：大量 bfrange 区间不能把映射表撑爆。
 func TestParseToUnicodeCMapTotalCap(t *testing.T) {
 	var buf bytes.Buffer
@@ -105,7 +128,7 @@ func TestParseToUnicodeCMapTotalCap(t *testing.T) {
 		buf.WriteString("<0000> <FFFF> <0000>\n")
 	}
 	buf.WriteString("endbfrange\n")
-	cm := parseToUnicodeCMap(buf.Bytes())
+	cm := parseToUnicodeCMap(buf.Bytes(), maxCMapTotalEntries)
 	if len(cm.entries) > maxCMapTotalEntries {
 		t.Fatalf("CMap 条目数 %d 超过总上限 %d", len(cm.entries), maxCMapTotalEntries)
 	}

@@ -32,9 +32,13 @@ const (
 	maxPDFTotalDecompressed = 64 << 20
 	maxPDFOutputTextBytes   = 8 << 20
 	maxCMapTotalEntries     = 65536
-	maxContentArrayDepth    = 64
-	maxContentTokens        = 200000
-	maxPDFDictScanBytes     = 256 << 10
+	maxCMapTokens           = 200000
+	// 全部 CMap 保留条目上限：单 CMap 上限 65536 之外再卡总量，防大量小流各自解析满额后留存吃内存。
+	// 取 512K 是因为导出 PDF 的常规/粗体字体满 BMP 区间各需 65536 条，两个字体就已 131072 条。
+	maxCMapRetainedEntries = 1 << 19
+	maxContentArrayDepth   = 64
+	maxContentTokens       = 200000
+	maxPDFDictScanBytes    = 256 << 10
 )
 
 type pdfObject struct {
@@ -56,7 +60,8 @@ func newPDFCMap() *pdfCMap {
 }
 
 func (c *pdfCMap) add(src []byte, dst string) {
-	if len(src) == 0 || dst == "" {
+	// src/dst 长度也计入预算面：超长条目单个就能占大块内存，直接拒绝
+	if len(src) == 0 || len(src) > 8 || dst == "" || len(dst) > 128 {
 		return
 	}
 	key := string(src)
@@ -168,6 +173,7 @@ func extractPDFTextPureGo(data []byte) string {
 
 	cmapsByObj := make(map[int]*pdfCMap)
 	globalCMap := newPDFCMap()
+	totalCMapEntries := 0
 	totalDecompressed := 0
 
 	for num, obj := range objects {
@@ -183,7 +189,18 @@ func extractPDFTextPureGo(data []byte) string {
 			break
 		}
 		if bytes.Contains(decoded, []byte("beginbfchar")) || bytes.Contains(decoded, []byte("beginbfrange")) {
-			cm := parseToUnicodeCMap(decoded)
+			// 全局条目预算跨全部 CMap 累计：此前每个 CMap 各自拿一份 65536 额度，
+			// 两万个小流就能解析出 GB 级映射表（merge 的封顶拦不住逐个留存的 cmapsByObj）。
+			// 单个仍卡 65536，总保留量卡 maxCMapRetainedEntries（导出 PDF 两套字体的满区间映射约需 131072 条）。
+			remaining := maxCMapTotalEntries
+			if left := maxCMapRetainedEntries - totalCMapEntries; left < remaining {
+				remaining = left
+			}
+			if remaining <= 0 {
+				break
+			}
+			cm := parseToUnicodeCMap(decoded, remaining)
+			totalCMapEntries += len(cm.entries)
 			if len(cm.entries) > 0 {
 				cmapsByObj[num] = cm
 				globalCMap.merge(cm)
@@ -1042,18 +1059,22 @@ func findMatchingBracketEnd(data []byte, start int) int {
 	return -1
 }
 
-func parseToUnicodeCMap(data []byte) *pdfCMap {
+/** entryLimit 为本 CMap 可新增的条目上限（由调用方按全局保留预算算出）；<0 视为不限（钳到单 CMap 上限），==0 直接返回空表。 */
+func parseToUnicodeCMap(data []byte, entryLimit int) *pdfCMap {
+	if entryLimit < 0 || entryLimit > maxCMapTotalEntries {
+		entryLimit = maxCMapTotalEntries
+	}
 	cm := newPDFCMap()
 	tokens := tokenizeCMap(data)
 
 	for i := 0; i < len(tokens); i++ {
-		if len(cm.entries) >= maxCMapTotalEntries {
+		if len(cm.entries) >= entryLimit {
 			break
 		}
 		switch tokens[i] {
 		case "beginbfchar":
 			i++
-			for i+1 < len(tokens) && tokens[i] != "endbfchar" && len(cm.entries) < maxCMapTotalEntries {
+			for i+1 < len(tokens) && tokens[i] != "endbfchar" && len(cm.entries) < entryLimit {
 				srcHex := tokens[i]
 				dstHex := tokens[i+1]
 				if strings.HasPrefix(srcHex, "<") && strings.HasPrefix(dstHex, "<") {
@@ -1093,7 +1114,7 @@ func parseToUnicodeCMap(data []byte) *pdfCMap {
 					i += 3
 					cur := startVal
 					for i < len(tokens) && tokens[i] != "]" {
-						if strings.HasPrefix(tokens[i], "<") && cur <= endVal {
+						if strings.HasPrefix(tokens[i], "<") && cur <= endVal && len(cm.entries) < entryLimit {
 							src := uint64ToBytes(cur, len(startBytes))
 							dst := decodeCMapUTF16(decodeHexToken(tokens[i]))
 							cm.add(src, dst)
@@ -1110,7 +1131,7 @@ func parseToUnicodeCMap(data []byte) *pdfCMap {
 					if len(dstBytes) > 0 {
 						baseDst := make([]byte, len(dstBytes))
 						copy(baseDst, dstBytes)
-						for code := startVal; code <= endVal && len(cm.entries) < maxCMapTotalEntries; code++ {
+						for code := startVal; code <= endVal && len(cm.entries) < entryLimit; code++ {
 							src := uint64ToBytes(code, len(startBytes))
 							cm.add(src, decodeCMapUTF16(baseDst))
 							incrementBigEndian(baseDst)
@@ -1130,6 +1151,11 @@ func parseToUnicodeCMap(data []byte) *pdfCMap {
 
 func tokenizeCMap(data []byte) []string {
 	var tokens []string
+	push := func(tok string) {
+		if len(tokens) < maxCMapTokens {
+			tokens = append(tokens, tok)
+		}
+	}
 	n := len(data)
 	for i := 0; i < n; {
 		b := data[i]
@@ -1145,7 +1171,7 @@ func tokenizeCMap(data []byte) []string {
 		}
 		if b == '<' {
 			if i+1 < n && data[i+1] == '<' {
-				tokens = append(tokens, "<<")
+				push("<<")
 				i += 2
 				continue
 			}
@@ -1156,17 +1182,17 @@ func tokenizeCMap(data []byte) []string {
 			if j < n {
 				j++
 			}
-			tokens = append(tokens, string(data[i:j]))
+			push(string(data[i:j]))
 			i = j
 			continue
 		}
 		if b == '>' && i+1 < n && data[i+1] == '>' {
-			tokens = append(tokens, ">>")
+			push(">>")
 			i += 2
 			continue
 		}
 		if b == '[' || b == ']' {
-			tokens = append(tokens, string(b))
+			push(string(b))
 			i++
 			continue
 		}
@@ -1178,7 +1204,7 @@ func tokenizeCMap(data []byte) []string {
 			i++
 			continue
 		}
-		tokens = append(tokens, string(data[i:j]))
+		push(string(data[i:j]))
 		i = j
 	}
 	return tokens

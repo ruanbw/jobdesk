@@ -53,7 +53,8 @@ const (
 var (
 	version         = "0.1.0"
 	updatePublicKey = "" // ed25519 公钥（base64）；为空时不校验签名，只适用于本地调试构建，发布构建必须注入
-	updateManifest  = "https://raw.githubusercontent.com/ruanbw/jobdesk/main/updates/latest.json"
+	// 分支是 master（与 CI/Pages 触发分支一致）：指向不存在的 main 会让自动更新永久 404 且静默无更新
+	updateManifest = "https://raw.githubusercontent.com/ruanbw/jobdesk/master/updates/latest.json"
 )
 
 // 前端产物在 assets_prod.go 里内嵌（仅 production tag）。
@@ -67,7 +68,11 @@ type DataService struct {
 	cfg              *config.Config
 	providers        *appcfg.ProviderStore
 	onProviderChange func()
+	apiToken         string
 }
+
+// APIToken 返回本机 API 连接令牌（设置页展示，用户复制到扩展设置中）。
+func (d *DataService) APIToken() string { return d.apiToken }
 
 func (d *DataService) Jobs(limit int) ([]store.Job, error) { return d.store.ListJobs(limit) }
 
@@ -207,10 +212,32 @@ func (d *DataService) OpenPath(path string) error {
 	if clean == "" || clean == "." {
 		return errors.New("文件路径为空")
 	}
-	if _, err := os.Stat(clean); err != nil {
+	// 只允许打开导出目录（Downloads）里的普通文件：任意路径交给系统默认处理器
+	// 等于允许前端（或被影响的前端）打开可执行文件/脚本。
+	dir, err := downloadsDir()
+	if err != nil {
+		return err
+	}
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
 		return fmt.Errorf("文件不存在: %w", err)
 	}
-	return browser.OpenFile(clean)
+	rel, err := filepath.Rel(resolvedDir, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("只允许打开导出目录中的文件")
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return fmt.Errorf("文件不存在: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("只能打开普通文件")
+	}
+	return browser.OpenFile(resolved)
 }
 
 func downloadsDir() (string, error) {
@@ -318,7 +345,10 @@ func (u *UpdateAPI) Install() error {
 	// 用户手动点安装：清掉“这个版本装不上”的记录，再给一次机会。
 	u.service.Retry()
 	// 换包之前先把数据库快照与旧版本副本准备好（自动流程走的是同一个函数）。
-	prepareUpdate(u.store, u.cfg, u.version)
+	// 备份失败（多半是磁盘满）时中止安装：没有快照的更新一旦失败无处可退。
+	if !prepareUpdate(u.store, u.cfg, u.version) {
+		return errors.New("更新前备份失败，已取消安装（请先释放磁盘空间）")
+	}
 	return u.service.Install(context.Background())
 }
 
@@ -529,6 +559,16 @@ func main() {
 	}
 	setupLog(cfg.Dir)
 
+	// 先绑端口再开库：端口被占说明已有实例在跑（或同端口被别的程序占用）。
+	// 旧行为是 goroutine 里 ListenAndServe 只打日志，窗口照常打开、扩展却无端点；
+	// 第二实例还会与第一实例同时开库互相踩。现在绑不上就直接退出并说清原因，
+	// 这也实现了单实例约束（在打开数据库之前）。
+	apiListener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
+	if err != nil {
+		log.Fatalf("本机 API 端口 %d 无法监听（可能已有一个 JobDesk 在运行）: %v", cfg.Port, err)
+	}
+	defer apiListener.Close()
+
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("打开数据库失败: %v", err)
@@ -553,9 +593,15 @@ func main() {
 	agentTools := agenttools.NewBridge(st)
 	agentTools.SetAPIBase("http://127.0.0.1:" + strconv.Itoa(cfg.Port))
 
+	apiToken, err := config.LoadOrCreateAPIToken(cfg.Dir)
+	if err != nil {
+		log.Fatalf("准备 API 连接令牌失败: %v", err)
+	}
+
 	srv := &http.Server{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)),
 		Handler: api.New(st, providers, greetFunc(st, providers),
+			api.WithAPIToken(apiToken),
 			api.WithGreetWithOptions(greetWithOptionsFunc(st, providers)),
 			api.WithReply(replyFunc(st, providers)),
 			api.WithAgentTools(agentTools),
@@ -574,7 +620,7 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(apiListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("API 服务退出: %v", err)
 		}
 	}()
@@ -622,6 +668,7 @@ func main() {
 				cfg:              cfg,
 				providers:        providers,
 				onProviderChange: func() { _ = chatService.Restart() },
+				apiToken:         apiToken,
 			}),
 			application.NewService(&ChatAPI{service: chatService, tools: agentTools}),
 			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version, store: st, cfg: cfg}),
@@ -890,8 +937,10 @@ func runUpdateLoop(ctx context.Context, service *update.Service, providers *appc
 		return
 	}
 	if strings.TrimSpace(updatePublicKey) == "" {
-		// 这类构建只能本地调试：带签名的清单装不上，不带签名的清单又不验签
-		log.Printf("警告：本次构建未注入 UPDATE_PUBKEY，更新安装已停用（仅适合本地调试）")
+		// 这类构建只能本地调试：带签名的清单装不上，不带签名的清单又不验签。
+		// 直接停掉整条自动更新链，不再走任何安装路径（手动路径在 UpdateAPI 里同样拒绝）。
+		log.Printf("警告：本次构建未注入 UPDATE_PUBKEY，自动更新已停用（仅适合本地调试）")
+		return
 	}
 	// 启动后缓一下，别和首屏加载抢资源
 	if !sleepContext(ctx, 20*time.Second) {
@@ -922,7 +971,10 @@ func runUpdateLoop(ctx context.Context, service *update.Service, providers *appc
 						break
 					}
 					// 换包之前先把数据库快照与旧版本副本备好（手动安装走的是同一个函数）
-					prepareUpdate(st, cfg, version)
+					if !prepareUpdate(st, cfg, version) {
+						log.Printf("更新前备份失败，取消本次自动安装")
+						break
+					}
 					if err := service.Install(ctx); err != nil {
 						log.Printf("自动安装失败: %v", err)
 						break
@@ -983,11 +1035,12 @@ func updatePublicKeyBytes() ed25519.PublicKey {
 //   - 给数据库留一份一致性快照（VACUUM INTO）：迁移出问题时至少数据还在；
 //   - 把当前版本复制到 <配置目录>/previous：新版本起不来时 updatehealth 用它回滚。
 //
-// 两步都是尽力而为：失败只记日志，更新照常进行。
-func prepareUpdate(st *store.Store, cfg *config.Config, version string) {
+// 任一步失败都返回 false，调用方据此中止安装：没有快照/旧版副本时换包失败无处可退。
+func prepareUpdate(st *store.Store, cfg *config.Config, version string) bool {
 	if st != nil && cfg != nil {
 		if path, err := st.BackupTo(filepath.Join(cfg.Dir, "backups"), "pre-"+version); err != nil {
 			log.Printf("更新前备份数据库失败: %v", err)
+			return false
 		} else {
 			log.Printf("已备份数据库: %s", path)
 		}
@@ -995,14 +1048,15 @@ func prepareUpdate(st *store.Store, cfg *config.Config, version string) {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Printf("保留上一版失败（这次更新将无法自动回滚）: %v", err)
-		return
+		return false
 	}
 	path, err := updatehealth.KeepPrevious(version, updatehealth.Target(exe))
 	if err != nil {
 		log.Printf("保留上一版失败（这次更新将无法自动回滚）: %v", err)
-		return
+		return false
 	}
 	log.Printf("已保留上一版: %s", path)
+	return true
 }
 
 func keepRuntimeCurrent(ctx context.Context, manifestURL, dir string) {

@@ -36,10 +36,27 @@ func main() {
 	baseURL := flag.String("base-url", "", "产物下载地址前缀")
 	out := flag.String("out", "latest.json", "清单输出路径")
 	runtimeVersion := flag.String("runtime-version", "", "内置运行时标识（bun+pi），有运行时产物时必填")
+	force := flag.Bool("force", false, "genkey 时允许覆盖已有密钥（会让已安装客户端再也无法更新，慎用）")
+	printPub := flag.Bool("print-pubkey", false, "只从 -key 派生并打印公钥 base64 后退出（发布前配对校验用）")
 	flag.Parse()
 
+	if *printPub {
+		key, err := loadKey(*keyPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "读取私钥失败:", err)
+			os.Exit(1)
+		}
+		pub, ok := key.Public().(ed25519.PublicKey)
+		if !ok || len(pub) != ed25519.PublicKeySize {
+			fmt.Fprintln(os.Stderr, "无法从私钥派生公钥")
+			os.Exit(1)
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString(pub))
+		return
+	}
+
 	if *genkey != "" {
-		if err := generateKeypair(*genkey); err != nil {
+		if err := generateKeypair(*genkey, *force); err != nil {
 			fmt.Fprintln(os.Stderr, "生成密钥失败:", err)
 			os.Exit(1)
 		}
@@ -100,22 +117,12 @@ func main() {
 	fmt.Printf("已写入 %s（%d 个产物，%d 个运行时）\n", *out, len(artifacts), len(runtimeArtifacts))
 }
 
-// stringList 是可重复的字符串 flag（-runtime-version 之外的扩展位）。
-type stringList []string
-
-func (s *stringList) String() string { return strings.Join(*s, ",") }
-
-func (s *stringList) Set(v string) error {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return fmt.Errorf("镜像前缀不能为空")
+func generateKeypair(dir string, force bool) error {
+	keyPath := filepath.Join(dir, "signing.key")
+	if _, err := os.Stat(keyPath); err == nil && !force {
+		return fmt.Errorf("密钥已存在：%s（拒绝覆盖；确认要废弃旧密钥并让已安装客户端失去更新通道时加 -force）", keyPath)
 	}
-	*s = append(*s, v)
-	return nil
-}
-
-func generateKeypair(dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -126,7 +133,6 @@ func generateKeypair(dir string) error {
 	if err != nil {
 		return err
 	}
-	keyPath := filepath.Join(dir, "signing.key")
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), 0o600); err != nil {
 		return err
 	}
@@ -148,6 +154,9 @@ func loadKey(path string) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(raw)
 	if block == nil {
 		return nil, fmt.Errorf("不是 PEM 文件")
+	}
+	if block.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("PEM 块类型不对（期望 PRIVATE KEY，得到 %q）", block.Type)
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {

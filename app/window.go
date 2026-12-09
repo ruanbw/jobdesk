@@ -56,11 +56,15 @@ func newAppWindow(app *application.App, providers *appcfg.ProviderStore) *applic
 	})
 
 	// 屏幕数据要等平台启动完成才有，所以这里先建隐藏窗口，等 ApplicationStarted 再收尾。
+	// sync.Once：ApplicationStarted 与 3 秒兜底定时器共用 reveal，双跑会重复 attach。
+	var revealOnce sync.Once
 	reveal := func() {
-		applyWindowGeometry(window, providers)
-		track := &windowStateTracker{window: window, providers: providers}
-		track.attach()
-		window.Show()
+		revealOnce.Do(func() {
+			applyWindowGeometry(window, providers)
+			track := &windowStateTracker{window: window, providers: providers}
+			track.attach()
+			window.Show()
+		})
 	}
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		reveal()
@@ -152,6 +156,13 @@ func (t *windowStateTracker) attach() {
 
 // capture 记下当前还原态几何（全屏时 Size() 不可信，跳过）。
 func (t *windowStateTracker) capture() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.captureLocked()
+}
+
+// captureLocked 调用方必须已持有 t.mu。
+func (t *windowStateTracker) captureLocked() {
 	if t.window.IsFullscreen() || t.window.IsMaximised() {
 		return
 	}
@@ -164,24 +175,27 @@ func (t *windowStateTracker) capture() {
 }
 
 func (t *windowStateTracker) flush(maximised bool) {
+	// capture 与快照在同一把锁内完成：timer 已触发（Stop 返回 false）时，
+	// closing 的 flush 与 timer 的 flush 并发读写 t.normal 会成竞态。
 	t.mu.Lock()
 	if t.timer != nil {
 		t.timer.Stop()
 		t.timer = nil
 	}
-	t.mu.Unlock()
-
 	if t.window.IsFullscreen() {
+		t.mu.Unlock()
 		return
 	}
 	if !maximised {
-		t.capture()
-	}
-	if t.normal.Width <= 0 || t.normal.Height <= 0 {
-		return
+		t.captureLocked()
 	}
 	state := t.normal
 	state.Maximised = maximised
+	t.mu.Unlock()
+
+	if state.Width <= 0 || state.Height <= 0 {
+		return
+	}
 	if err := t.providers.SaveWindowState(state); err != nil {
 		log.Printf("保存窗口尺寸失败: %v", err)
 	}

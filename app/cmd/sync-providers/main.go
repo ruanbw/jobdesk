@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 )
@@ -171,10 +172,26 @@ func load(offline bool) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20+1))
 	if err != nil {
 		return nil, err
 	}
-	_ = os.WriteFile(dump, body, 0o644)
+	if len(body) > 32<<20 {
+		return nil, fmt.Errorf("响应超过 32MB 上限")
+	}
+	// 写缓存走同目录临时文件 + rename：不跟随预置在 /tmp 的符号链接覆盖任意文件
+	if tmp, err := os.CreateTemp(filepath.Dir(dump), ".models-dev-*.json"); err == nil {
+		if _, err := tmp.Write(body); err == nil {
+			_ = tmp.Chmod(0o600)
+			if err := tmp.Close(); err == nil {
+				_ = os.Rename(tmp.Name(), dump)
+			} else {
+				_ = os.Remove(tmp.Name())
+			}
+		} else {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}
 	return body, nil
 }

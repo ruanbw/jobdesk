@@ -46,11 +46,18 @@ func main() {
 	providers := appcfg.NewProviderStore(paths)
 	providers.MigrateFromDB(st)
 
+	apiToken, err := config.LoadOrCreateAPIToken(cfg.Dir)
+	if err != nil {
+		log.Fatalf("准备 API 连接令牌失败: %v", err)
+	}
+
 	addr := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", cfg.Port))
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(st, providers, greetFn(st, providers)),
+		Handler:           api.New(st, providers, greetFn(st, providers), api.WithAPIToken(apiToken)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

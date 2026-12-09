@@ -73,6 +73,9 @@ func TestAgentToolReadsAndUpdatesDesign(t *testing.T) {
 		events = append(events, payload.(map[string]any))
 	})
 
+	// 写类工具要求调用方会话正是绑定会话：登记工作区并在请求里带 sessionDir（与真 MCP 通道一致）
+	sessionDir := t.TempDir()
+	bridge.BindWorkspace("session-1", sessionDir)
 	style := store.ResolveStyle("preset:teal", nil)
 	if err := bridge.BindDesign("session-1", 12, "张三", "preset:teal", "青线强调", style, false); err != nil {
 		t.Fatal(err)
@@ -107,8 +110,9 @@ func TestAgentToolReadsAndUpdatesDesign(t *testing.T) {
 	}
 
 	rec = postAgentTool(t, handler, bridge.Token(), map[string]any{
-		"tool": "resume_style_update",
-		"args": map[string]any{"accentColor": "#2563EB", "fontSize": 9.6},
+		"tool":       "resume_style_update",
+		"args":       map[string]any{"accentColor": "#2563EB", "fontSize": 9.6},
+		"sessionDir": sessionDir,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update 状态码 = %d: %s", rec.Code, rec.Body.String())
@@ -138,14 +142,17 @@ func TestAgentToolReadsAndUpdatesDesign(t *testing.T) {
 
 func TestAgentToolRejectsInvalidStyleValue(t *testing.T) {
 	handler, bridge := newAgentToolServer(t)
+	sessionDir := t.TempDir()
+	bridge.BindWorkspace("s", sessionDir)
 	style := store.ResolveStyle("preset:classic", nil)
 	if err := bridge.BindDesign("s", 1, "", "preset:classic", "经典细线", style, false); err != nil {
 		t.Fatal(err)
 	}
 
 	rec := postAgentTool(t, handler, bridge.Token(), map[string]any{
-		"tool": "resume_style_update",
-		"args": map[string]any{"accentColor": "blue"},
+		"tool":       "resume_style_update",
+		"args":       map[string]any{"accentColor": "blue"},
+		"sessionDir": sessionDir,
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("非法颜色状态码 = %d，期望 400", rec.Code)

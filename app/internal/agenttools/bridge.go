@@ -5,8 +5,9 @@
 // 因为数据（简历 / 模板 / 样式）和事件出口都在这边。前端只负责把当前
 // 设计草稿同步上来，并订阅 chat:design 事件做实时预览。
 //
-// 设计工作区是「应用级」的：同一时间只有模板设计页会绑定它，因此工具
-// 不需要会话 ID 也能找到正确的草稿，主聊天页和嵌入面板都能操作同一份。
+// 设计工作区是「应用级」的：同一时间只有模板设计页会绑定它。写类工具必须由
+// 绑定该草稿的那个会话发起（调用方工作区目录映射到会话 ID 后比对，fail-closed)，
+// 主聊天页和嵌入面板都能操作同一份草稿的前提是它就是当前绑定会话。
 package agenttools
 
 import (
@@ -237,10 +238,13 @@ func (b *Bridge) notify(action string, binding *DesignBinding) {
 	})
 }
 
-func (b *Bridge) updateDesign(mutate func(*DesignBinding) error) (*DesignBinding, error) {
+func (b *Bridge) updateDesign(callerSession string, mutate func(*DesignBinding) error) (*DesignBinding, error) {
 	binding := b.activeDesign()
 	if binding == nil {
 		return nil, errors.New("当前没有绑定的设计工作区：请先让用户打开「简历 → 模板 → 设计参数」，再调整样式")
+	}
+	if callerSession == "" || callerSession != binding.SessionID {
+		return nil, errors.New("该工具只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
 	}
 
 	next := *binding
@@ -251,12 +255,19 @@ func (b *Bridge) updateDesign(mutate func(*DesignBinding) error) (*DesignBinding
 	next.UpdatedAt = time.Now().UnixMilli()
 
 	b.mu.Lock()
-	// 用户可能正好在工具执行期间切换了简历；只在绑定没被替换时写回（序号比对）。
-	if current := b.designs[binding.SessionID]; current != nil && current.Seq == binding.Seq {
+	// 持锁复核：绑定仍在、序号未变、且仍是当前活跃绑定（期间 BindDesign 切到别的会话则整体拒绝，
+	// 防止改动落到新会话的草稿上——外层校验与这里的快照是同一临界区，不再有 TOCTOU 窗口）。
+	var active *DesignBinding
+	for _, candidate := range b.designs {
+		if active == nil || candidate.UpdatedAt >= active.UpdatedAt {
+			active = candidate
+		}
+	}
+	if current := b.designs[binding.SessionID]; current != nil && current.Seq == binding.Seq && active != nil && active.SessionID == callerSession {
 		b.seqCounter++
 		next.Seq = b.seqCounter
 		b.designs[binding.SessionID] = &next
-	} else if current != nil {
+	} else {
 		b.mu.Unlock()
 		return nil, errors.New("设计工作区已切换，本次调整未应用，请重试")
 	}
@@ -276,13 +287,13 @@ func (b *Bridge) CallFromSession(tool string, args json.RawMessage, sessionDir s
 		args = json.RawMessage("{}")
 	}
 	callerSession := b.sessionForDir(sessionDir)
-	// 写类工具必须由绑定了设计工作区的那个会话发起（调用方身份已知且不匹配时拒绝）
-	if callerSession != "" {
-		if binding := b.activeDesign(); binding != nil && binding.SessionID != callerSession {
-			switch tool {
-			case "resume_style_update", "resume_template_apply", "resume_design_save", "resume_template_save":
-				return nil, errors.New("该工具只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
-			}
+	// 写类工具 fail-closed：调用方身份未知（sessionDir 无法映射到已注册工作区）或与当前绑定会话不一致，一律拒绝。
+	// 此前 callerSession == "" 时整体放行，等于任何持令牌的本地调用方都能改/存设计稿。
+	switch tool {
+	case "resume_style_update", "resume_template_apply", "resume_design_save", "resume_template_save":
+		binding := b.activeDesign()
+		if callerSession == "" || binding == nil || binding.SessionID != callerSession {
+			return nil, errors.New("该工具只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
 		}
 	}
 
@@ -290,13 +301,13 @@ func (b *Bridge) CallFromSession(tool string, args json.RawMessage, sessionDir s
 	case "resume_style_get":
 		return b.styleGet()
 	case "resume_style_update":
-		return b.styleUpdate(args)
+		return b.styleUpdate(callerSession, args)
 	case "resume_template_apply":
-		return b.templateApply(args)
+		return b.templateApply(callerSession, args)
 	case "resume_design_save":
 		return b.designSave(callerSession)
 	case "resume_template_save":
-		return b.templateSave(args)
+		return b.templateSave(callerSession, args)
 	default:
 		return nil, fmt.Errorf("未知工具：%s", tool)
 	}
@@ -411,7 +422,7 @@ type styleUpdateResult struct {
 	Note    string              `json:"note"`
 }
 
-func (b *Bridge) styleUpdate(args json.RawMessage) (styleUpdateResult, error) {
+func (b *Bridge) styleUpdate(callerSession string, args json.RawMessage) (styleUpdateResult, error) {
 	var patch stylePatch
 	if err := json.Unmarshal(args, &patch); err != nil {
 		return styleUpdateResult{}, fmt.Errorf("参数格式不对：%w", err)
@@ -425,7 +436,7 @@ func (b *Bridge) styleUpdate(args json.RawMessage) (styleUpdateResult, error) {
 	}
 
 	var changed []string
-	next, err := b.updateDesign(func(d *DesignBinding) error {
+	next, err := b.updateDesign(callerSession, func(d *DesignBinding) error {
 		var applyErr error
 		changed, applyErr = applyStylePatch(&d.Style, patch)
 		if applyErr != nil {
@@ -540,7 +551,7 @@ func normalizeHex(value string) string {
 	return strings.ToLower(v)
 }
 
-func (b *Bridge) templateApply(args json.RawMessage) (styleUpdateResult, error) {
+func (b *Bridge) templateApply(callerSession string, args json.RawMessage) (styleUpdateResult, error) {
 	var body struct {
 		TemplateID string `json:"templateId"`
 		ID         string `json:"id"`
@@ -561,7 +572,7 @@ func (b *Bridge) templateApply(args json.RawMessage) (styleUpdateResult, error) 
 		return styleUpdateResult{}, err
 	}
 
-	next, err := b.updateDesign(func(d *DesignBinding) error {
+	next, err := b.updateDesign(callerSession, func(d *DesignBinding) error {
 		d.Style = style
 		d.TemplateID = id
 		d.TemplateTitle = title
@@ -626,7 +637,7 @@ func (b *Bridge) designSave(callerSession string) (designSaveResult, error) {
 		b.mu.Unlock()
 		return designSaveResult{}, errors.New("当前没有绑定的设计工作区，无法保存；请让用户打开「简历 → 模板 → 设计参数」")
 	}
-	if callerSession != "" && callerSession != binding.SessionID {
+	if callerSession == "" || callerSession != binding.SessionID {
 		b.mu.Unlock()
 		return designSaveResult{}, errors.New("该保存只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
 	}
@@ -673,7 +684,7 @@ type templateSaveResult struct {
 	Note    string `json:"note"`
 }
 
-func (b *Bridge) templateSave(args json.RawMessage) (templateSaveResult, error) {
+func (b *Bridge) templateSave(callerSession string, args json.RawMessage) (templateSaveResult, error) {
 	var body struct {
 		Title string `json:"title"`
 	}
@@ -684,6 +695,11 @@ func (b *Bridge) templateSave(args json.RawMessage) (templateSaveResult, error) 
 	if binding == nil {
 		return templateSaveResult{}, errors.New("当前没有绑定的设计工作区，无法存为模板；请让用户打开「简历 → 模板 → 设计参数」")
 	}
+	if callerSession == "" || callerSession != binding.SessionID {
+		return templateSaveResult{}, errors.New("该工具只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
+	}
+	// 快照拷贝：后续读 Style 时不受期间 BindDesign 替换原对象的影响
+	binding = func() *DesignBinding { cp := *binding; return &cp }()
 	if b.store == nil {
 		return templateSaveResult{}, errors.New("本地数据不可用")
 	}

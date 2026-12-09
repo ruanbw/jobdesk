@@ -178,7 +178,13 @@ func callTool(client *http.Client, opts Options, name string, args json.RawMessa
 	}
 	sessionDir := opts.Root
 	if sessionDir == "" {
-		sessionDir, _ = os.Getwd()
+		wd, err := os.Getwd()
+		if err != nil {
+			// 取不到 cwd 时不能传空串冒充未知会话：桥接层对写工具是 fail-closed，空串会被拒，
+			// 但先在这里明确报错，避免拿错误信息误导排障方向
+			return "无法确定会话工作区目录，无法操作设计稿：" + err.Error(), true
+		}
+		sessionDir = wd
 	}
 	payload, err := json.Marshal(map[string]any{
 		"tool":       name,

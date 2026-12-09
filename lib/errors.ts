@@ -8,9 +8,13 @@ export type ErrorKind = 'offline' | 'forbidden' | 'unauthorized' | 'other'
 
 export function classifyFetchError(error?: string): ErrorKind {
   if (!error) return 'other'
-  if (/Failed to fetch|NetworkError|Load failed|ERR_|fetch failed/i.test(error)) return 'offline'
-  if (/\b401\b/.test(error)) return 'unauthorized'
-  if (/\b403\b/.test(error)) return 'forbidden'
+  // 状态码只认请求层拼的 `HTTP <status> …` 开头：正文里出现的 401/403 是数据不是状态，
+  // 此前全串小查找会把 `HTTP 500 bad job 401 failed` 误判成「令牌不匹配」
+  const status = /^HTTP (\d{3})\b/.exec(error.trim())?.[1]
+  if (status === '401') return 'unauthorized'
+  if (status === '403') return 'forbidden'
+  // 超时/中止是桌面端卡死时最常见的失败形态，与连不上同等处置（先确认桌面端在运行）
+  if (/Failed to fetch|NetworkError|Load failed|ERR_|fetch failed|timeout|timed out|aborted|AbortError/i.test(error)) return 'offline'
   return 'other'
 }
 

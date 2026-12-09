@@ -103,6 +103,18 @@ test('syncThemeFromApp：没有待推送时采用桌面端主题', async () => {
   assert.equal(document.documentElement.dataset.theme, 'dark');
 });
 
+test('syncThemeFromApp：旧桌面端不返回 theme 字段时保留本地主题，不冲成 auto', async () => {
+  await browser.storage.local.set({ 'jobdesk:theme': 'dark' });
+
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    assert.equal(await syncThemeFromApp(), 'dark');
+  } finally {
+    fetchStub.restore();
+  }
+  assert.equal(await loadTheme(), 'dark');
+});
+
 test('syncThemeFromApp：桌面端不通时保留本地主题', async () => {
   await browser.storage.local.set({ 'jobdesk:theme': 'light' });
 

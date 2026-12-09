@@ -41,6 +41,8 @@ export async function syncThemeFromApp(): Promise<Theme> {
     const remote = await api.getSettings()
     // 拉取期间本地刚改了主题（另一个上下文）时不覆盖
     if (await hasPendingTheme()) return loadTheme()
+    // 旧版桌面端可能不返回 theme 字段：缺失时保留本地，不要被 normalize 成 auto 冲掉同步好的深/浅色
+    if (typeof remote.theme !== 'string' || !THEMES.includes(remote.theme as Theme)) return local
     const next = normalizeTheme(remote.theme)
     const current = await loadTheme()
     if (current !== local) return current

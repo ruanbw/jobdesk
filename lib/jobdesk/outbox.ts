@@ -117,7 +117,7 @@ export async function pendingCount(): Promise<number> {
 
 async function send(op: OutboxOp): Promise<void> {
   if (op.kind === 'job') await api.postJob(op.payload);
-  else if (op.kind === 'visit') await api.postVisit(op.payload.jobId, op.payload.visitedAt);
+  else if (op.kind === 'visit') await api.postVisit(op.payload.jobId, op.payload.visitedAt, op.uid);
   else if (op.kind === 'stage') await api.updateJobStage(op.payload.jobId, op.payload.stage as never);
   else if (op.kind === 'note') await api.updateJobNote(op.payload.jobId, op.payload.note);
   else await api.postResume(op.payload);

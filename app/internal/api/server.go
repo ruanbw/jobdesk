@@ -244,13 +244,14 @@ func (s *Server) listJobs(c *gin.Context) {
 
 func (s *Server) postVisit(c *gin.Context) {
 	var body struct {
-		JobID     string `json:"jobId" binding:"required"`
-		VisitedAt int64  `json:"visitedAt"`
+		JobID      string `json:"jobId" binding:"required"`
+		VisitedAt  int64  `json:"visitedAt"`
+		ClientOpID string `json:"clientOpId"`
 	}
 	if !bindJSON(c, &body) {
 		return
 	}
-	if err := s.store.AddVisit(body.JobID, body.VisitedAt); err != nil {
+	if err := s.store.AddVisit(body.JobID, body.VisitedAt, strings.TrimSpace(body.ClientOpID)); err != nil {
 		storeErr(c, err)
 		return
 	}

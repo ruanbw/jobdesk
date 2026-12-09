@@ -148,6 +148,10 @@ test('api.postJob / postVisit / postResume：上报体形状正确', async () =>
     assert.equal(fetchStub.calls[1]?.url, `${DEFAULT_BASE_URL}/api/visits`);
     assert.deepEqual(bodyOf(fetchStub.calls[1]!), { jobId: 'j1', visitedAt: 1700000000000 });
 
+    // 带幂等键时随身上报（超时丢响应重试时服务端据此去重，不重复计数）
+    await api.postVisit('j1', 1700000000000, 'op-uid-1');
+    assert.deepEqual(bodyOf(fetchStub.calls[2]!), { jobId: 'j1', visitedAt: 1700000000000, clientOpId: 'op-uid-1' });
+
     await api.postResume({
       name: '张三',
       phone: '',

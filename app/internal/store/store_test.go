@@ -38,7 +38,7 @@ func TestJobUpsertVisitAndList(t *testing.T) {
 		t.Fatalf("upsert partial: %v", err)
 	}
 
-	if err := st.AddVisit("job-1", 3000); err != nil {
+	if err := st.AddVisit("job-1", 3000, ""); err != nil {
 		t.Fatalf("add visit: %v", err)
 	}
 
@@ -640,5 +640,31 @@ func TestPruneBackupsKeepsForeignAndNewest(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s 应保留: %v", name, err)
 		}
+	}
+}
+
+// visit 幂等：同一 clientOpID 重复提交（扩展超时丢响应重试）只计一次，计数不翻倍。
+func TestAddVisitIdempotentByClientOpID(t *testing.T) {
+	st := openTemp(t)
+	defer st.Close()
+
+	if err := st.UpsertJob(Job{ID: "job-idem", Title: "幂等测试岗", URL: "https://example.test/job/idem"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddVisit("job-idem", 1000, "op-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddVisit("job-idem", 1000, "op-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddVisit("job-idem", 2000, "op-2"); err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.GetJob("job-idem")
+	if err != nil || job == nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if job.Visits != 2 {
+		t.Fatalf("同幂等键应只计一次，Visits=%d，想要 2", job.Visits)
 	}
 }

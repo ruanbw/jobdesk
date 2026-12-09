@@ -111,7 +111,7 @@ func TestSyncContextExportsResumeJobsAndCurrentJob(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("upsert job 1: %v", err)
 	}
-	if err := st.AddVisit("job-go-1", seen1+1000); err != nil {
+	if err := st.AddVisit("job-go-1", seen1+1000, ""); err != nil {
 		t.Fatalf("add visit: %v", err)
 	}
 	if err := st.UpsertJob(store.Job{

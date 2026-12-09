@@ -366,8 +366,11 @@ export const api = {
   health: (baseUrl?: string, token?: string) => request<{ ok: boolean }>('/healthz', {}, 5000, baseUrl, token),
   listJobs: (limit = 200) => request<{ jobs: Job[] }>(`/api/jobs?limit=${limit}`).then((r) => r.jobs ?? []),
   postJob: (job: JobInput) => request<{ ok: boolean }>('/api/jobs', { method: 'POST', body: JSON.stringify(job) }),
-  postVisit: (jobId: string, visitedAt: number) =>
-    request<{ ok: boolean }>('/api/visits', { method: 'POST', body: JSON.stringify({ jobId, visitedAt }) }),
+  postVisit: (jobId: string, visitedAt: number, clientOpId?: string) =>
+    request<{ ok: boolean }>(`/api/visits`, {
+      method: 'POST',
+      body: JSON.stringify(clientOpId ? { jobId, visitedAt, clientOpId } : { jobId, visitedAt }),
+    }),
   postResume: (resume: Resume) => request<{ ok: boolean }>('/api/resume', { method: 'POST', body: JSON.stringify(resume) }),
   getResume: () => request<{ resume: Resume | null }>('/api/resume').then((r) => r.resume ?? null),
   providers: () => request<{ ready: boolean; providers: ProviderSummary[] }>('/api/providers'),

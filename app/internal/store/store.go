@@ -102,6 +102,8 @@ type visitRecord struct {
 	ID        int64  `gorm:"primaryKey;autoIncrement;column:id"`
 	JobID     string `gorm:"column:job_id;not null;index:idx_visits_job"`
 	VisitedAt int64  `gorm:"column:visited_at;not null"`
+	// ClientOpID 是扩展离线队列条目的幂等键：响应丢失重试时同一条不重复计数（空=旧客户端无幂等键）
+	ClientOpID string `gorm:"column:client_op_id;not null;default:''"`
 }
 
 func (visitRecord) TableName() string { return "visits" }
@@ -138,7 +140,7 @@ func (resumeRecord) TableName() string { return "resumes" }
 const schema = `
 CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAULT 'boss', title TEXT NOT NULL DEFAULT '', salary TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]', description TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, match_level TEXT NOT NULL DEFAULT '', match_gaps TEXT NOT NULL DEFAULT '[]', match_transferable TEXT NOT NULL DEFAULT '[]', last_greeting TEXT NOT NULL DEFAULT '', greeting_updated_at INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', stage_updated_at INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
-CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL, client_op_id TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
 CREATE INDEX IF NOT EXISTS idx_visits_visited_at ON visits(visited_at);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
@@ -178,6 +180,10 @@ var resumeMigrations = []columnSpec{
 
 var templateMigrations = []columnSpec{
 	{name: "style", ddl: "TEXT NOT NULL DEFAULT ''"},
+}
+
+var visitMigrations = []columnSpec{
+	{name: "client_op_id", ddl: "TEXT NOT NULL DEFAULT ''"},
 }
 
 type Store struct {
@@ -222,6 +228,15 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := st.ensureColumns("resume_templates", templateMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	if err := st.ensureColumns("visits", visitMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	// visit 幂等键唯一索引建在列补齐之后；部分索引只约束带键的行
+	if err := db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_visits_client_op ON visits(client_op_id) WHERE client_op_id <> ''").Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, err
 	}
@@ -390,7 +405,9 @@ func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string
 	})
 }
 
-func (s *Store) AddVisit(jobID string, at int64) error {
+// AddVisit 记一次访问并累加计数。clientOpID 非空时幂等：同一幂等键重复提交直接成功返回、不重复计数
+// （扩展在超时丢响应时会重试同一条队列记录，服务端已提交的那次不能被数第二遍）。
+func (s *Store) AddVisit(jobID string, at int64, clientOpID string) error {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" {
 		return errors.New("jobID 不能为空")
@@ -408,7 +425,15 @@ func (s *Store) AddVisit(jobID string, at int64) error {
 			}
 			return err
 		}
-		if err := tx.Create(&visitRecord{JobID: jobID, VisitedAt: at}).Error; err != nil {
+		if clientOpID != "" {
+			var existingVisit visitRecord
+			if err := tx.Select("id").Where("client_op_id = ?", clientOpID).First(&existingVisit).Error; err == nil {
+				return nil // 已计过数：幂等成功返回
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		if err := tx.Create(&visitRecord{JobID: jobID, VisitedAt: at, ClientOpID: clientOpID}).Error; err != nil {
 			return err
 		}
 		return tx.Model(&Job{}).Where("id = ?", jobID).Updates(map[string]any{

@@ -149,13 +149,18 @@ func TestParseAssessmentToleratesFences(t *testing.T) {
 	}
 }
 
-func TestParseAssessmentFallsBackToMedium(t *testing.T) {
-	assessment, err := parseAssessment(`{"level":"unknown","gaps":["x"]}`)
+func TestParseAssessmentRejectsUnknownLevel(t *testing.T) {
+	// 未知等级不能静默改成 medium 落库（会覆盖真实评估）：按解析失败报错
+	if _, err := parseAssessment(`{"level":"unknown","gaps":["x"]}`); err == nil {
+		t.Error("未知档位应报错，不得伪造 medium")
+	}
+	// 大小写/空格规整后合法的等级应通过
+	assessment, err := parseAssessment(`{"level":" High ","gaps":[],"transferable":[]}`)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if assessment.Level != "medium" {
-		t.Errorf("未知档位应退化成 medium，得到 %q", assessment.Level)
+	if assessment.Level != "high" {
+		t.Errorf("等级应被规整为小写，得到 %q", assessment.Level)
 	}
 
 	if _, err := parseAssessment("模型什么都没说"); err == nil {

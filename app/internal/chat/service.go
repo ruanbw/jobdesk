@@ -36,10 +36,10 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 
 要求：
 - 用中文回答，先给结论再给理由，能落到具体动作就给步骤。
-- 当用户问到「我的简历」「最近浏览的岗位」「这个岗位」「当前岗位」「帮我分析」「模拟面试」等涉及本地数据的问题时，应主动使用 read / ls / grep 读取 context/ 下对应的文件，不要让用户手动复制粘贴简历或 JD。
+- 当用户问到「我的简历」「最近浏览的岗位」「这个岗位」「当前岗位」「帮我分析」「模拟面试」等涉及本地数据的问题时，应主动使用工作区工具（mcp__jobdesk__workspace_read / workspace_ls / workspace_grep）读取 context/ 下对应的文件，不要让用户手动复制粘贴简历或 JD。
 - 用户问岗位时，帮他拆解岗位要求、判断关键门槛、指出简历里的缺口与可迁移点。
 - 用户问简历时，帮他改成可投递的表述：动词开头、带数字结果、不编造经历。
-- 需要读文件或搜索时可以使用只读工具；不要修改文件、不要执行有副作用的命令。
+- 需要读文件或搜索时使用工作区只读工具（只能访问当前会话工作区内的文件）；不要修改文件、不要执行有副作用的命令。
 - 简历模板设计：当 context/design.md 显示已绑定设计工作区时，可以直接用 mcp__jobdesk__resume_style_update（只传要改的字段）或 mcp__jobdesk__resume_template_apply 调整样式，改动会实时出现在设计预览里；用户确认后再用 mcp__jobdesk__resume_design_save 落库，需要另存一套模板用 mcp__jobdesk__resume_template_save。未绑定时写类工具会报错，不要反复重试，提示用户先打开「简历 → 模板 → 设计参数」。
 - 不知道的信息不要猜；若 context/resume.md 提示暂未同步或缺少信息，直接说明缺什么。`
 
@@ -235,7 +235,7 @@ func (s *Service) NewJobSession(jobID string) (Session, error) {
 
 	id := uuid.NewString()
 	conversationDir := s.ConversationDir(id)
-	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
+	if err := os.MkdirAll(conversationDir, 0o700); err != nil {
 		return Session{}, err
 	}
 	s.setFocusedJob(id, jobID)
@@ -290,7 +290,7 @@ func (s *Service) Send(id, text string) error {
 // SendWithAttachments 发送消息并可携带附件与 @ 引用的岗位：
 //   - 图片直接走 pi 的 images 通道（模型原生视觉输入）；
 //   - PDF/DOCX/纯文本提取为 .txt 写入会话目录 attachments/，并在消息末尾
-//     说明路径，让 Agent 用 read 工具按需读取（避免把大段原文堆进聊天气泡）。
+//     说明路径，让 Agent 用 workspace_read 工具按需读取（避免把大段原文堆进聊天气泡）。
 func (s *Service) SendWithAttachments(id, text string, attachments []Attachment, jobs []JobRef) error {
 	text = strings.TrimSpace(text)
 	if text == "" && len(attachments) == 0 && len(jobs) == 0 {
@@ -330,11 +330,13 @@ func (s *Service) SendWithAttachments(id, text string, attachments []Attachment,
 			"\n请结合这些岗位的职位描述回答我的问题。"
 	}
 
+	// 先标忙再发送：读 goroutine 可能在 PromptWithImages 返回前就处理完 agent_end，
+	// 若发送后才 setBusy(true) 会把已结束的会话重新标忙且再无事件清除，Busy() 永久为真。
+	s.setBusy(id, true)
 	if err := client.PromptWithImages(prompt, prepared.images); err != nil {
+		s.setBusy(id, false)
 		return err
 	}
-	// 先标忙再放行：restart 的闸门如果恰好在这个缝隙里看，要能看见这次请求。
-	s.setBusy(id, true)
 	s.touchClient(id)
 
 	s.notify("chat:sessions", nil)
@@ -413,6 +415,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	val, err, _ := s.startGroup.Do(id, func() (any, error) {
 		s.mu.Lock()
 		if client, ok := s.clients[id]; ok {
+			s.lastActive[id] = time.Now()
 			s.mu.Unlock()
 			return client, nil
 		}
@@ -431,6 +434,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		if !exited {
 			started = client
 			s.clients[id] = client
+			s.lastActive[id] = time.Now()
 		}
 		s.mu.Unlock()
 		return client, nil
@@ -453,10 +457,14 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 	if err := piagent.EnsureAgentDir(agentDir); err != nil {
 		return nil, err
 	}
-	// 每个会话一个独立工作目录，agent 只能在这里看到文件
+	// 每个会话一个独立工作目录；文件工具已改走内置 MCP 的 workspace_* 工具
+	// 并强制限域在该目录内（pi 内置 read/grep 对绝对路径/`..` 不做包含性检查）。
 	conversationDir := s.ConversationDir(id)
-	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
+	if err := os.MkdirAll(conversationDir, 0o700); err != nil {
 		return nil, err
+	}
+	if bridge := s.getAgentTools(); bridge != nil {
+		bridge.BindWorkspace(id, conversationDir)
 	}
 	// 启动 pi 之前挂载最新简历与岗位库快照到 context/
 	if err := s.SyncContext(conversationDir, s.focusedJob(id)); err != nil {
@@ -465,7 +473,7 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 	// 会话记录统一放 ~/.jobdesk/.pi/sessions（Sessions() 从这里扫），
 	// 工作目录只放工具产生的文件
 	sessionDir := s.paths.SessionsDir
-	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return nil, err
 	}
 
@@ -525,23 +533,37 @@ func (s *Service) ensureBuiltinMCP() {
 	}
 }
 
-// toolAllowList 用 --tools 替换 pi 的默认工具集：只保留只读工具与已配置的 MCP 工具。
+// toolAllowList 用 --tools 替换 pi 的默认工具集：只暴露内置 MCP（jobdesk）的工具。
+//
+// 文件读取改走内置 MCP 的 workspace_read/ls/grep（强制限域在会话工作区内）；
+// pi 内置 read/grep/find/ls 对绝对路径与 `../` 不做包含性检查，提示注入可借此
+// 读到工作区外的任意文件（含 ~/.jobdesk/.pi/models.json 里的明文 API key），故不再放行。
+//
+// 外部 MCP 服务默认不 direct 暴露：只有条目里显式写了 "exposure": "direct"（或 "direct": true）
+// 才进白名单；其余留在 codemode，需要用户确认后才能调用，避免 JD/附件里的注入
+// 直接驱动带写/执行能力的第三方服务。
 //
 // 注意 mcp__<server>__* 必须显式列出：--tools 是白名单，没有条目命中的 MCP 工具
 // 不会被直接声明给模型（只会留在 codemode 里）。
 func (s *Service) toolAllowList() string {
-	parts := []string{"read", "grep", "find", "ls", "mcp__" + agentmcp.ServerName + "__*"}
+	parts := []string{"mcp__" + agentmcp.ServerName + "__*"}
 	seen := map[string]bool{agentmcp.ServerName: true}
 
 	if data, err := os.ReadFile(s.mcpPath()); err == nil {
 		var doc struct {
 			MCPServers map[string]struct {
-				Enabled *bool `json:"enabled"`
+				Enabled  *bool  `json:"enabled"`
+				Exposure string `json:"exposure"`
+				Direct   *bool  `json:"direct"`
 			} `json:"mcpServers"`
 		}
 		if json.Unmarshal(data, &doc) == nil {
 			for name, server := range doc.MCPServers {
 				if server.Enabled != nil && !*server.Enabled {
+					continue
+				}
+				isDirect := server.Exposure == "direct" || (server.Direct != nil && *server.Direct)
+				if !isDirect {
 					continue
 				}
 				namespace := mcpNamespace(name)
@@ -865,7 +887,7 @@ func (s *Service) SaveMCP(text string) error {
 		}
 	}
 
-	if err := os.MkdirAll(s.agentDir(), 0o755); err != nil {
+	if err := os.MkdirAll(s.agentDir(), 0o700); err != nil {
 		return err
 	}
 	if err := atomicfile.WriteFile(s.mcpPath(), []byte(text), 0o600); err != nil {

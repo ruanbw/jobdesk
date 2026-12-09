@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -122,16 +123,37 @@ func parseAssessment(raw string) (Assessment, error) {
 		return Assessment{}, err
 	}
 
+	assessment.Level = strings.ToLower(strings.TrimSpace(assessment.Level))
 	switch assessment.Level {
 	case "high", "medium", "low":
 	default:
-		assessment.Level = "medium"
+		// 未知 level 不能静默改成 medium 落库：那会覆盖岗位原有真实评估，
+		// 且与上层「评估失败不得伪造 medium」的约定冲突。按解析失败走重试/失败路径。
+		return Assessment{}, fmt.Errorf("模型返回了未知匹配度等级 %q", assessment.Level)
 	}
-	if assessment.Gaps == nil {
-		assessment.Gaps = []string{}
-	}
-	if assessment.Transferable == nil {
-		assessment.Transferable = []string{}
-	}
+	assessment.Gaps = capAssessmentItems(assessment.Gaps)
+	assessment.Transferable = capAssessmentItems(assessment.Transferable)
 	return assessment, nil
+}
+
+// capAssessmentItems 限制评估条目数与单条长度，避免模型输出把岗位卡撑爆。
+func capAssessmentItems(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if runes := []rune(item); len(runes) > 50 {
+			item = string(runes[:50])
+		}
+		out = append(out, item)
+		if len(out) >= 5 {
+			break
+		}
+	}
+	return out
 }

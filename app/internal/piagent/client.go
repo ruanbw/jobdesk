@@ -47,7 +47,10 @@ type Client struct {
 	cmd  *exec.Cmd
 	in   io.WriteCloser
 
+	// mu 只保护 waiters/seq/closed；写 stdin 用独立的 writeMu，
+	// 否则写阻塞时会占住 mu，Close/Stop 拿不到锁无法杀进程。
 	mu      sync.Mutex
+	writeMu sync.Mutex
 	seq     int
 	waiters map[string]chan Response
 	closed  bool
@@ -170,40 +173,90 @@ func Start(opts Options) (*Client, error) {
 	return client, nil
 }
 
+const maxEventLineBytes = 64 << 20
+
 func (c *Client) readEvents(r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16<<20)
-
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	br := bufio.NewReader(r)
+	for {
+		line, err := readLineLimited(br, maxEventLineBytes)
+		if len(line) > 0 {
+			c.handleEventLine(line)
 		}
-
-		var head struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-		}
-		if err := json.Unmarshal(line, &head); err != nil {
-			continue
-		}
-
-		if head.Type == "response" {
-			var resp Response
-			_ = json.Unmarshal(line, &resp)
-			c.mu.Lock()
-			waiter := c.waiters[head.ID]
-			delete(c.waiters, head.ID)
-			c.mu.Unlock()
-			if waiter != nil {
-				waiter <- resp
+		if err != nil {
+			if err != io.EOF {
+				// 终端读错误（超长行等）：杀掉子进程，否则它写满 stdout 管道后
+				// 永远阻塞、readStderr 也不 EOF，wg.Wait 永不返回、进程泄漏。
+				c.killProcess()
 			}
+			return
+		}
+	}
+}
+
+// readLineLimited 用 ReadSlice 分片累积一行，超过上限即报错（bufio.Scanner 的
+// 单行上限会让超长行直接把读 goroutine 送走，之后再也无人读 stdout）。
+func readLineLimited(br *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 && (err == nil || err == bufio.ErrBufferFull) {
+			line = append(line, frag...)
+			if len(line) > limit {
+				return line, fmt.Errorf("pi 事件行超过 %d 字节上限", limit)
+			}
+		}
+		if err == bufio.ErrBufferFull {
 			continue
 		}
-
-		if c.opts.OnEvent != nil {
-			c.opts.OnEvent(Event{Type: head.Type, Raw: append(json.RawMessage(nil), line...)})
+		if err != nil {
+			return line, err
 		}
+		// 完整一行：去掉结尾的 \n（及可能的 \r）
+		line = bytesTrimRightNL(line)
+		return line, nil
+	}
+}
+
+func bytesTrimRightNL(b []byte) []byte {
+	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+func (c *Client) killProcess() {
+	if c.cmd != nil && c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+}
+
+func (c *Client) handleEventLine(line []byte) {
+	if len(line) == 0 {
+		return
+	}
+	var head struct {
+		Type string `json:"type"`
+		ID   string `json:"id"`
+	}
+	if err := json.Unmarshal(line, &head); err != nil {
+		return
+	}
+
+	if head.Type == "response" {
+		var resp Response
+		_ = json.Unmarshal(line, &resp)
+		c.mu.Lock()
+		waiter := c.waiters[head.ID]
+		delete(c.waiters, head.ID)
+		c.mu.Unlock()
+		if waiter != nil {
+			waiter <- resp
+		}
+		return
+	}
+
+	if c.opts.OnEvent != nil {
+		c.opts.OnEvent(Event{Type: head.Type, Raw: append(json.RawMessage(nil), line...)})
 	}
 }
 
@@ -243,21 +296,37 @@ func (c *Client) Send(command string, payload map[string]any, timeout time.Durat
 		return Response{}, err
 	}
 
-	c.mu.Lock()
-	if c.closed {
-		delete(c.waiters, id)
-		c.mu.Unlock()
-		return Response{}, errors.New("pi 子进程已退出")
-	}
-	_, err = c.in.Write(append(encoded, '\n'))
-	c.mu.Unlock()
-	if err != nil {
-		cleanup()
-		return Response{}, err
-	}
-
+	// 计时器在写之前启动，并把写放进独立 goroutine：
+	// pi 不读 stdin 时写会无限阻塞，超时就必须能杀进程解堵，
+	// 而不能像旧实现那样先写完才开始计时、还占着锁让 Close/Stop 干等。
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+
+	writeDone := make(chan error, 1)
+	go func() {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		_, werr := c.in.Write(append(encoded, '\n'))
+		writeDone <- werr
+	}()
+
+	select {
+	case werr := <-writeDone:
+		if werr != nil {
+			cleanup()
+			return Response{}, werr
+		}
+	case <-timer.C:
+		c.killProcess()
+		<-writeDone
+		cleanup()
+		return Response{}, errors.New("等待 pi 应答超时")
+	case <-c.done:
+		c.killProcess()
+		<-writeDone
+		cleanup()
+		return Response{}, errors.New("pi 子进程已退出")
+	}
 
 	select {
 	case resp := <-waiter:
@@ -326,8 +395,11 @@ func (c *Client) Close() error {
 	case <-c.done:
 		return nil
 	case <-timer.C:
-		if c.cmd.Process != nil {
-			_ = c.cmd.Process.Kill()
+		c.killProcess()
+		// 等进程真正退出再返回，避免 Restart 立刻重建同会话进程出现短时双开
+		select {
+		case <-c.done:
+		case <-time.After(2 * time.Second):
 		}
 		return nil
 	}

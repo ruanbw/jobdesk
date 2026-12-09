@@ -3,12 +3,14 @@ package chat
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha1"
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,9 +45,18 @@ func ReadAttachmentFile(path string) (Attachment, error) {
 	if info.Size() > maxAttachmentBytes {
 		return Attachment{}, fmt.Errorf("文件超过 %s", humanSize(maxAttachmentBytes))
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return Attachment{}, fmt.Errorf("读取文件失败: %w", err)
+	}
+	defer f.Close()
+	// 先 Stat 后 ReadFile 之间文件可能被增长/替换：改 Open + LimitReader 按上限读入
+	raw, err := io.ReadAll(io.LimitReader(f, maxAttachmentBytes+1))
+	if err != nil {
+		return Attachment{}, fmt.Errorf("读取文件失败: %w", err)
+	}
+	if len(raw) > maxAttachmentBytes {
+		return Attachment{}, fmt.Errorf("文件超过 %s", humanSize(maxAttachmentBytes))
 	}
 	return Attachment{
 		Name:     filepath.Base(path),
@@ -57,13 +68,16 @@ func ReadAttachmentFile(path string) (Attachment, error) {
 const (
 	// 单个附件解码后的上限，防止一次把几百 MB 塞进 RPC 与 pi 会话文件
 	maxAttachmentBytes = 20 << 20
+	// 单条消息附件数量与总量的上限（前端也会限制，后端是权威校验）
+	maxAttachmentsPerMsg = 8
+	maxAttachmentsTotal  = 32 << 20
 	// 单个附件提取出的文本上限；超出部分截断，完整原文仍留在附件目录
 	maxAttachmentText = 200 << 10
 	attachmentsSubdir = "attachments"
 )
 
 // preparedAttachments 是附件落盘后的结果：图片直接随消息发给模型，
-// 其余文件提取成文本放到会话目录，提示 Agent 用 read 工具读取。
+// 其余文件提取成文本放到会话目录，提示 Agent 用 workspace_read 工具读取。
 type preparedAttachments struct {
 	images []piagent.Image
 	notes  []string
@@ -77,9 +91,13 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 		return out, nil
 	}
 	dir := filepath.Join(s.ConversationDir(id), attachmentsSubdir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return out, err
 	}
+	if len(list) > maxAttachmentsPerMsg {
+		return out, fmt.Errorf("单条消息最多发送 %d 个附件", maxAttachmentsPerMsg)
+	}
+	totalBytes := 0
 
 	for index, att := range list {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(att.Data))
@@ -89,6 +107,10 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 		if len(raw) > maxAttachmentBytes {
 			return out, fmt.Errorf("附件 %q 超过 %s", att.Name, humanSize(maxAttachmentBytes))
 		}
+		totalBytes += len(raw)
+		if totalBytes > maxAttachmentsTotal {
+			return out, fmt.Errorf("附件总大小超过 %s", humanSize(maxAttachmentsTotal))
+		}
 
 		name := safeAttachmentName(att.Name, index)
 		mimeType := strings.TrimSpace(att.MimeType)
@@ -97,6 +119,12 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 		}
 
 		if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			// 前端声明的 mime 不可信：按魔数确认确实是图片，防止任意内容改名当图片送模型
+			detected := http.DetectContentType(raw)
+			if !strings.HasPrefix(detected, "image/") {
+				return out, fmt.Errorf("附件 %q 不是有效图片（声明类型 %s，实际 %s）", att.Name, mimeType, detected)
+			}
+			mimeType = detected
 			images, err := prepareImage(dir, name, mimeType, raw)
 			if err != nil {
 				return out, err
@@ -110,16 +138,12 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 		if err != nil {
 			return out, err
 		}
-		textName := uniqueAttachmentName(dir, name+".txt")
-		target, err := attachmentPath(dir, textName)
+		textName, err := writeUniqueAttachment(dir, name+".txt", []byte(text))
 		if err != nil {
-			return out, err
-		}
-		if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
 			return out, fmt.Errorf("保存附件 %q 失败: %w", name, err)
 		}
 		out.notes = append(out.notes,
-			fmt.Sprintf("- %s（%s，%s）：文本已提取到 %s/%s，需要时用 read 工具读取。",
+			fmt.Sprintf("- %s（%s，%s）：文本已提取到 %s/%s，需要时用 workspace_read 工具读取。",
 				name, kind, humanSize(len(raw)), attachmentsSubdir, textName))
 	}
 	return out, nil
@@ -131,12 +155,7 @@ func prepareImage(dir, name, mimeType string, raw []byte) (piagent.Image, error)
 		Data:     base64.StdEncoding.EncodeToString(raw),
 		MimeType: mimeType,
 	}
-	stored := uniqueAttachmentName(dir, name)
-	target, err := attachmentPath(dir, stored)
-	if err != nil {
-		return image, err
-	}
-	if err := os.WriteFile(target, raw, 0o644); err != nil {
+	if _, err := writeUniqueAttachment(dir, name, raw); err != nil {
 		return image, fmt.Errorf("保存图片 %q 失败: %w", name, err)
 	}
 	return image, nil
@@ -295,21 +314,50 @@ func safeAttachmentName(name string, index int) string {
 	}
 	if runes := []rune(name); len(runes) > 80 {
 		ext := filepath.Ext(name)
-		name = string(runes[:80-len([]rune(ext))]) + ext
+		extRunes := []rune(ext)
+		if len(extRunes) >= 80 {
+			// 扩展名本身就超长时按字节下标截断会下溢 panic：整体改哈希名，短扩展名才保留
+			sum := sha1.Sum([]byte(name))
+			name = fmt.Sprintf("attachment-%d-%x", index+1, sum[:4])
+			if len(extRunes) <= 16 {
+				name += ext
+			}
+		} else {
+			name = string(runes[:80-len(extRunes)]) + ext
+		}
 	}
 	return name
 }
 
-// uniqueAttachmentName 同名附件加序号，避免后传的覆盖先传的。
-func uniqueAttachmentName(dir, name string) string {
-	candidate := name
+// writeUniqueAttachment 以 O_CREATE|O_EXCL 占位写文件：同名附件加序号，
+// 并发同名上传不会互相覆盖（旧的 Stat 检查再 WriteFile 是非原子的）。
+func writeUniqueAttachment(dir, name string, data []byte) (string, error) {
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
+	candidate := name
 	for i := 2; ; i++ {
-		if _, err := os.Stat(filepath.Join(dir, candidate)); os.IsNotExist(err) {
-			return candidate
+		target, err := attachmentPath(dir, candidate)
+		if err != nil {
+			return "", err
 		}
-		candidate = fmt.Sprintf("%s-%d%s", base, i, ext)
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			if os.IsExist(err) {
+				candidate = fmt.Sprintf("%s-%d%s", base, i, ext)
+				continue
+			}
+			return "", err
+		}
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			os.Remove(target)
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(target)
+			return "", err
+		}
+		return candidate, nil
 	}
 }
 

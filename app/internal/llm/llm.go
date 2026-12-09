@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -46,8 +47,54 @@ var catalogFS embed.FS
 var (
 	catalogOnce     sync.Once
 	cachedCatalog   catalog
-	fetchHTTPClient = &http.Client{Timeout: 20 * time.Second}
+	fetchHTTPClient = limitedHTTPClient(20 * time.Second)
 )
+
+// maxLLMResponseBytes 响应体上限：SDK 解码前不设限时，恶意/被接管的自定义网关
+// 可在超时内流式灌入数 GB JSON 吃光内存（MaxTokens 只是请求参数，约束不了对方）。
+const maxLLMResponseBytes = 32 << 20
+
+type limitedTransport struct {
+	base http.RoundTripper
+	max  int64
+}
+
+func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body, remaining: t.max}
+	return resp, nil
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	remaining int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		return 0, fmt.Errorf("响应体超过 %d 字节上限", maxLLMResponseBytes)
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.remaining -= int64(n)
+	return n, err
+}
+
+func limitedHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: &limitedTransport{max: maxLLMResponseBytes},
+	}
+}
 
 func loadCatalog() catalog {
 	catalogOnce.Do(func() {

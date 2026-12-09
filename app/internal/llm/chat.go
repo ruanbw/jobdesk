@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ type ChatRequest struct {
 	Temperature float64
 }
 
-var chatHTTPClient = &http.Client{Timeout: 90 * time.Second}
+var chatHTTPClient = limitedHTTPClient(90 * time.Second)
 
 func Chat(ctx context.Context, req ChatRequest) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")

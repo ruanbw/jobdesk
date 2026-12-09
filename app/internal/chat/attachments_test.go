@@ -79,12 +79,36 @@ func TestSafeAttachmentName(t *testing.T) {
 
 func TestUniqueAttachmentName(t *testing.T) {
 	dir := t.TempDir()
-	first := uniqueAttachmentName(dir, "a.txt")
-	if err := os.WriteFile(filepath.Join(dir, first), []byte("x"), 0o644); err != nil {
+	first, err := writeUniqueAttachment(dir, "a.txt", []byte("x"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if second := uniqueAttachmentName(dir, "a.txt"); second != "a-2.txt" {
+	if first != "a.txt" {
+		t.Fatalf("首写文件名应为 a.txt，得到 %q", first)
+	}
+	second, err := writeUniqueAttachment(dir, "a.txt", []byte("y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != "a-2.txt" {
 		t.Fatalf("重名附件应加序号，得到 %q", second)
+	}
+	// 首个文件内容不应被第二次写入覆盖
+	content, _ := os.ReadFile(filepath.Join(dir, first))
+	if string(content) != "x" {
+		t.Fatalf("同名附件互相覆盖了: %q", content)
+	}
+}
+
+func TestSafeAttachmentNameLongExtension(t *testing.T) {
+	// 扩展名本身超过 80 rune 时不能 panic（旧实现切片下界为负）
+	name := "a." + strings.Repeat("x", 100)
+	got := safeAttachmentName(name, 0)
+	if runes := []rune(got); len(runes) > 80 {
+		t.Errorf("超长扩展名文件名未收敛: %d %q", len(runes), got)
+	}
+	if !strings.HasPrefix(got, "attachment-1-") {
+		t.Errorf("超长扩展名应走哈希名，得到 %q", got)
 	}
 }
 

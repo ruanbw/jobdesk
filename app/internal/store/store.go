@@ -17,6 +17,9 @@ import (
 	"sort"
 )
 
+// ErrJobNotFound 岗位不存在（哨兵错误，API 层据此返回 404 而不是把内部错误原文透传）
+var ErrJobNotFound = errors.New("岗位不存在")
+
 // 时间统一用毫秒，和扩展侧的 Date.now() 对齐。
 const (
 	retentionDays = 30
@@ -193,6 +196,10 @@ func Open(path string) (*Store, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
+	// DB 含简历联系方式等个人信息：文件权限收紧到仅当前用户（WAL/SHM 同理）
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Chmod(path+suffix, 0o600)
+	}
 	st := &Store{db: db}
 	if err := st.ensureColumns("jobs", jobMigrations); err != nil {
 		_ = sqlDB.Close()
@@ -245,12 +252,26 @@ func (s *Store) UpsertJob(job Job) error {
 		return errors.New("job.id 不能为空")
 	}
 	now := nowMillis()
-	if job.FirstSeen == 0 {
-		job.FirstSeen = now
-	}
-	if job.LastSeen == 0 {
+	if job.LastSeen <= 0 || job.LastSeen > now {
 		job.LastSeen = now
 	}
+	// FirstSeen 未给（增量上报常见）时跟随 LastSeen，而不是抬到 now——
+	// 否则 LastSeen 会被连带抬高，老岗位的过期淘汰与时间断言全部失效。
+	if job.FirstSeen <= 0 || job.FirstSeen > job.LastSeen {
+		job.FirstSeen = job.LastSeen
+	}
+	// 服务端托管字段不接受上报方赋值：批量上报整行绑定时，伪造 stage/pinned
+	// 能让岗位被 Prune 永久保护；匹配评估/打招呼语只能由本机生成流程写入。
+	job.Visits = 0
+	job.Stage = ""
+	job.Pinned = false
+	job.MatchLevel = ""
+	job.MatchGaps = []string{}
+	job.MatchTransferable = []string{}
+	job.LastGreeting = ""
+	job.GreetingUpdatedAt = 0
+	job.Note = ""
+	job.StageUpdatedAt = 0
 	// 来源：老扩展不带 source 时按 boss 落库；已经入库的岗位不会因为
 	// 后续只带标题/薪资的增量上报被改回 boss。
 	hasSource := strings.TrimSpace(job.Source) != ""
@@ -259,7 +280,6 @@ func (s *Store) UpsertJob(job Job) error {
 	job.Tags = orEmpty(job.Tags)
 	job.MatchGaps = orEmpty(job.MatchGaps)
 	job.MatchTransferable = orEmpty(job.MatchTransferable)
-	job.Visits = 0
 
 	updates := map[string]any{
 		"title":       gorm.Expr("CASE WHEN excluded.title <> '' THEN excluded.title ELSE jobs.title END"),
@@ -308,16 +328,18 @@ func (s *Store) SaveJobGreetingOnly(jobID, greeting string, at int64) error {
 	if at == 0 {
 		at = nowMillis()
 	}
-	if err := s.db.Model(&Job{}).Where("id = ?", jobID).
-		Select("last_greeting", "greeting_updated_at").
-		Updates(Job{
-			LastGreeting:      greeting,
-			GreetingUpdatedAt: at,
-		}).Error; err != nil {
-		return err
-	}
-
-	return s.advanceStageAfterGreeting(jobID, at)
+	// 与 stage 推进、事件记录放在同一事务：两步分开时崩溃会留下「已生成未推进」的不一致
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Job{}).Where("id = ?", jobID).
+			Select("last_greeting", "greeting_updated_at").
+			Updates(Job{
+				LastGreeting:      greeting,
+				GreetingUpdatedAt: at,
+			}).Error; err != nil {
+			return err
+		}
+		return s.advanceStageAfterGreetingTx(tx, jobID, at)
+	})
 }
 
 func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string, greeting string, at int64) error {
@@ -329,31 +351,46 @@ func (s *Store) SaveJobGreeting(jobID, level string, gaps, transferable []string
 	switch level {
 	case "", "high", "medium", "low":
 	default:
-		level = "medium"
+		// 未知等级不伪造 medium（会覆盖真实评估）：落空，视为无评估结果
+		level = ""
 	}
-	if at == 0 {
-		at = nowMillis()
-	}
-	if err := s.db.Model(&Job{}).Where("id = ?", jobID).
-		Select("match_level", "match_gaps", "match_transferable", "last_greeting", "greeting_updated_at").
-		Updates(Job{
-			MatchLevel:        level,
-			MatchGaps:         orEmpty(gaps),
-			MatchTransferable: orEmpty(transferable),
-			LastGreeting:      greeting,
-			GreetingUpdatedAt: at,
-		}).Error; err != nil {
-		return err
-	}
-
-	return s.advanceStageAfterGreeting(jobID, at)
-}
-
-func (s *Store) AddVisit(jobID string, at int64) error {
 	if at == 0 {
 		at = nowMillis()
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Job{}).Where("id = ?", jobID).
+			Select("match_level", "match_gaps", "match_transferable", "last_greeting", "greeting_updated_at").
+			Updates(Job{
+				MatchLevel:        level,
+				MatchGaps:         orEmpty(gaps),
+				MatchTransferable: orEmpty(transferable),
+				LastGreeting:      greeting,
+				GreetingUpdatedAt: at,
+			}).Error; err != nil {
+			return err
+		}
+		return s.advanceStageAfterGreetingTx(tx, jobID, at)
+	})
+}
+
+func (s *Store) AddVisit(jobID string, at int64) error {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return errors.New("jobID 不能为空")
+	}
+	now := nowMillis()
+	if at <= 0 || at > now {
+		at = now
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// 岗位不存在时不写孤儿访次行（旧实现更新 0 行不报错、直接插入 visits）
+		var existing Job
+		if err := tx.Select("id").Where("id = ?", jobID).First(&existing).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrJobNotFound
+			}
+			return err
+		}
 		if err := tx.Create(&visitRecord{JobID: jobID, VisitedAt: at}).Error; err != nil {
 			return err
 		}
@@ -380,30 +417,20 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 	}
 
 	jobs := make([]Job, 0, limit)
-	seen := make(map[string]struct{}, len(protected))
-	for _, job := range protected {
-		seen[job.ID] = struct{}{}
-		jobs = append(jobs, job)
-	}
+	jobs = append(jobs, protected...)
 
 	if remaining := limit - len(jobs); remaining > 0 {
 		recent := make([]Job, 0, remaining)
-		query := s.db.Order("last_seen DESC").Limit(remaining)
-		if len(seen) > 0 {
-			ids := make([]string, 0, len(seen))
-			for id := range seen {
-				ids = append(ids, id)
-			}
-			query = query.Where("id NOT IN ?", ids)
-		}
+		// 用 NOT EXISTS 而非拼 ID 列表 NOT IN：受保护岗位很多时后者会撞 SQLite 变量上限
+		query := s.db.Order("last_seen DESC").Limit(remaining).
+			Where("NOT EXISTS (SELECT 1 FROM jobs AS pj WHERE pj.id = jobs.id AND (pj.pinned = ? OR (pj.stage <> '' AND pj.stage <> ?)))", true, StageIgnored)
 		if err := query.Find(&recent).Error; err != nil {
 			return nil, err
 		}
 		jobs = append(jobs, recent...)
 	}
-	if len(jobs) > limit {
-		jobs = jobs[:limit]
-	}
+	// 受保护岗位全量返回（注释承诺的不受上限约束）：不在此处截断，否则超限的
+	// 流程内岗位会从全部界面静默消失，且总返回数与 limit 语义对不上。
 
 	for i := range jobs {
 		jobs[i].Meta = orEmpty(jobs[i].Meta)
@@ -712,6 +739,12 @@ func (s *Store) SaveProviderModels(id string, models []string) error {
 		Updates(Provider{Models: orEmpty(models), UpdatedAt: nowMillis()}).Error
 }
 
+// ClearLegacyProviders 清除 DB providers 表里的历史明文密钥。
+// 文件存储迁移（MigrateFromDB）回读校验成功后调用；产品代码已不再写这张表。
+func (s *Store) ClearLegacyProviders() error {
+	return s.db.Where("1 = 1").Delete(&Provider{}).Error
+}
+
 // ── 更新前的数据库快照（原 backup.go）──
 
 // keepBackups 是备份目录里保留的份数：更新前一份，出问题时往回翻几次够用。
@@ -730,6 +763,7 @@ func (s *Store) BackupTo(dir, label string) (string, error) {
 	if err := s.db.Exec("VACUUM INTO ?", path).Error; err != nil {
 		return "", fmt.Errorf("备份数据库: %w", err)
 	}
+	_ = os.Chmod(path, 0o600)
 	pruneBackups(dir, keepBackups)
 	return path, nil
 }

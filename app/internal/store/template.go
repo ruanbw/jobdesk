@@ -281,6 +281,10 @@ func (s *Store) SaveResumeTemplate(tpl ResumeTemplate) (*ResumeTemplate, error) 
 		if res.RowsAffected == 0 {
 			return nil, errors.New("模板不存在")
 		}
+		// 更新路径不回写 created_at：从库回读再拼返回值，否则返回的 createdAt 是入参伪造的「现在」
+		if err := s.db.First(&rec, rec.ID).Error; err != nil {
+			return nil, err
+		}
 	}
 	saved := recordToTemplate(rec)
 	return &saved, nil

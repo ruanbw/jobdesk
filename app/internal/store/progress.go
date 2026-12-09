@@ -101,7 +101,7 @@ func (s *Store) UpdateJobStage(jobID, stage string, at int64) error {
 		var job Job
 		err := tx.Where("id = ?", jobID).First(&job).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New("岗位不存在")
+			return ErrJobNotFound
 		}
 		if err != nil {
 			return err
@@ -137,7 +137,7 @@ func (s *Store) UpdateJobNote(jobID, note string) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("岗位不存在")
+		return ErrJobNotFound
 	}
 	return nil
 }
@@ -152,7 +152,7 @@ func (s *Store) SetJobPinned(jobID string, pinned bool) error {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("岗位不存在")
+		return ErrJobNotFound
 	}
 	return nil
 }
@@ -223,6 +223,15 @@ func (s *Store) advanceStageAfterGreeting(jobID string, at int64) error {
 		return nil
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		return s.advanceStageAfterGreetingTx(tx, jobID, at)
+	})
+}
+
+func (s *Store) advanceStageAfterGreetingTx(tx *gorm.DB, jobID string, at int64) error {
+	if jobID == "" {
+		return nil
+	}
+	{
 		var job Job
 		err := tx.Where("id = ?", jobID).First(&job).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -246,7 +255,7 @@ func (s *Store) advanceStageAfterGreeting(jobID string, at int64) error {
 			Note:      "生成打招呼语后自动推进",
 			At:        at,
 		}).Error
-	})
+	}
 }
 
 func (s *Store) pruneJobs(tx *gorm.DB, cutoff int64) error {

@@ -199,7 +199,9 @@ func readLineLimited(br *bufio.Reader, limit int) ([]byte, error) {
 	var line []byte
 	for {
 		frag, err := br.ReadSlice('\n')
-		if len(frag) > 0 && (err == nil || err == bufio.ErrBufferFull) {
+		// 带字节的任何返回都先累积：含 EOF 时无换行结尾的最后一行（此前被丢弃，
+		// 若恰是应答行，Send 会误报错误掩盖真实结果）
+		if len(frag) > 0 {
 			line = append(line, frag...)
 			if len(line) > limit {
 				return line, fmt.Errorf("pi 事件行超过 %d 字节上限", limit)
@@ -260,11 +262,38 @@ func (c *Client) handleEventLine(line []byte) {
 	}
 }
 
+/** stderr 必须持续排空到 EOF：bufio.Scanner 遇超长行直接停扫后无人读管道，
+ *  pi 写满 64KiB 缓冲即阻塞在写 stderr 上、整会话楔死。与 readEvents 同样用
+ *  ReadSlice 分片：超长行只截断入库，管道始终排空。 */
 func (c *Client) readStderr(r io.Reader) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for scanner.Scan() {
-		c.stderr.add(scanner.Text())
+	br := bufio.NewReaderSize(r, 64*1024)
+	const maxStoredLineBytes = 1 << 20
+	var line []byte
+	flush := func() {
+		if len(line) == 0 {
+			return
+		}
+		stored := line
+		if len(stored) > maxStoredLineBytes {
+			stored = stored[:maxStoredLineBytes]
+		}
+		stored = bytesTrimRightNL(stored)
+		c.stderr.add(string(stored))
+		line = line[:0]
+	}
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 && len(line) <= maxStoredLineBytes {
+			line = append(line, frag...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			flush()
+			return
+		}
+		flush()
 	}
 }
 

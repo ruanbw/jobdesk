@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,6 +105,40 @@ func startTestClient(t *testing.T, mutate func(*Options)) (*Client, func()) {
 	cleanup := func() { _ = client.Close() }
 	t.Cleanup(cleanup)
 	return client, cleanup
+}
+
+// EOF 时未以换行结尾的最后一行不能被丢弃（此前会静默吞掉最后一行事件/应答）。
+func TestReadLineLimitedReturnsFinalLineAtEOF(t *testing.T) {
+	br := bufio.NewReader(bytes.NewReader([]byte("first\nsecond-no-newline")))
+	line, err := readLineLimited(br, 1<<20)
+	if err != nil || string(line) != "first" {
+		t.Fatalf("第一行 = %q, %v", line, err)
+	}
+	line, err = readLineLimited(br, 1<<20)
+	if err != io.EOF || string(line) != "second-no-newline" {
+		t.Fatalf("末行 = %q, %v", line, err)
+	}
+}
+
+// stderr 超长行只截断入库、管道必须排空到 EOF（此前 Scanner 停扫后子进程写满管道楔死整会话）。
+func TestReadStderrDrainsBeyondLongLine(t *testing.T) {
+	longLine := strings.Repeat("x", 2<<20)
+	payload := longLine + "\nafter-long-line\n"
+	c := &Client{stderr: newRingBuffer(stderrTailLimit)}
+	done := make(chan struct{})
+	go func() {
+		c.readStderr(strings.NewReader(payload))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("readStderr 未排空到 EOF")
+	}
+	tail := c.stderr.Tail()
+	if !strings.Contains(tail, "after-long-line") {
+		t.Fatalf("长行之后的行应入库，tail 末尾: %q", tail[max(0, len(tail)-80):])
+	}
 }
 
 func TestRingBufferKeepsLastLines(t *testing.T) {

@@ -268,7 +268,7 @@ func (s *Store) pruneJobs(tx *gorm.DB, cutoff int64) error {
 	keepJobs := tx.Model(&Job{}).
 		Select("id").
 		Where("NOT (" + protected + ")").
-		Order("last_seen DESC").
+		Order("last_seen DESC, id ASC").
 		Limit(maxJobs)
 	if err := tx.Where("NOT ("+protected+") AND id NOT IN (?)", keepJobs).Delete(&Job{}).Error; err != nil {
 		return err

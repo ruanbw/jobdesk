@@ -208,6 +208,7 @@ func TestResumeStyleRoundTrip(t *testing.T) {
 	compact := ResolveStyle("preset:compact", nil)
 	saved, err := st.SaveResumeWithID(Resume{
 		Name:       "李四",
+		Text:       "简历正文",
 		TemplateID: "preset:compact",
 		Style:      &compact,
 	})
@@ -227,7 +228,7 @@ func TestResumeStyleRoundTrip(t *testing.T) {
 	}
 
 	// 旧数据没有 templateId/style：读出也要是完整样式（classic）
-	if _, err := st.SaveResumeWithID(Resume{Name: "王五"}); err != nil {
+	if _, err := st.SaveResumeWithID(Resume{Name: "王五", Text: "简历正文"}); err != nil {
 		t.Fatalf("保存旧式简历: %v", err)
 	}
 	latest, err = st.LatestResume()
@@ -245,7 +246,7 @@ func TestResumeStyleRoundTrip(t *testing.T) {
 func TestSaveResumeDesignUpdatesInPlace(t *testing.T) {
 	st := openTestStore(t)
 
-	saved, err := st.SaveResumeWithID(Resume{Name: "赵六"})
+	saved, err := st.SaveResumeWithID(Resume{Name: "赵六", Text: "简历正文"})
 	if err != nil {
 		t.Fatalf("SaveResumeWithID: %v", err)
 	}

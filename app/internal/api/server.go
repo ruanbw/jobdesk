@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 
 	"jobdesk/internal/agenttools"
 	"jobdesk/internal/appcfg"
@@ -122,9 +124,11 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 	return r
 }
 
-// bindJSON 统一绑定失败响应：超限回 413，其余 400 不透传内部错误细节。
+// bindJSON 严格绑定：DisallowUnknownFields 拒绝未知字段（拼写错误不再静默丢弃），
+// 解码后多读一次拒绝尾随的第二个 JSON/垃圾数据（此前只读第一个值），
+// 再跑 gin 的 binding tag 校验（required 等）。超限回 413，其余 400 不透传内部错误细节。
 func bindJSON(c *gin.Context, target any) bool {
-	if err := c.ShouldBindJSON(target); err != nil {
+	reject := func(err error) bool {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "请求体过大"})
@@ -134,11 +138,32 @@ func bindJSON(c *gin.Context, target any) bool {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json"})
 		return false
 	}
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return reject(err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return reject(errors.New("请求体包含多个 JSON 值"))
+		}
+		return reject(err)
+	}
+	if binding.Validator != nil {
+		if err := binding.Validator.ValidateStruct(target); err != nil {
+			return reject(err)
+		}
+	}
 	return true
 }
 
 // storeErr 统一存储错误响应：岗位不存在回 404，其余只记日志回通用 500 文案。
 func storeErr(c *gin.Context, err error) {
+	if errors.Is(err, store.ErrInvalidResume) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "简历内容无效"})
+		return
+	}
 	if errors.Is(err, store.ErrJobNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "岗位不存在"})
 		return
@@ -253,10 +278,54 @@ func (s *Server) postJobNote(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+// resumePostInput 是扩展上报简历的窄 DTO：只收抓取字段，
+// doc/style/templateId/source 等服务端托管字段不接受上报（防伪造样式快照绕过设计流程）。
+// 字段级上限与总 body 上限（2MB）叠加，避免细粒度条目落盘后反复解析。
+type resumePostInput struct {
+	Name     string `json:"name"`
+	Phone    string `json:"phone"`
+	Email    string `json:"email"`
+	Sections []struct {
+		Key   string `json:"key"`
+		Label string `json:"label"`
+		Text  string `json:"text"`
+	} `json:"sections"`
+	Text     string `json:"text"`
+	URL      string `json:"url"`
+	SyncedAt int64  `json:"syncedAt"`
+}
+
+const (
+	maxResumeNameRunes    = 128
+	maxResumeContactRunes = 254
+	maxResumeURLRunes     = 2048
+	maxResumeTextRunes    = 1 << 20
+	maxResumeSectionRunes = 64 << 10
+)
+
+func runeLen(text string) int { return len([]rune(text)) }
+
 func (s *Server) postResume(c *gin.Context) {
-	var resume store.Resume
-	if !bindJSON(c, &resume) {
+	var input resumePostInput
+	if !bindJSON(c, &input) {
 		return
+	}
+	if runeLen(input.Name) > maxResumeNameRunes || runeLen(input.Phone) > maxResumeContactRunes ||
+		runeLen(input.Email) > maxResumeContactRunes || runeLen(input.URL) > maxResumeURLRunes ||
+		runeLen(input.Text) > maxResumeTextRunes || len(input.Sections) > 64 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "简历字段过长"})
+		return
+	}
+	resume := store.Resume{
+		Name: input.Name, Phone: input.Phone, Email: input.Email,
+		Text: input.Text, URL: input.URL, SyncedAt: input.SyncedAt,
+	}
+	for _, section := range input.Sections {
+		if runeLen(section.Key) > 64 || runeLen(section.Label) > 64 || runeLen(section.Text) > maxResumeSectionRunes {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "简历分区字段过长"})
+			return
+		}
+		resume.Sections = append(resume.Sections, store.Section{Key: section.Key, Label: section.Label, Text: section.Text})
 	}
 	if err := s.store.SaveResume(resume); err != nil {
 		storeErr(c, err)
@@ -487,7 +556,13 @@ func (s *Server) postAgentTool(c *gin.Context) {
 
 	result, err := s.agentTools.CallFromSession(body.Tool, body.Args, body.SessionDir)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		// 桥接层错误的原文面向模型（它需要据此自我纠正），但长度截断防内部细节（路径/参数回显）整段透传
+		log.Printf("Agent 工具 %s 失败: %v", body.Tool, err)
+		message := err.Error()
+		if runes := []rune(message); len(runes) > 500 {
+			message = string(runes[:500]) + "…"
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": message})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "result": result})

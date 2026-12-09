@@ -1,9 +1,12 @@
 package store
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -14,11 +17,15 @@ import (
 	"gorm.io/gorm/logger"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 )
 
 // ErrJobNotFound 岗位不存在（哨兵错误，API 层据此返回 404 而不是把内部错误原文透传）
 var ErrJobNotFound = errors.New("岗位不存在")
+
+// ErrInvalidResume 简历内容校验失败（API 层据此返回 400）
+var ErrInvalidResume = errors.New("简历内容无效")
 
 // 时间统一用毫秒，和扩展侧的 Date.now() 对齐。
 const (
@@ -133,6 +140,7 @@ CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, source TEXT NOT NULL DEFAU
 CREATE INDEX IF NOT EXISTS idx_jobs_last_seen ON jobs(last_seen DESC);
 CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, visited_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_visits_job ON visits(job_id);
+CREATE INDEX IF NOT EXISTS idx_visits_visited_at ON visits(visited_at);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS providers (id TEXT PRIMARY KEY, preset_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'openai', base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '', models TEXT NOT NULL DEFAULT '[]', default_model TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', sections TEXT NOT NULL DEFAULT '[]', text TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'boss', label TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 0, synced_at INTEGER NOT NULL, doc TEXT NOT NULL DEFAULT '', template_id TEXT NOT NULL DEFAULT '', style TEXT NOT NULL DEFAULT '');
@@ -196,9 +204,13 @@ func Open(path string) (*Store, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
-	// DB 含简历联系方式等个人信息：文件权限收紧到仅当前用户（WAL/SHM 同理）
+	// DB 含简历联系方式等个人信息：文件权限收紧到仅当前用户（WAL/SHM 同理）。主文件收紧失败向上抛，
+	// 否则带着宽权限继续跑；-wal/-shm 可能尚不存在，只忽略不存在错误。
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Chmod(path+suffix, 0o600)
+		if err := os.Chmod(path+suffix, 0o600); err != nil && !os.IsNotExist(err) {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("收紧数据库文件权限失败: %w", err)
+		}
 	}
 	st := &Store{db: db}
 	if err := st.ensureColumns("jobs", jobMigrations); err != nil {
@@ -210,6 +222,11 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	if err := st.ensureColumns("resume_templates", templateMigrations); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
+	}
+	// 老库可能还缺 is_active 列（上面刚补齐），该索引必须建在列补齐之后
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_resumes_active_synced ON resumes(is_active, synced_at DESC, id DESC)").Error; err != nil {
 		_ = sqlDB.Close()
 		return nil, err
 	}
@@ -408,26 +425,34 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 		limit = maxJobs
 	}
 
-	protected := make([]Job, 0, 16)
-	if err := s.db.
-		Where("pinned = ? OR (stage <> '' AND stage <> ?)", true, StageIgnored).
-		Order("pinned DESC, last_seen DESC").
-		Find(&protected).Error; err != nil {
-		return nil, err
-	}
-
-	jobs := make([]Job, 0, limit)
-	jobs = append(jobs, protected...)
-
-	if remaining := limit - len(jobs); remaining > 0 {
-		recent := make([]Job, 0, remaining)
-		// 用 NOT EXISTS 而非拼 ID 列表 NOT IN：受保护岗位很多时后者会撞 SQLite 变量上限
-		query := s.db.Order("last_seen DESC").Limit(remaining).
-			Where("NOT EXISTS (SELECT 1 FROM jobs AS pj WHERE pj.id = jobs.id AND (pj.pinned = ? OR (pj.stage <> '' AND pj.stage <> ?)))", true, StageIgnored)
-		if err := query.Find(&recent).Error; err != nil {
-			return nil, err
+	// 两段查询放进同一事务：单连接下天然串行，但显式事务避免「受保护集合变了又被第二段重复查到」的跨查询不一致。
+	// 排序加 id 稳定次序键：同一毫秒时间戳的岗位在裁剪/截断边界上去留不再随机。
+	var jobs []Job
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		protected := make([]Job, 0, 16)
+		if err := tx.
+			Where("pinned = ? OR (stage <> '' AND stage <> ?)", true, StageIgnored).
+			Order("pinned DESC, last_seen DESC, id ASC").
+			Find(&protected).Error; err != nil {
+			return err
 		}
-		jobs = append(jobs, recent...)
+
+		jobs = make([]Job, 0, limit)
+		jobs = append(jobs, protected...)
+
+		if remaining := limit - len(jobs); remaining > 0 {
+			recent := make([]Job, 0, remaining)
+			// 用 NOT EXISTS 而非拼 ID 列表 NOT IN：受保护岗位很多时后者会撞 SQLite 变量上限
+			query := tx.Order("last_seen DESC, id ASC").Limit(remaining).
+				Where("NOT EXISTS (SELECT 1 FROM jobs AS pj WHERE pj.id = jobs.id AND (pj.pinned = ? OR (pj.stage <> '' AND pj.stage <> ?)))", true, StageIgnored)
+			if err := query.Find(&recent).Error; err != nil {
+				return err
+			}
+			jobs = append(jobs, recent...)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	// 受保护岗位全量返回（注释承诺的不受上限约束）：不在此处截断，否则超限的
 	// 流程内岗位会从全部界面静默消失，且总返回数与 limit 语义对不上。
@@ -472,6 +497,9 @@ func recordToResume(rec resumeRecord) Resume {
 		if err := json.Unmarshal([]byte(rec.Doc), &parsed); err == nil {
 			parsed.Normalize()
 			doc = &parsed
+		} else {
+			// 损坏的 doc/style 不能静默变空：后续保存会用回退内容覆盖原始数据，先把行号打进日志
+			log.Printf("简历 %d 的 doc JSON 损坏（已回退为空文档）: %v", rec.ID, err)
 		}
 	}
 	var style *TemplateStyle
@@ -479,6 +507,8 @@ func recordToResume(rec resumeRecord) Resume {
 		var parsed TemplateStyle
 		if err := json.Unmarshal([]byte(rec.Style), &parsed); err == nil {
 			style = &parsed
+		} else {
+			log.Printf("简历 %d 的 style JSON 损坏（已回退默认样式）: %v", rec.ID, err)
 		}
 	}
 	resolved := ResolveStyle(rec.TemplateID, style)
@@ -505,9 +535,34 @@ func (s *Store) SaveResume(resume Resume) error {
 	return err
 }
 
+// maxResumeSections 上限：字段级上限由 API 层校验，这里兜底防分区数量失控落盘
+const maxResumeSections = 64
+
+func resumeHasContent(resume Resume) bool {
+	if strings.TrimSpace(resume.Text) != "" {
+		return true
+	}
+	for _, section := range resume.Sections {
+		if strings.TrimSpace(section.Text) != "" {
+			return true
+		}
+	}
+	return resume.Doc != nil && resume.Doc.HasContent()
+}
+
 func (s *Store) SaveResumeWithID(resume Resume) (*Resume, error) {
-	if resume.SyncedAt == 0 {
-		resume.SyncedAt = nowMillis()
+	// 空简历不能覆盖当前活动简历：持令牌客户端发 {} 会在同一事务里停用全部旧活动版、新建空活动版，
+	// 后续打招呼/聊天上下文全走空简历。至少要有一项真实内容。
+	if !resumeHasContent(resume) {
+		return nil, fmt.Errorf("%w: 内容为空", ErrInvalidResume)
+	}
+	if len(resume.Sections) > maxResumeSections {
+		return nil, fmt.Errorf("%w: 分区过多（超过 %d 个）", ErrInvalidResume, maxResumeSections)
+	}
+	// 时间钳制：未来时间会让这份简历长期排在 LatestResume 最前；负数同样非法
+	nowMs := nowMillis()
+	if resume.SyncedAt <= 0 || resume.SyncedAt > nowMs+60_000 {
+		resume.SyncedAt = nowMs
 	}
 	source := strings.TrimSpace(resume.Source)
 	if source == "" {
@@ -750,21 +805,29 @@ func (s *Store) ClearLegacyProviders() error {
 // keepBackups 是备份目录里保留的份数：更新前一份，出问题时往回翻几次够用。
 const keepBackups = 3
 
-// BackupTo 把当前库快照到 dir，文件名带 label 与时间戳，返回快照路径。
-// 只保留最新 keepBackups 份（按文件名里的时间戳排序）。
+// BackupTo 把当前库快照到 dir，文件名带 label 与时间戳（加随机短后缀免同秒重试撞名），返回快照路径。
+// 只保留最新 keepBackups 份本程序生成的备份（按文件名里的时间戳排序）。
 func (s *Store) BackupTo(dir, label string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s-%s.db", sanitizeLabel(label), time.Now().Format("20060102-150405"))
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("收紧备份目录权限失败: %w", err)
+	}
+	var suffixBytes [3]byte
+	if _, err := rand.Read(suffixBytes[:]); err != nil {
+		return "", fmt.Errorf("生成备份文件名失败: %w", err)
+	}
+	name := fmt.Sprintf("%s-%s-%s.db", sanitizeLabel(label), time.Now().Format("20060102-150405"), hex.EncodeToString(suffixBytes[:]))
 	path := filepath.Join(dir, name)
-	// VACUUM INTO 要求目标不存在（同名是同一秒内的重试）
-	_ = os.Remove(path)
+	// VACUUM INTO 要求目标不存在；唯一名保证不会先删掉上一份同标签备份再失败
 	if err := s.db.Exec("VACUUM INTO ?", path).Error; err != nil {
 		return "", fmt.Errorf("备份数据库: %w", err)
 	}
-	_ = os.Chmod(path, 0o600)
-	pruneBackups(dir, keepBackups)
+	if err := os.Chmod(path, 0o600); err != nil {
+		return "", fmt.Errorf("收紧备份文件权限失败: %w", err)
+	}
+	pruneBackups(dir, keepBackups, path)
 	return path, nil
 }
 
@@ -786,21 +849,41 @@ func sanitizeLabel(label string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-// pruneBackups 只留最新 keep 份（文件名是 <label>-<YYYYmmdd-HHMMSS>.db，按名字倒序即按时间倒序）。
-func pruneBackups(dir string, keep int) {
+var backupNameRe = regexp.MustCompile(`-(\d{8}-\d{6})(?:-[0-9a-f]{4,})?\.db$`)
+
+// pruneBackups 只清本程序生成的备份（文件名末尾带 YYYYMMDD-HHMMSS 时间戳），按时间戳倒序保留 keep 份。
+// 目录里无关的 .db 文件不碰；刚生成的 excludePath 永不删（标签字典序更大时旧实现会先把新快照删掉）。
+func pruneBackups(dir string, keep int, excludePath string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	var names []string
+	type candidate struct {
+		name string
+		ts   string
+	}
+	var candidates []candidate
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") {
+		if e.IsDir() {
 			continue
 		}
-		names = append(names, e.Name())
+		match := backupNameRe.FindStringSubmatch(e.Name())
+		if match == nil {
+			continue
+		}
+		candidates = append(candidates, candidate{name: e.Name(), ts: match[1]})
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
-	for i := keep; i < len(names); i++ {
-		_ = os.Remove(filepath.Join(dir, names[i]))
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].ts != candidates[j].ts {
+			return candidates[i].ts > candidates[j].ts
+		}
+		return candidates[i].name > candidates[j].name
+	})
+	for i := keep; i < len(candidates); i++ {
+		full := filepath.Join(dir, candidates[i].name)
+		if full == excludePath {
+			continue
+		}
+		_ = os.Remove(full)
 	}
 }

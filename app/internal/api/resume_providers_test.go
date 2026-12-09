@@ -76,7 +76,7 @@ func TestPostAndGetResume(t *testing.T) {
 	}
 
 	posted := doJSON(t, handler, http.MethodPost, "/api/resume",
-		`{"name":"张三","phone":"13800000000","text":"简历正文","sections":[{"title":"经历","items":["做了一件事"]}]}`)
+		`{"name":"张三","phone":"13800000000","text":"简历正文","sections":[{"key":"work","label":"经历","text":"做了一件事"}]}`)
 	if posted.Code != http.StatusOK {
 		t.Fatalf("POST status=%d body=%s", posted.Code, posted.Body.String())
 	}
@@ -198,5 +198,34 @@ func TestPostSettingsTriggersFilterRulesCallback(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("主题变更不应触发筛选规则回调，次数 = %d", calls)
+	}
+}
+
+// 严格绑定：未知字段、尾随第二个 JSON、空简历都应 400，而不是被静默吞掉/落库。
+func TestPostResumeRejectsUnknownAndTrailing(t *testing.T) {
+	handler, _, _ := newTestServerWithProviders(t, nil)
+
+	unknown := doJSON(t, handler, http.MethodPost, "/api/resume",
+		`{"name":"张三","text":"正文","nme":"拼写错误"}`)
+	if unknown.Code != http.StatusBadRequest {
+		t.Fatalf("未知字段应 400，得到 %d body=%s", unknown.Code, unknown.Body.String())
+	}
+
+	trailing := doJSON(t, handler, http.MethodPost, "/api/resume",
+		`{"name":"张三","text":"正文"} {"second":1}`)
+	if trailing.Code != http.StatusBadRequest {
+		t.Fatalf("尾随 JSON 应 400，得到 %d body=%s", trailing.Code, trailing.Body.String())
+	}
+
+	empty := doJSON(t, handler, http.MethodPost, "/api/resume", `{"name":"只有名字"}`)
+	if empty.Code != http.StatusBadRequest {
+		t.Fatalf("空内容简历应 400，得到 %d body=%s", empty.Code, empty.Body.String())
+	}
+
+	// 服务端托管字段不接受上报（doc/style/templateId）
+	forged := doJSON(t, handler, http.MethodPost, "/api/resume",
+		`{"name":"张三","text":"正文","templateId":"preset:evil"}`)
+	if forged.Code != http.StatusBadRequest {
+		t.Fatalf("templateId 是服务端字段应被拒，得到 %d body=%s", forged.Code, forged.Body.String())
 	}
 }

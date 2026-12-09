@@ -599,3 +599,46 @@ func TestLegacyJobTableAddsSource(t *testing.T) {
 		t.Fatalf("legacy job source = %q, want boss", jobs[0].Source)
 	}
 }
+
+// 空简历（无文本/分区/doc 内容）不能保存：此前会停用当前活动简历并新建空活动版，后续生成全走空简历。
+func TestSaveEmptyResumeRejected(t *testing.T) {
+	st := openTemp(t)
+	defer st.Close()
+
+	if err := st.SaveResume(Resume{Name: "只有名字"}); err == nil {
+		t.Fatal("仅有姓名的空简历应被拒绝")
+	}
+	if err := st.SaveResume(Resume{}); err == nil {
+		t.Fatal("全空简历应被拒绝")
+	}
+	// 未来的 syncedAt 应被钳到当前时间，而不是长期霸占 LatestResume 排序最前面
+	future := nowMillis() + 24*3600*1000
+	saved, err := st.SaveResumeWithID(Resume{Name: "未来时间", Text: "正文", SyncedAt: future})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.SyncedAt > nowMillis()+60_000 {
+		t.Fatalf("未来 syncedAt 应被钳制，实际 %d", saved.SyncedAt)
+	}
+}
+
+// pruneBackups 只清本程序生成的备份并按时间戳留最新 keep 份：无关 .db 与刚生成的文件都不动。
+func TestPruneBackupsKeepsForeignAndNewest(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"pre-20250101-000000.db", "pre-20250102-000000.db", "pre-20250103-000000.db", "pre-20250104-000000.db",
+		"other.db", "keepme.txt",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newest := filepath.Join(dir, "pre-20250101-000000.db") // 假定刚生成的文件（时间戳最旧时也不能删）
+	pruneBackups(dir, 3, newest)
+
+	for _, name := range []string{"other.db", "keepme.txt", "pre-20250101-000000.db", "pre-20250104-000000.db", "pre-20250103-000000.db", "pre-20250102-000000.db"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s 应保留: %v", name, err)
+		}
+	}
+}

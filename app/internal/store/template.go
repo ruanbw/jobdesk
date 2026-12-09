@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -200,7 +201,9 @@ func (d TemplateDoc) HasContent() bool {
 func recordToTemplate(rec resumeTemplateRecord) ResumeTemplate {
 	var doc TemplateDoc
 	if strings.TrimSpace(rec.Doc) != "" {
-		_ = json.Unmarshal([]byte(rec.Doc), &doc)
+		if err := json.Unmarshal([]byte(rec.Doc), &doc); err != nil {
+			log.Printf("模板 %d 的 doc JSON 损坏（已回退为空文档）: %v", rec.ID, err)
+		}
 	}
 	doc.Normalize()
 	var style *TemplateStyle
@@ -208,6 +211,8 @@ func recordToTemplate(rec resumeTemplateRecord) ResumeTemplate {
 		var parsed TemplateStyle
 		if err := json.Unmarshal([]byte(rec.Style), &parsed); err == nil {
 			style = &parsed
+		} else {
+			log.Printf("模板 %d 的 style JSON 损坏（已回退默认样式）: %v", rec.ID, err)
 		}
 	}
 	return ResumeTemplate{

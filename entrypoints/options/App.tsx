@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import {
   DEFAULT_BASE_URL,
@@ -197,6 +197,7 @@ function TagInput({
 
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL)
+  const [apiToken, setApiToken] = useState('')
   const [status, setStatus] = useState<{ text: string; kind: 'ok' | 'error' | 'muted' } | null>(null)
   const [themeNotice, setThemeNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -208,12 +209,33 @@ export default function App() {
   const [filterBusy, setFilterBusy] = useState(false)
   const [filterStatus, setFilterStatus] = useState<{ text: string; kind: 'ok' | 'error' | 'muted' } | null>(null)
 
+  // 用户正在编辑未保存的排雷规则时，storage 监听不得用远端值覆盖草稿
+  const filterDirtyRef = useRef(false)
+  const editFilterRules = (updater: (prev: FilterRules) => FilterRules) => {
+    filterDirtyRef.current = true
+    setFilterRules(updater)
+  }
+
   useEffect(() => {
-    void getSettings().then((settings) => setBaseUrl(settings.baseUrl))
+    void getSettings().then((settings) => {
+      setBaseUrl(settings.baseUrl)
+      setApiToken(settings.token ?? '')
+    })
     void syncThemeFromApp().then(setTheme)
-    void syncFilterRulesFromApp().then(({ rules }) => setFilterRules(rules))
+    void syncFilterRulesFromApp().then(({ rules }) => {
+      if (!filterDirtyRef.current) setFilterRules(rules)
+    })
     const unwatchTheme = watchThemeChanges(setTheme)
-    const unwatchFilter = watchFilterRulesChanges(setFilterRules)
+    const unwatchFilter = watchFilterRulesChanges((rules) => {
+      if (filterDirtyRef.current) {
+        setFilterStatus({
+          text: '桌面端排雷规则已更新；点保存将以当前编辑为准，点重置可放弃当前编辑',
+          kind: 'muted',
+        })
+        return
+      }
+      setFilterRules(rules)
+    })
     return () => {
       unwatchTheme()
       unwatchFilter()
@@ -238,7 +260,7 @@ export default function App() {
       return
     }
     setBaseUrl(normalized)
-    await saveSettings({ baseUrl: normalized })
+    await saveSettings({ baseUrl: normalized, token: apiToken.trim() })
     setStatus({ text: '接口地址已保存', kind: 'ok' })
   }
 
@@ -251,7 +273,7 @@ export default function App() {
     setBusy(true)
     setStatus({ text: '正在测试连接…', kind: 'muted' })
     try {
-      await api.health(normalized)
+      await api.health(normalized, apiToken.trim() || undefined)
       setStatus({ text: 'JobDesk 桌面端在线，数据同步正常', kind: 'ok' })
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -284,6 +306,7 @@ export default function App() {
     setFilterBusy(true)
     try {
       const { rules, synced } = await saveFilterRules(next)
+      filterDirtyRef.current = false
       setFilterRules(rules)
       setFilterStatus({
         text: synced
@@ -309,6 +332,7 @@ export default function App() {
     setFilterBusy(true)
     try {
       const { rules, synced } = await saveFilterRules(defaults)
+      filterDirtyRef.current = false
       setFilterRules(rules)
       setFilterStatus({
         text: synced ? '已恢复默认排雷规则并同步至桌面端' : '已恢复默认排雷规则，桌面端连上后会同步',
@@ -398,7 +422,7 @@ export default function App() {
             <ToggleSwitch
               label="启用列表页排雷"
               checked={filterRules.enabled}
-              onChange={(enabled) => setFilterRules((prev) => ({ ...prev, enabled }))}
+              onChange={(enabled) => editFilterRules((prev) => ({ ...prev, enabled }))}
             />
           </div>
 
@@ -420,7 +444,7 @@ export default function App() {
                     MAX_MIN_SALARY_K,
                     Math.max(0, Math.floor(Number(event.target.value) || 0)),
                   )
-                  setFilterRules((prev) => ({ ...prev, minSalaryK: val }))
+                  editFilterRules((prev) => ({ ...prev, minSalaryK: val }))
                 }}
                 className="w-28"
               />
@@ -435,8 +459,8 @@ export default function App() {
             values={filterRules.excludeKeywords}
             draft={keywordDraft}
             disabled={!filterRules.enabled}
-            onDraftChange={setKeywordDraft}
-            onChange={(excludeKeywords) => setFilterRules((prev) => ({ ...prev, excludeKeywords }))}
+            onDraftChange={(v) => { filterDirtyRef.current = true; setKeywordDraft(v) }}
+            onChange={(excludeKeywords) => editFilterRules((prev) => ({ ...prev, excludeKeywords }))}
           />
 
           <TagInput
@@ -446,8 +470,8 @@ export default function App() {
             values={filterRules.excludeCompanies}
             draft={companyDraft}
             disabled={!filterRules.enabled}
-            onDraftChange={setCompanyDraft}
-            onChange={(excludeCompanies) => setFilterRules((prev) => ({ ...prev, excludeCompanies }))}
+            onDraftChange={(v) => { filterDirtyRef.current = true; setCompanyDraft(v) }}
+            onChange={(excludeCompanies) => editFilterRules((prev) => ({ ...prev, excludeCompanies }))}
           />
 
           <div className="flex flex-col divide-y divide-line rounded-lg border border-line bg-canvas/50 px-3">
@@ -460,7 +484,7 @@ export default function App() {
                 label="标记低活跃 HR"
                 checked={filterRules.hideInactiveHR}
                 disabled={!filterRules.enabled}
-                onChange={(hideInactiveHR) => setFilterRules((prev) => ({ ...prev, hideInactiveHR }))}
+                onChange={(hideInactiveHR) => editFilterRules((prev) => ({ ...prev, hideInactiveHR }))}
               />
             </div>
 
@@ -472,7 +496,7 @@ export default function App() {
               <ToggleSwitch
                 label="弱化已浏览岗位"
                 checked={filterRules.dimViewed}
-                onChange={(dimViewed) => setFilterRules((prev) => ({ ...prev, dimViewed }))}
+                onChange={(dimViewed) => editFilterRules((prev) => ({ ...prev, dimViewed }))}
               />
             </div>
 
@@ -485,7 +509,7 @@ export default function App() {
                 label="默认隐藏排雷岗位"
                 checked={filterRules.autoHideFlagged}
                 disabled={!filterRules.enabled}
-                onChange={(autoHideFlagged) => setFilterRules((prev) => ({ ...prev, autoHideFlagged }))}
+                onChange={(autoHideFlagged) => editFilterRules((prev) => ({ ...prev, autoHideFlagged }))}
               />
             </div>
           </div>
@@ -521,6 +545,20 @@ export default function App() {
               placeholder={DEFAULT_BASE_URL}
             />
             <span className="text-[12px] text-muted">默认地址即可，通常无需修改。</span>
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-medium text-body2">连接令牌</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={apiToken}
+              onChange={(event) => setApiToken(event.target.value)}
+              placeholder="填桌面端「设置」里的连接令牌"
+            />
+            <span className="text-[12px] text-muted">
+              桌面端会拒绝没有令牌的本机调用（保护简历与模型额度）。令牌在桌面端「设置 → 连接」中复制，填好要点「保存设置」。
+            </span>
           </label>
 
           <div className="flex items-center gap-2.5">

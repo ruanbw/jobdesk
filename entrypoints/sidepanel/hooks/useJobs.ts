@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, type Job } from '@/lib/api.ts';
 import { pendingCount } from '@/lib/jobdesk/outbox.ts';
@@ -8,16 +8,24 @@ export function useJobs() {
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [pending, setPending] = useState(0);
+  // 轮询与手动刷新可重叠：只认最新一次响应，慢响应后到不覆盖新结果
+  const seqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
-      setJobs(await api.listJobs());
+      const list = await api.listJobs();
+      if (seq !== seqRef.current) return;
+      setJobs(list);
       setOffline(false);
     } catch {
+      if (seq !== seqRef.current) return;
       setOffline(true);
     }
+    if (seq !== seqRef.current) return;
     setLoading(false);
-    setPending(await pendingCount().catch(() => 0));
+    const count = await pendingCount().catch(() => 0);
+    if (seq === seqRef.current) setPending(count);
   }, []);
 
   useEffect(() => {

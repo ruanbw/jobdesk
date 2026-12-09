@@ -33,13 +33,17 @@ export async function syncThemeFromApp(): Promise<Theme> {
 
   // 本地有未推送的选择时不拉取：否则会把用户离线时选的主题回滚成桌面端旧值
   if (await hasPendingTheme()) {
-    if (await pushPendingTheme()) return local
-    return local
+    await pushPendingTheme()
+    return loadTheme()
   }
 
   try {
     const remote = await api.getSettings()
+    // 拉取期间本地刚改了主题（另一个上下文）时不覆盖
+    if (await hasPendingTheme()) return loadTheme()
     const next = normalizeTheme(remote.theme)
+    const current = await loadTheme()
+    if (current !== local) return current
     if (next !== local) {
       await browser.storage.local.set({ [KEY]: next })
       applyTheme(next)
@@ -55,16 +59,23 @@ export async function hasPendingTheme(): Promise<boolean> {
   return Boolean(stored[DIRTY_KEY])
 }
 
-/** 桌面端重新可达时把离线选的主题推上去；成功才清掉 dirty 标记 */
+/** 桌面端重新可达时把离线选的主题推上去；成功才清掉 dirty 标记。
+ *  推送期间本地主题又被改了时（多上下文无共享锁），旧推送成功不能清掉新编辑：
+ *  重读比对，不一致就用最新主题再推一轮。 */
 export async function pushPendingTheme(): Promise<boolean> {
   if (!(await hasPendingTheme())) return false
-  try {
-    await api.saveTheme(await loadTheme())
-    await browser.storage.local.set({ [DIRTY_KEY]: false })
-    return true
-  } catch {
-    return false
+  for (let round = 0; round < 3; round += 1) {
+    try {
+      const snapshot = await loadTheme()
+      await api.saveTheme(snapshot)
+      if ((await loadTheme()) !== snapshot) continue
+      await browser.storage.local.set({ [DIRTY_KEY]: false })
+      return true
+    } catch {
+      return false
+    }
   }
+  return false
 }
 
 export async function saveTheme(theme: Theme): Promise<boolean> {
@@ -72,6 +83,11 @@ export async function saveTheme(theme: Theme): Promise<boolean> {
   applyTheme(theme)
   try {
     await api.saveTheme(theme)
+    // 推送期间本地已被改成新主题：不清 dirty，新值由 pushPendingTheme 补推
+    if ((await loadTheme()) !== theme) {
+      await browser.storage.local.set({ [DIRTY_KEY]: true })
+      return false
+    }
     await browser.storage.local.set({ [DIRTY_KEY]: false })
     return true
   } catch {

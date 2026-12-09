@@ -23,15 +23,27 @@ beforeEach(async () => {
 });
 
 test('getSettings：没配置时回默认本地地址，保存后能读回', async () => {
-  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL });
+  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL, token: '' });
 
-  const custom: Settings = { baseUrl: 'http://127.0.0.1:9000' };
+  const custom: Settings = { baseUrl: 'http://127.0.0.1:9000', token: 'abc123' };
   await saveSettings(custom);
   assert.deepEqual(await getSettings(), custom);
 
   // 空 baseUrl 视为未配置，不能让请求打到相对路径
   await saveSettings({ baseUrl: '' });
-  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL });
+  assert.deepEqual(await getSettings(), { baseUrl: DEFAULT_BASE_URL, token: '' });
+});
+
+test('request：配了连接令牌时带 Authorization 头', async () => {
+  await saveSettings({ baseUrl: DEFAULT_BASE_URL, token: 'tok-123' });
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    await api.health();
+    const headers = fetchStub.calls[0]?.init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, 'Bearer tok-123');
+  } finally {
+    fetchStub.restore();
+  }
 });
 
 test('request：去掉 baseUrl 末尾斜杠、带上 JSON 头，并把非 2xx 变成错误', async () => {

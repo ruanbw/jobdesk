@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { Resume } from '@/lib/api.ts'
 import { Button, Description, Hint, Notice, cn } from '../ui'
@@ -14,7 +14,13 @@ interface Props {
 
 export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) {
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => {
+    return () => clearTimeout(copyTimerRef.current)
+  }, [])
 
   const copyAll = async () => {
     if (!resume) return
@@ -27,9 +33,18 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
     ]
       .filter(Boolean)
       .join('\n')
-    await navigator.clipboard.writeText(text)
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      setCopyFailed(true)
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopyFailed(false), 2500)
+      return
+    }
+    setCopyFailed(false)
     setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
   }
 
   return (
@@ -98,7 +113,7 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
         {resume && (
           <Button size="sm" onClick={() => void copyAll()}>
             {copied ? <IconCheck size={13} className="text-success" /> : <IconCopy size={13} />}
-            {copied ? '已复制' : '复制全文'}
+            {copied ? '已复制' : copyFailed ? '复制失败，请重试' : '复制全文'}
           </Button>
         )}
       </div>

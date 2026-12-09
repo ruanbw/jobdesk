@@ -43,8 +43,9 @@ export function useResume() {
         resume: { ...data, syncedAt: Date.now() },
       })) as { sent?: number; pending?: number; error?: string } | undefined;
 
-      if (result?.error) {
-        setNotice(`已存入待同步队列（${result.pending ?? 0} 条），app 启动后会自动补传。`);
+      // 还有 pending 说明简历可能还躺在离线队列里（flush 复用的结果可能不含本条），不能误报已同步
+      if (result?.error || (result?.pending ?? 0) > 0) {
+        setNotice(`已存入待同步队列（${result?.pending ?? 0} 条），app 启动后会自动补传。`);
         setOffline(true);
         return;
       }

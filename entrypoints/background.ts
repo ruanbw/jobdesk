@@ -45,10 +45,22 @@ const HANDLED_TYPES = new Set<Message['type']>([
   'OPEN_OPTIONS',
 ]);
 
+const LAST_PUSH_KEY = 'jobdesk:lastPendingPushAt';
+
 export default defineBackground(() => {
-  browser.sidePanel
-    ?.setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((err) => console.error('setPanelBehavior failed', err));
+  // sidePanel 存在但 setPanelBehavior 缺失（旧浏览器）时不能同步抛错，否则后面的 onMessage 注册不到
+  try {
+    const result = browser.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true });
+    result?.catch((err) => console.error('setPanelBehavior failed', err));
+    if (!result && browser.action?.onClicked) {
+      // 没有 sidePanel 时回退到选项页，至少扩展还能用（仅登记一次，SW 重启重复登记由浏览器按脚本去重）
+      browser.action.onClicked.addListener(() => {
+        browser.runtime.openOptionsPage().catch(() => {});
+      });
+    }
+  } catch (err) {
+    console.error('setPanelBehavior failed', err);
+  }
 
   // 唯一的写入入口：只拦截属于 background 的消息，避免抢占面板与内容脚本间的消息应答
   browser.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
@@ -62,22 +74,48 @@ export default defineBackground(() => {
   });
 
   // app 后起来时自动补传（没拿到 alarms 权限时跳过，不让 background 起动失败）
+  // defineBackground 回调在每次 SW 唤醒都会跑：无条件 create alarm 会重置周期，
+  // 无节流地补推会让每次消息唤醒都打注定失败的请求。alarm 已存在就不重设；
+  // 启动补推走 60 秒节流（时间戳落 storage，跨 SW 实例有效），alarm 触发时强制补推。
   if (typeof browser.alarms?.create === 'function') {
-    browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
+    void browser.alarms
+      .get('jobdesk:flush')
+      .then((existing) => {
+        if (!existing) browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
+      })
+      .catch(() => {
+        browser.alarms.create('jobdesk:flush', { periodInMinutes: 1 });
+      });
     browser.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === 'jobdesk:flush') {
-        void pushPendingTheme();
-        void pushPendingFilterRules();
-        void flushAndReport();
+        void pushPendingThrottled(true);
       }
     });
   }
 
-  // 桌面端上次没起来时改的主题与排雷规则，现在补推
+  // 桌面端上次没起来时改的主题与排雷规则，现在补推（节流后）
+  void pushPendingThrottled(false);
+});
+
+async function pushPendingThrottled(force: boolean): Promise<void> {
+  if (!force) {
+    try {
+      const stored = await browser.storage.local.get(LAST_PUSH_KEY);
+      const last = Number(stored[LAST_PUSH_KEY] ?? 0);
+      if (last && Date.now() - last < 60_000) return;
+    } catch {
+      // 读不到时间戳就照常推一轮
+    }
+  }
+  try {
+    await browser.storage.local.set({ [LAST_PUSH_KEY]: Date.now() });
+  } catch {
+    // 时间戳写失败不影响本轮补推
+  }
   void pushPendingTheme();
   void pushPendingFilterRules();
   void flushAndReport();
-});
+}
 
 async function handle(message: Message | undefined) {
   if (!message) return { ok: false };
@@ -108,7 +146,14 @@ async function handle(message: Message | undefined) {
     return flushAndReport();
   }
 
-  if (message.type === 'MODEL_STATUS') return api.providers();
+  if (message.type === 'MODEL_STATUS') {
+    try {
+      return await api.providers();
+    } catch {
+      // 桌面端没启动 ≠ 没配模型：带 offline 标记让聊天脚本显示正确文案
+      return { ready: false, offline: true, providers: [] };
+    }
+  }
 
   if (message.type === 'GENERATE_GREETING') {
     const { job, options } = message;

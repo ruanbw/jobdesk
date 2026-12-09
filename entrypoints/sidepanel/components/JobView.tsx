@@ -82,6 +82,9 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
   // 用户正在编辑备注 / 已手选阶段时，不能再用 savedJob 的旧快照回填。
   const noteDirtyRef = useRef(false)
   const stageTouchedRef = useRef(false)
+  // 备注最新值镜像：组件卸载（切标签页按 job.url 换 key 重挂载）时补存未失焦的草稿
+  const noteRef = useRef(note)
+  noteRef.current = note
 
   useEffect(() => {
     mountedRef.current = true
@@ -96,7 +99,13 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
       mountedRef.current = false
       for (const id of timersRef.current) clearTimeout(id)
       timersRef.current = []
+      // 未失焦就切走标签页时 onBlur 不会触发：卸载时把未保存的备注补存一次（不做 setState）
+      if (noteDirtyRef.current) {
+        void api.updateJobNote(jobId(job.url), noteRef.current).catch(() => {})
+      }
     }
+    // job 只在挂载时取一次（父级按 job.url 换 key 重挂载），无需进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // savedJob 常晚于挂载才到（jobs 初值是空数组，App 用 key={job.url} 重挂载），

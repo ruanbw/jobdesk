@@ -154,6 +154,31 @@ test('enqueueAndFlush：入队后立刻上报', async () => {
   }
 });
 
+test('flush：队头被 4xx 永久拒绝满 3 次后丢弃死信，后面的记录继续送达', async () => {
+  const poisonFirst = installFetch((call) =>
+    call.url.endsWith('/api/visits') && (bodyOf(call) as { jobId?: string }).jobId === 'poison'
+      ? new Response('bad job', { status: 400 })
+      : jsonResponse({ ok: true }),
+  );
+  try {
+    await enqueue(visit('poison', 1));
+    await enqueue(visit('good', 1));
+
+    const first = await flush();
+    assert.equal(first.dropped ?? 0, 0, '第 1 次 4xx 不丢弃');
+    assert.equal(first.pending, 2);
+
+    await flush();
+    const third = await flush();
+    assert.equal(third.dropped, 1, '第 3 次后应丢弃毒丸');
+    assert.equal(third.sent, 1, '丢弃后同一轮继续发送后面的好记录');
+    assert.equal(third.pending, 0);
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    poisonFirst.restore();
+  }
+});
+
 test('flushAndReport：把最近一次同步结果写进 storage 供面板展示', async () => {
   const ok = installFetch(() => jsonResponse({ ok: true }));
   try {

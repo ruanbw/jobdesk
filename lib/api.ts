@@ -154,6 +154,8 @@ export interface ReplyResult {
 
 export interface Settings {
   baseUrl: string;
+  /** 本机 API 连接令牌（桌面端设置中复制）；为空时不带 Authorization 头 */
+  token?: string;
 }
 
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:7382';
@@ -165,7 +167,7 @@ const FILTER_RULES_DIRTY_KEY = 'jobdesk:filterRulesDirty';
 export async function getSettings(): Promise<Settings> {
   const stored = await browser.storage.local.get(SETTINGS_KEY);
   const value = (stored[SETTINGS_KEY] as Partial<Settings> | undefined) ?? {};
-  return { baseUrl: value.baseUrl || DEFAULT_BASE_URL };
+  return { baseUrl: value.baseUrl || DEFAULT_BASE_URL, token: value.token || '' };
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
@@ -190,18 +192,31 @@ export async function hasPendingFilterRules(): Promise<boolean> {
   return Boolean(stored[FILTER_RULES_DIRTY_KEY]);
 }
 
-/** 桌面端重新可达时把本地规则推上去；成功才清掉 dirty 标记 */
+const sameRules = (a: FilterRules, b: FilterRules) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 桌面端重新可达时把本地规则推上去；成功才清掉 dirty 标记。
+ *  推送期间若本地规则又被改了（设置页与 background 是两个上下文、无共享锁），
+ *  旧推送的成功不能清掉新编辑的 dirty——重读比对，不一致就用最新值再推一轮。 */
 export async function pushPendingFilterRules(): Promise<boolean> {
   if (!(await hasPendingFilterRules())) return false;
-  try {
-    const local = await loadCachedFilterRules();
-    const res = await api.saveFilterRules(local);
-    if (res?.filterRules) await saveCachedFilterRules(res.filterRules);
-    await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
-    return true;
-  } catch {
-    return false;
+  for (let round = 0; round < 3; round += 1) {
+    try {
+      const snapshot = await loadCachedFilterRules();
+      const res = await api.saveFilterRules(snapshot);
+      const current = await loadCachedFilterRules();
+      if (!sameRules(current, snapshot)) continue;
+      if (res?.filterRules) {
+        const saved = await saveCachedFilterRules(res.filterRules);
+        const after = await loadCachedFilterRules();
+        if (!sameRules(after, saved)) continue;
+      }
+      await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
+      return true;
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; online: boolean }> {
@@ -211,6 +226,10 @@ export async function syncFilterRulesFromApp(): Promise<{ rules: FilterRules; on
   }
   try {
     const remote = await api.getSettings();
+    // 拉取期间本地可能刚产生未推送的修改：远端是旧值，不许覆盖
+    if (await hasPendingFilterRules()) {
+      return { rules: await loadCachedFilterRules(), online: true };
+    }
     if (remote.filterRules) {
       const normalized = await saveCachedFilterRules(remote.filterRules);
       return { rules: normalized, online: true };
@@ -228,6 +247,12 @@ export async function saveFilterRules(rules: FilterRules): Promise<{ rules: Filt
   try {
     const res = await api.saveFilterRules(normalized);
     const saved = res.filterRules ? await saveCachedFilterRules(res.filterRules) : normalized;
+    // 推送期间本地被别的上下文改成了新值：不能清 dirty，否则新值会被下一次远端拉取覆盖
+    const current = await loadCachedFilterRules();
+    if (!sameRules(current, saved)) {
+      await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: true });
+      return { rules: current, synced: false };
+    }
     await browser.storage.local.set({ [FILTER_RULES_DIRTY_KEY]: false });
     return { rules: saved, synced: true };
   } catch {
@@ -248,23 +273,49 @@ export function watchFilterRulesChanges(onChange: (rules: FilterRules) => void):
   return () => browser.storage.onChanged.removeListener(listener);
 }
 
-async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 5000, baseUrlOverride?: string): Promise<T> {
-  const baseUrl = baseUrlOverride ?? (await getSettings()).baseUrl;
+/** 从 request() 抛出的错误里读 HTTP 状态码（网络错误为 undefined） */
+export function httpStatusOf(err: unknown): number | undefined {
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : undefined;
+}
+
+/** 4xx（429/408 除外）多半是这条数据本身被服务端拒绝，重试也不会变，调用方应计次丢弃 */
+export function isPermanentHttpError(err: unknown): boolean {
+  const status = httpStatusOf(err);
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs = 5000,
+  baseUrlOverride?: string,
+  tokenOverride?: string,
+): Promise<T> {
+  const settings = await getSettings();
+  const baseUrl = baseUrlOverride ?? settings.baseUrl;
+  const token = tokenOverride ?? settings.token ?? '';
   const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init.headers ?? {}),
+    },
     signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    throw new Error(`HTTP ${response.status} ${body}`.trim());
+    const err = new Error(`HTTP ${response.status} ${body}`.trim()) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   }
   return (await response.json()) as T;
 }
 
 export const api = {
-  health: (baseUrl?: string) => request<{ ok: boolean }>('/healthz', {}, 5000, baseUrl),
+  health: (baseUrl?: string, token?: string) => request<{ ok: boolean }>('/healthz', {}, 5000, baseUrl, token),
   listJobs: (limit = 200) => request<{ jobs: Job[] }>(`/api/jobs?limit=${limit}`).then((r) => r.jobs ?? []),
   postJob: (job: JobInput) => request<{ ok: boolean }>('/api/jobs', { method: 'POST', body: JSON.stringify(job) }),
   postVisit: (jobId: string, visitedAt: number) =>

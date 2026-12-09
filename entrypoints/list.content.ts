@@ -108,7 +108,8 @@ export default defineContentScript({
     let contextSeq = 0;
     let disposed = false;
 
-    const toolbar = mountFloatingBar({
+    // 工具条可重挂：bfcache 恢复（pageshow persisted）时旧实例已被 pagehide 销毁，需重新 mountFloatingBar
+    const toolbarHandlers = {
       onToggleHideFlagged: () => {
         state.hideFlagged = !state.hideFlagged;
         state.userToggledHideFlagged = true;
@@ -128,7 +129,8 @@ export default defineContentScript({
         state.collapsed = !state.collapsed;
         toolbar.render(state);
       },
-    });
+    };
+    let toolbar = mountFloatingBar(toolbarHandlers);
 
     function showTip(text: string) {
       state.refreshTip = text;
@@ -212,7 +214,19 @@ export default defineContentScript({
           state.online = Boolean(response.online);
           // 岗位列表没拉到时（online=false）保留上一份已看记录，
           // 否则一次超时就会把所有「已看 N 次」徐标与隐藏状态清空
-          if (response.online) state.viewedJobs = response.viewedJobs ?? {};
+          if (response.online) {
+            // 合并而不是整表替换：在途请求期间点过的卡片本地已 +1，远端快照还不知道，
+            // 整表替换会把刚点击的「已看」徽标冲掉直到下次刷新。本地记录按 visits 取大留存。
+            const remote = response.viewedJobs ?? {};
+            const merged: FilterState['viewedJobs'] = { ...remote };
+            for (const [id, local] of Object.entries(state.viewedJobs)) {
+              const remoteEntry = remote[id];
+              merged[id] = remoteEntry
+                ? { ...local, ...remoteEntry, visits: Math.max(local.visits, remoteEntry.visits) }
+                : local;
+            }
+            state.viewedJobs = merged;
+          }
           state.rules = normalizeFilterRules(response.filterRules);
           if (!state.userToggledHideFlagged || manual) {
             state.hideFlagged = state.rules.autoHideFlagged;
@@ -227,7 +241,9 @@ export default defineContentScript({
       } catch {
         // 桌面端不可达属于预期分支：下文统一回退到本地缓存规则，无需上报
       } finally {
-        if (!disposed && manual && seq === contextSeq) {
+        // 最新序号的任意一次刷新完成都要答复 refreshing：手动刷新被自动刷新（切回标签页）顶替序号后，
+        // 自动路径不会置 refreshing=true，旧实现只在「手动且最新」时清，按钮会永久卡在「刷新中…」
+        if (!disposed && seq === contextSeq) {
           state.refreshing = false;
           toolbar.render(state);
         }
@@ -271,21 +287,28 @@ export default defineContentScript({
       }
     };
 
-    const unwatchRules = watchFilterRulesChanges((nextRules) => {
+    let unwatchRules = () => {};
+    const startWatchRules = () => {
+      unwatchRules = watchFilterRulesChanges((nextRules) => {
       if (disposed) return;
       state.rules = nextRules;
       if (!state.userToggledHideFlagged) {
         state.hideFlagged = nextRules.autoHideFlagged;
       }
-      scanAllCards();
-    });
+        scanAllCards();
+      });
+    };
 
-    const observer = new MutationObserver((mutations) => {
+    let observer: MutationObserver | null = null;
+    const startObserver = () => {
+      observer?.disconnect();
+      observer = new MutationObserver((mutations) => {
       if (!hasExternalMutations(mutations)) return;
       scheduleScan(240);
     });
     // 虚拟列表复用 DOM 节点时只改文本不增删子节点：characterData 一并观察，徽标才不会滞留旧状态
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    };
 
     document.addEventListener('click', onDocumentClick, true);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -315,27 +338,57 @@ export default defineContentScript({
         scheduleScan(120);
       }
     };
-    window.addEventListener('popstate', onRouteMaybeChanged);
-    window.addEventListener('hashchange', onRouteMaybeChanged);
-    const routeTimer = setInterval(onRouteMaybeChanged, 800);
+    let routeTimer: ReturnType<typeof setInterval> | undefined;
+    const startRouteWatching = () => {
+      window.addEventListener('popstate', onRouteMaybeChanged);
+      window.addEventListener('hashchange', onRouteMaybeChanged);
+      clearInterval(routeTimer);
+      routeTimer = setInterval(onRouteMaybeChanged, 800);
+    };
 
-    window.addEventListener(
-      'pagehide',
-      () => {
-        disposed = true;
-        clearTimeout(scanTimer);
-        clearTimeout(tipTimer);
-        clearInterval(routeTimer);
-        window.removeEventListener('popstate', onRouteMaybeChanged);
-        window.removeEventListener('hashchange', onRouteMaybeChanged);
-        observer.disconnect();
-        unwatchRules();
-        document.removeEventListener('click', onDocumentClick, true);
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        toolbar.destroy();
-      },
-      { once: true },
-    );
+    // 启停做成幂等的一对：pagehide 销毁后 pageshow(persisted) 从 bfcache 恢复时重新拉起，
+    // 否则前进/后退恢复后自动采集、列表徽标/工具条全灭直到整页刷新。
+    const startAll = () => {
+      if (toolbarDestroyed) {
+        toolbar = mountFloatingBar(toolbarHandlers);
+        toolbarDestroyed = false;
+      }
+      startWatchRules();
+      startObserver();
+      startRouteWatching();
+      document.addEventListener('click', onDocumentClick, true);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      void refreshContext(false);
+      scheduleScan(120);
+    };
+    let toolbarDestroyed = false;
+    const disposeAll = () => {
+      disposed = true;
+      clearTimeout(scanTimer);
+      clearTimeout(tipTimer);
+      clearInterval(routeTimer);
+      window.removeEventListener('popstate', onRouteMaybeChanged);
+      window.removeEventListener('hashchange', onRouteMaybeChanged);
+      observer?.disconnect();
+      observer = null;
+      unwatchRules();
+      unwatchRules = () => {};
+      document.removeEventListener('click', onDocumentClick, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      toolbar.destroy();
+      toolbarDestroyed = true;
+    };
+
+    // 首次启动（上面定义时已直接执行的初始加载之外）：补齐规则监听与观察者，并挂路由监听
+    startWatchRules();
+    startObserver();
+    startRouteWatching();
+    window.addEventListener('pagehide', disposeAll);
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      disposed = false;
+      startAll();
+    });
   },
 });
 
@@ -880,8 +933,26 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
   shadow.appendChild(root);
   document.body.appendChild(host);
 
+  // 签名未变跳过整树重建：按钮按下期间被替掉节点会导致这次点击丢失（pointerup 找不到原按钮）
+  let lastSignature = '';
   function render(state: FilterState) {
     const { total, viewed, flagged, hidden } = state.stats;
+    const signature = [
+      state.listActive,
+      state.collapsed,
+      state.rules.enabled,
+      state.online,
+      state.hideFlagged,
+      state.hideViewed,
+      state.refreshing,
+      state.refreshTip,
+      total,
+      viewed,
+      flagged,
+      hidden,
+    ].join('|');
+    if (signature === lastSignature) return;
+    lastSignature = signature;
     root.replaceChildren();
     // 非列表页（SPA 已离开）时工具条整体隐藏
     if (!state.listActive) return;

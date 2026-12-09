@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { isJobDetailUrl } from '@/lib/jobdesk/sources.ts'
+
 import { Button, Description } from '../ui'
 
 export function Diagnose() {
@@ -12,6 +14,10 @@ export function Diagnose() {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) {
         setOutput('没有活动标签页')
+        return
+      }
+      if (!isJobDetailUrl(tab.url)) {
+        setOutput('当前标签页不是岗位详情页：先打开任意一个岗位详情页再点「抓取诊断」。')
         return
       }
       const result = await browser.tabs.sendMessage(tab.id, { type: 'DIAGNOSE' })

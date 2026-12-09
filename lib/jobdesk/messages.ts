@@ -16,8 +16,13 @@ export interface JobInfoUpdatedMessage {
   type: 'JOB_INFO_UPDATED';
 }
 
-export type ContentMessage = GetJobInfoMessage | GetResumeMessage | DiagnoseMessage;
-export type PanelMessage = JobInfoUpdatedMessage;
+export interface InsertTextMessage {
+  type: 'INSERT_TEXT';
+  text: string;
+}
+
+export type ContentMessage = GetJobInfoMessage | GetResumeMessage | DiagnoseMessage | InsertTextMessage;
+export type PanelMessage = JobInfoUpdatedMessage | InsertTextMessage;
 
 export type { JobInfo };
 

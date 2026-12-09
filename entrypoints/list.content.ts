@@ -38,7 +38,30 @@ interface ScanStats {
   hidden: number;
 }
 
+/** 是否为三站列表页（详情/聊天页不算）。决定工具条挂载与卡片扫描的开关。 */
+export function isListPageUrl(url: string): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    if (/zhipin\.com$/i.test(u.hostname)) {
+      return /\/web\/geek\/(?:job|jobs|recommend)(?:\/|$)/.test(u.pathname) || /\/c\d+(?:\/|$)/.test(u.pathname);
+    }
+    if (/liepin\.com$/i.test(u.hostname)) {
+      return /(?:^|\/)zhaopin(?:\/|$)/.test(u.pathname);
+    }
+    if (/zhaopin\.com$/i.test(u.hostname)) {
+      if (/^sou\./i.test(u.hostname)) return true;
+      return /\/(?:jobs|sou)(?:\/|$)/.test(u.pathname);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 interface FilterState {
+  /** 当前 URL 是否列表页；SPA 跳走后工具条隐藏、扫描停用 */
+  listActive: boolean;
   rules: FilterRules;
   viewedJobs: Record<string, ViewedJobSummary>;
   online: boolean;
@@ -52,21 +75,9 @@ interface FilterState {
 }
 
 export default defineContentScript({
-  matches: [
-    // BOSS 直聘：搜索结果 / 推荐 / 职位分类
-    '*://*.zhipin.com/web/geek/job*',
-    '*://*.zhipin.com/web/geek/jobs*',
-    '*://*.zhipin.com/web/geek/recommend*',
-    '*://*.zhipin.com/c*/*',
-    // 猎聘：职位搜索结果（含城市 / 关键词路径）
-    '*://*.liepin.com/zhaopin/*',
-    '*://*.liepin.com/*/zhaopin/*',
-    // 智联：新版左右分栏搜索页、老版搜索页与 sou 子域
-    '*://*.zhaopin.com/jobs/*',
-    '*://*.zhaopin.com/*/jobs/*',
-    '*://*.zhaopin.com/sou/*',
-    '*://sou.zhaopin.com/*',
-  ],
+  // 整站注入 + isListPageUrl 守门：列表页多是 SPA 跳转，只匹配列表 URL 时从详情页点进来不会注入、
+  // 从列表页跳去详情页工具条还会残留。是否列表页由脚本内判断（见 isListPageUrl）。
+  matches: ['*://*.zhipin.com/*', '*://*.liepin.com/*', '*://*.zhaopin.com/*'],
   runAt: 'document_idle',
   main() {
     if (!document.body) return;
@@ -74,6 +85,7 @@ export default defineContentScript({
     ensurePageStyles();
 
     const state: FilterState = {
+      listActive: isListPageUrl(location.href),
       rules: {
         ...DEFAULT_FILTER_RULES,
         excludeCompanies: [...DEFAULT_FILTER_RULES.excludeCompanies],
@@ -93,6 +105,7 @@ export default defineContentScript({
     let scanTimer: ReturnType<typeof setTimeout> | undefined;
     let tipTimer: ReturnType<typeof setTimeout> | undefined;
     let lastContextFetchAt = 0;
+    let contextSeq = 0;
     let disposed = false;
 
     const toolbar = mountFloatingBar({
@@ -130,6 +143,12 @@ export default defineContentScript({
 
     function scanAllCards() {
       if (disposed) return;
+      if (!isListPageUrl(location.href)) {
+        state.listActive = false;
+        toolbar.render(state);
+        return;
+      }
+      state.listActive = true;
       const cards = findJobCards();
       const source = sourceOf(location.href);
       let viewed = 0;
@@ -173,10 +192,11 @@ export default defineContentScript({
     }
 
     async function refreshContext(manual = false) {
-      if (disposed) return;
+      if (disposed || !isListPageUrl(location.href)) return;
       const now = Date.now();
       if (!manual && now - lastContextFetchAt < 2500) return;
       lastContextFetchAt = now;
+      const seq = ++contextSeq;
 
       if (manual) {
         state.refreshing = true;
@@ -187,7 +207,7 @@ export default defineContentScript({
         const response = (await browser.runtime.sendMessage({ type: 'GET_LIST_CONTEXT' })) as
           | (ListContext & { error?: string })
           | undefined;
-        if (disposed) return;
+        if (disposed || seq !== contextSeq) return;
         if (response && !response.error && response.filterRules) {
           state.online = Boolean(response.online);
           // 岗位列表没拉到时（online=false）保留上一份已看记录，
@@ -207,14 +227,15 @@ export default defineContentScript({
       } catch {
         // 桌面端不可达属于预期分支：下文统一回退到本地缓存规则，无需上报
       } finally {
-        if (!disposed && manual) {
+        if (!disposed && manual && seq === contextSeq) {
           state.refreshing = false;
           toolbar.render(state);
         }
       }
+      if (seq !== contextSeq) return;
 
       const cached = await loadCachedFilterRules().catch(() => DEFAULT_FILTER_RULES);
-      if (disposed) return;
+      if (disposed || seq !== contextSeq) return;
       state.online = false;
       state.rules = normalizeFilterRules(cached);
       if (!state.userToggledHideFlagged) {
@@ -263,7 +284,8 @@ export default defineContentScript({
       if (!hasExternalMutations(mutations)) return;
       scheduleScan(240);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    // 虚拟列表复用 DOM 节点时只改文本不增删子节点：characterData 一并观察，徽标才不会滞留旧状态
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
     document.addEventListener('click', onDocumentClick, true);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -279,12 +301,33 @@ export default defineContentScript({
         void refreshContext(false);
       });
 
+    // SPA 路由变化：进列表页时挂载工具条并刷新规则，离开时隐藏（scanAllCards 的守门也会兜底）
+    let currentHref = location.href;
+    const onRouteMaybeChanged = () => {
+      if (location.href === currentHref) return;
+      currentHref = location.href;
+      const active = isListPageUrl(currentHref);
+      if (active === state.listActive) return;
+      state.listActive = active;
+      toolbar.render(state);
+      if (active) {
+        void refreshContext(false);
+        scheduleScan(120);
+      }
+    };
+    window.addEventListener('popstate', onRouteMaybeChanged);
+    window.addEventListener('hashchange', onRouteMaybeChanged);
+    const routeTimer = setInterval(onRouteMaybeChanged, 800);
+
     window.addEventListener(
       'pagehide',
       () => {
         disposed = true;
         clearTimeout(scanTimer);
         clearTimeout(tipTimer);
+        clearInterval(routeTimer);
+        window.removeEventListener('popstate', onRouteMaybeChanged);
+        window.removeEventListener('hashchange', onRouteMaybeChanged);
         observer.disconnect();
         unwatchRules();
         document.removeEventListener('click', onDocumentClick, true);
@@ -315,6 +358,7 @@ function isOwnNode(node: Node): boolean {
 function hasExternalMutations(mutations: MutationRecord[]): boolean {
   for (const m of mutations) {
     if (isOwnNode(m.target)) continue;
+    if (m.type === 'characterData') return true;
     for (const node of m.addedNodes) {
       if (!isOwnNode(node)) return true;
     }
@@ -839,6 +883,8 @@ function mountFloatingBar(handlers: FloatingBarHandlers) {
   function render(state: FilterState) {
     const { total, viewed, flagged, hidden } = state.stats;
     root.replaceChildren();
+    // 非列表页（SPA 已离开）时工具条整体隐藏
+    if (!state.listActive) return;
 
     if (state.collapsed) {
       const pill = document.createElement('button');

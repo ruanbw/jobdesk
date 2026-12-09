@@ -186,6 +186,21 @@ test('extractJobInfo：猎聘页面 DOM 抓不到时退回 schema.org 结构化�
   assert.match(info.description, /负责支付网关与对账系统。\n任职要求/);
 });
 
+test('extractJobInfo：JSON-LD 描述含越界数值实体时不抛错', () => {
+  installDom(
+    `<html><head><title>Java 招聘-上海-猎聘</title><script type="application/ld+json">${JSON.stringify({
+      '@type': 'JobPosting',
+      title: 'Java 工程师',
+      description: '<p>职责&#x110000;测试&#99999999;完成</p>',
+      hiringOrganization: { name: '结构化公司' },
+    })}</script></head><body></body></html>`,
+    { url: 'https://www.liepin.com/a/1940038451.shtml' },
+  );
+  const info = extractJobInfo();
+  assert.equal(info.title, 'Java 工程师');
+  assert.match(info.description, /职责.*测试.*完成/);
+});
+
 const ZHILIAN_HTML = `
 <html>
   <head><title>前端开发工程师招聘_某某科技_智联招聘</title></head>

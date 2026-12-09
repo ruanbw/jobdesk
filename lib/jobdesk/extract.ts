@@ -283,6 +283,12 @@ const HTML_ENTITIES: Record<string, string> = {
   times: '×',
 };
 
+function safeFromCodePoint(code: number): string {
+  // 页面内容可控：&#x110000; 这类越界实体会让 String.fromCodePoint 抛 RangeError 并中断整条抽取链
+  if (!Number.isFinite(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\uFFFD';
+  return String.fromCodePoint(code);
+}
+
 /** 只做文本化：JSON-LD 的 description 是一段 HTML，不能塞进 innerHTML */
 function textFromHTML(html: string): string {
   const withBreaks = html
@@ -290,8 +296,8 @@ function textFromHTML(html: string): string {
     .replace(/<\/\s*(?:p|li|div|h[1-6]|tr|section)\s*>/gi, '\n');
   const stripped = withBreaks.replace(/<[^>]*>/g, ' ');
   const decoded = stripped
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&#(\d+);/g, (_, code: string) => safeFromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => safeFromCodePoint(parseInt(code, 16)))
     .replace(/&([a-z]+);/gi, (entity, name: string) => HTML_ENTITIES[name.toLowerCase()] ?? entity);
   return clean(decoded);
 }
@@ -367,7 +373,11 @@ function jsonLdJob(): JsonLdJob | null {
       if (!record) continue;
       const type = record['@type'];
       if (type !== 'JobPosting' && !(Array.isArray(type) && type.includes('JobPosting'))) continue;
-      return jsonLdRecord(record);
+      try {
+        return jsonLdRecord(record);
+      } catch {
+        continue;
+      }
     }
   }
   return null;

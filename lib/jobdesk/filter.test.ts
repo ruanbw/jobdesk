@@ -31,6 +31,19 @@ test('薪资区间：跨单位 8千-1.2万', () => {
 
 test('薪资区间：元/月', () => {
   assert.deepEqual(parseSalaryRangeK('8000-12000元/月'), range(8, 12));
+  assert.deepEqual(parseSalaryRangeK('20,000-30,000元/月'), range(20, 30), '千分位写法应能解析');
+});
+
+test('薪资区间：单值与开放下限', () => {
+  assert.deepEqual(parseSalaryRangeK('1.5万'), range(15, 15), '单值万应解析（此前返回 null）');
+  assert.deepEqual(parseSalaryRangeK('10K以上'), { min: 10, max: Infinity }, '「10K以上」是下限，上限不应被当成 10K');
+  // 开放下限在门槛之上时不应被误标低薪
+  const rules = normalizeFilterRules({ enabled: true, minSalaryK: 15 });
+  const flagged = evaluateJobCard(
+    { title: 'Java 开发', company: '某公司', salary: '10K以上', tags: [], hrActive: '刚刚活跃' },
+    rules,
+  );
+  assert.deepEqual(flagged.reasons, []);
 });
 
 test('薪资区间：非月薪与面议不解析', () => {
@@ -46,6 +59,8 @@ test('低活跃 HR：活跃优先于不活跃', () => {
   for (const text of ['半年前活跃', '近半年活跃', '3个月前活跃', '7个月内活跃']) {
     assert.notEqual(isInactiveHR(text), null, text);
   }
+  // 整节点文本同时含泛化活跃短语（刚刚在线）与长期未活跃短语时，后者应生效
+  assert.notEqual(isInactiveHR('半年内活跃 刚刚在线'), null);
 });
 
 test('规则归一化：去空去重', () => {

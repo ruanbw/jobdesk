@@ -52,7 +52,8 @@ test('cardJobId：没有链接时退回 data-* 属性', () => {
   `);
   const card = document.querySelector<HTMLElement>('.job-card-box');
   assert.ok(card);
-  assert.equal(cardJobId(card, listAdapter('https://www.liepin.com/zhaopin/')), '8888');
+  // data-job-id 是裸数字，库里存的是带来源前缀的 ID，不补前缀查不到「已看」
+  assert.equal(cardJobId(card, listAdapter('https://www.liepin.com/zhaopin/')), 'liepin-8888');
 });
 
 test('cardJobId：智联新版详情链接', () => {
@@ -74,6 +75,7 @@ test('isJobCardLink：只认三站详情页链接', () => {
   assert.equal(isJobCardLink('/job_detail/abc.html'), true);
   assert.equal(isJobCardLink('https://www.liepin.com/job/1976078981.shtml'), true);
   assert.equal(isJobCardLink('https://www.liepin.com/company/123/'), false);
+  assert.equal(isJobCardLink('https://www.liepin.com/company/123.shtml'), false, '猎聘公司页 .shtml 不是岗位');
   assert.equal(isJobCardLink('https://www.zhaopin.com/jobdetail/CCL150.htm'), true);
   assert.equal(isJobCardLink('https://jobs.zhaopin.com/CC123J456.htm'), true);
   assert.equal(isJobCardLink('https://www.zhaopin.com/companydetail/CZL150.htm'), false);

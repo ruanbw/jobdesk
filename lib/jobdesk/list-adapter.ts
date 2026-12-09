@@ -6,6 +6,8 @@ import { jobId } from './url.ts';
  * 选择器顺序即优先级，越靠前越精确；JS 渲染的页面 class 带哈希后缀时靠后面的模糊匹配兜底。
  */
 export interface ListAdapter {
+  /** 该适配器所属来源；data-* 属性取到的裸 ID 要靠它补来源前缀才能与库里 ID 对上 */
+  source?: JobSource;
   cardSelectors: string[];
   fallbackCardSelector: string;
   /** 卡片里指向岗位详情页的链接 */
@@ -21,6 +23,7 @@ export interface ListAdapter {
 }
 
 const BOSS_LIST: ListAdapter = {
+  source: 'boss',
   cardSelectors: [
     'li.job-card-wrapper',
     '.job-card-wrapper',
@@ -58,6 +61,7 @@ const BOSS_LIST: ListAdapter = {
 // 猎聘列表有两套 class：SSR/SEO 页是 job-card-pc-container / job-title-box，
 // 客户端渲染页是 jobCardPcContainer / jobTitleBox（带哈希前缀），两套都要覆盖。
 const LIEPIN_LIST: ListAdapter = {
+  source: 'liepin',
   cardSelectors: [
     '[class*="job-card-pc-container"]',
     '[class*="jobCardPcContainer"]',
@@ -108,6 +112,7 @@ const LIEPIN_LIST: ListAdapter = {
 // skill-tag），且卡片里**没有**详情页链接与 data-* 属性 —— 岗位 ID 只能为空，
 // 列表上的来源角标不受影响，但「已看」匹配不到。
 const ZHILIAN_LIST: ListAdapter = {
+  source: 'zhilian',
   cardSelectors: [
     '.job-card',
     '.joblist-box__item',
@@ -177,32 +182,42 @@ export function absoluteUrl(href: string): string {
   }
 }
 
+function namespacedId(value: string, adapter: ListAdapter): string {
+  const trimmed = value.trim();
+  if (!trimmed || !adapter.source || adapter.source === 'boss') return trimmed;
+  const prefix = `${adapter.source}-`;
+  return trimmed.startsWith(prefix) ? trimmed : `${prefix}${trimmed}`;
+}
+
 /** 从卡片里的详情链接取岗位 ID；取不到再看 data-* 属性 */
 export function cardJobId(card: HTMLElement, adapter: ListAdapter): string {
-  const link = card.querySelector<HTMLAnchorElement>(adapter.linkSelector);
-  const href = absoluteUrl(link?.getAttribute('href') || link?.href || '');
-  if (href && isJobCardLink(href)) {
+  // 卡片里可能混着公司页链接：遍历全部候选链接，取第一个真正指向岗位详情的
+  for (const link of Array.from(card.querySelectorAll<HTMLAnchorElement>(adapter.linkSelector))) {
+    const href = absoluteUrl(link.getAttribute('href') || link.href || '');
+    if (!href || !isJobCardLink(href)) continue;
     const id = jobId(href);
     if (id && id !== href) return id;
   }
   for (const attr of adapter.idAttrs) {
     const value =
       card.getAttribute(attr) || card.querySelector<HTMLElement>(`[${attr}]`)?.getAttribute(attr) || '';
-    if (value.trim()) return value.trim();
+    // data-* 里是裸 ID（如智联 CC123、猎聘纯数字），库里存的是带来源前缀的，不补前缀「已看」永远匹配不到
+    if (value.trim()) return namespacedId(value, adapter);
   }
-  return href ? jobId(href) : '';
+  return '';
 }
 /** 卡片链接是否指向岗位详情（有的站列表里混着公司页、专题页链接） */
 export function isJobCardLink(href: string): boolean {
   if (!href) return false;
   if (/\/job_detail\//.test(href)) return true;
-  if (/\.shtml(?:[?#]|$)/.test(href) && /liepin\.com/i.test(href)) return true;
+  // 只认 .shtml 会把猎聘公司页（/company/123.shtml）也算成岗位
+  if (/liepin\.com/i.test(href) && /\/(?:job|a)\/[^/?#]+\.shtml(?:[?#]|$)/.test(href)) return true;
   return /\/jobdetail\/[^/?#]+\.htm|^https?:\/\/jobs\.zhaopin\.com\/[A-Za-z0-9]+\.htm/i.test(href);
 }
 
 /** 猎聘等站的薪资没有稳定 class（只有哈希名），按文本形态兜底 */
 const SALARY_TEXT_RE =
-  /\d+(?:\.\d+)?\s*[-~—–至]\s*\d+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|\d+(?:\.\d+)?\s*[kK](?:·\d+薪)?/;
+  /[\d,]+(?:\.\d+)?\s*[-~—–至]\s*[\d,]+(?:\.\d+)?\s*[kK千万](?:·\d+薪)?|[\d,]+(?:\.\d+)?\s*[kK万](?:·\d+薪)?/;
 
 const SALARY_NOISE_RE = /已读|刚刚|在线|活跃|\d+\s*(?:分钟|小时|天|日)前/;
 

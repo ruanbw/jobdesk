@@ -283,19 +283,31 @@ export function extractChatMessages(limit = 16): ChatTurn[] {
 
 // 模型状态缓存 60 秒，避免每次挂按钮都问 app
 let modelReady: boolean | null = null;
+// 区分「桌面端没启动」与「未配置模型」：background 在 providers 请求失败时回 offline:true
+let modelOffline = false;
 let checkedAt = 0;
 
 async function checkModelReady(force = false): Promise<boolean> {
   if (!force && modelReady !== null && Date.now() - checkedAt < 60_000) return modelReady;
 
   try {
-    const result = (await browser.runtime.sendMessage({ type: 'MODEL_STATUS' })) as { ready?: boolean } | undefined;
+    const result = (await browser.runtime.sendMessage({ type: 'MODEL_STATUS' })) as
+      | { ready?: boolean; offline?: boolean }
+      | undefined;
     modelReady = Boolean(result?.ready);
+    modelOffline = Boolean(result?.offline);
   } catch {
     modelReady = false;
+    modelOffline = true;
   }
   checkedAt = Date.now();
   return modelReady;
+}
+
+/** 当前会话指纹：岗位 URL + 标题。生成期间切会话时用它校验，防止把 A 的文案填进 B。 */
+function jobFingerprint(job?: JobInfo): string {
+  const current = job ?? currentJob();
+  return `${current.url}\n${current.title}`;
 }
 
 function currentJob(): JobInfo {
@@ -306,7 +318,18 @@ function currentJob(): JobInfo {
   // 沟通页顶部岗位栏：提取真实岗位链接（供后端按 ID 补全 JD）、职位名、薪资与公司
   const header = adapter.jobHeader.container
     .map((selector) => document.querySelector<HTMLElement>(selector))
-    .find((el): el is HTMLElement => Boolean(el)) ?? document;
+    .find((el): el is HTMLElement => Boolean(el));
+  if (!header) {
+    // 找不到岗位栏容器时不要用整页首匹配（会命中推荐栏岗位冒充当前岗位）：
+    // 字段留空、URL 用当前页，等待后端按当前会话补全。
+    return {
+      ...job,
+      title: isJobDetailUrl(location.href) ? job.title : '',
+      salary: '',
+      company: '',
+      url: job.url,
+    };
+  }
 
   const jobLink = header.querySelector<HTMLAnchorElement>(adapter.jobHeader.linkSelector);
   const titleEl = header.querySelector<HTMLElement>(adapter.jobHeader.title.join(',')) ?? jobLink;
@@ -330,18 +353,18 @@ function currentJob(): JobInfo {
   };
 }
 
-function applyGreetingReadyState(button: HTMLButtonElement, ready: boolean) {
+function applyGreetingReadyState(button: HTMLButtonElement, ready: boolean, offline = modelOffline) {
   button.disabled = !ready;
   button.style.opacity = ready ? '1' : '0.6';
-  button.textContent = ready ? '生成打招呼语' : '生成打招呼语（未配置模型）';
-  button.title = ready ? '' : '先在 app 的「模型」页添加平台并选择默认模型';
+  button.textContent = ready ? '生成打招呼语' : offline ? '生成打招呼语（桌面端未启动）' : '生成打招呼语（未配置模型）';
+  button.title = ready ? '' : offline ? '先启动 JobDesk 桌面端' : '先在 app 的「模型」页添加平台并选择默认模型';
 }
 
-function applyReplyReadyState(button: HTMLButtonElement, ready: boolean) {
+function applyReplyReadyState(button: HTMLButtonElement, ready: boolean, offline = modelOffline) {
   button.disabled = !ready;
   button.style.opacity = ready ? '1' : '0.6';
-  button.textContent = ready ? 'AI 回复' : 'AI 回复（未配置模型）';
-  button.title = ready ? '基于当前聊天记录生成多轮候选回复' : '先在 app 的「模型」页添加平台并选择默认模型';
+  button.textContent = ready ? 'AI 回复' : offline ? 'AI 回复（桌面端未启动）' : 'AI 回复（未配置模型）';
+  button.title = ready ? '基于当前聊天记录生成多轮候选回复' : offline ? '先启动 JobDesk 桌面端' : '先在 app 的「模型」页添加平台并选择默认模型';
 }
 
 
@@ -351,6 +374,8 @@ interface PopoverState {
   anchor: HTMLButtonElement;
   activeScenario: ReplyScenario;
   requestSeq: number;
+  /** 打开浮层时的会话指纹；生成/填入前与当前会话比对，切会话后作废 */
+  jobFp: string;
   /** 生成中：同步置位，拦住 Enter/连点造成的并发模型调用 */
   busy: boolean;
   cleanup: () => void;
@@ -822,6 +847,7 @@ function openReplyPopover(anchor: HTMLButtonElement) {
     anchor,
     activeScenario: 'auto',
     requestSeq: 0,
+    jobFp: jobFingerprint(),
     busy: false,
     cleanup: () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
@@ -941,6 +967,11 @@ function openReplyPopover(anchor: HTMLButtonElement) {
 
       card.append(meta, content);
       card.addEventListener('click', () => {
+        // 生成期间用户可能已切到另一个会话：指纹不一致就作废，不许把 A 的回复填进 B
+        if (activePopover !== state || jobFingerprint() !== state.jobFp) {
+          action.textContent = '会话已切换，请重新生成';
+          return;
+        }
         const ok = insertText(replyText);
         if (!ok) {
           action.textContent = '未找到输入框';
@@ -953,7 +984,9 @@ function openReplyPopover(anchor: HTMLButtonElement) {
         replyButtonResetTimer = setTimeout(() => {
           if (anchor.isConnected) applyReplyReadyState(anchor, Boolean(modelReady));
         }, 2000);
-        setTimeout(() => closeReplyPopover(), 260);
+        setTimeout(() => {
+          if (activePopover === state) closeReplyPopover();
+        }, 260);
       });
 
       list.appendChild(card);
@@ -990,16 +1023,22 @@ function openReplyPopover(anchor: HTMLButtonElement) {
     setBusy(true);
     renderLoading();
 
+    const jobAtRequest = currentJob();
+    state.jobFp = jobFingerprint(jobAtRequest);
     try {
       const response = (await browser.runtime.sendMessage({
         type: 'GENERATE_REPLY',
-        job: currentJob(),
+        job: jobAtRequest,
         messages,
         scenario,
         hint: hintInput.value.trim(),
       })) as (Partial<ReplyResult> & { error?: string }) | undefined;
 
       if (seq !== state.requestSeq || activePopover !== state) return;
+      if (jobFingerprint() !== state.jobFp) {
+        renderError('会话已切换，本次候选已作废，请在当前会话重新生成。', () => void triggerGenerate(scenario));
+        return;
+      }
 
       if (response?.replies && response.replies.length > 0) {
         renderResult({
@@ -1141,10 +1180,20 @@ function ensureButton() {
     }
 
     greetButton.textContent = '生成中…';
+    const jobAtClick = currentJob();
+    const fpAtClick = jobFingerprint(jobAtClick);
+    const editorAtClick = findEditor();
     try {
-      const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job: currentJob() })) as
+      const result = (await browser.runtime.sendMessage({ type: 'GENERATE_GREETING', job: jobAtClick })) as
         | { text?: string; error?: string; assessment?: { level?: string; gaps?: string[] }; violations?: string[] }
         | undefined;
+      // 等待期间切了会话（最长 120 秒）：文案是给旧会话的，不许填进新输入框
+      const editorNow = findEditor();
+      if (editorAtClick && (!editorNow || !editorNow.isConnected || editorNow !== editorAtClick || jobFingerprint() !== fpAtClick)) {
+        greetButton.textContent = '会话已切换，未填入';
+        greetButton.title = '生成期间会话已变化，请在当前会话重新生成';
+        return;
+      }
       if (result?.text) {
         const ok = insertText(result.text);
         if (ok) {

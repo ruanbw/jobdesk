@@ -86,8 +86,11 @@ export const MAX_MIN_SALARY_K = 999;
 const NON_MONTHLY_SALARY_RE = /面议|\/\s*[天日时周次年]|元\s*\/\s*[天日时周次年]|日结|时薪|小时|按天|按次|年薪/i;
 
 export function parseSalaryRangeK(salaryText: string): { min: number; max: number } | null {
-  const text = (salaryText || '').replace(/\u00a0/g, ' ').trim();
+  // 千分位写法（20,000-30,000 元/月）先剥逗号，否则区间正则全落空、单值也取不到
+  const text = (salaryText || '').replace(/\u00a0/g, ' ').replace(/(\d),(?=\d)/g, '$1').trim();
   if (!text || NON_MONTHLY_SALARY_RE.test(text)) return null;
+  // 「10K以上」是下限不是单值：上限按无上限处理，否则 evaluateJobCard 会拿 max 与门槛比而误标低薪
+  const openEnded = /(?:以上|\+(?!\d)|\d\s*起(?:\s|$|·))/.test(text);
 
   // 「8千-1.2万」这类跨单位区间：左侧是千、右侧是万。必须先于 kRange/wanRange
   // 判定，否则 wanRange 会把「8千」的 8 当成 8 万，得出 12-80K（放大近 7 倍）。
@@ -114,14 +117,27 @@ export function parseSalaryRangeK(salaryText: string): { min: number; max: numbe
   const singleK = /(\d+(?:\.\d+)?)\s*[kK](?![a-zA-Z])/.exec(text);
   if (singleK) {
     const val = Number(singleK[1]);
-    return makeRange(val, val);
+    return makeRange(val, openEnded ? Infinity : val);
+  }
+
+  // 单值「1.5万」月薪（无区间、非「30万/年」这类年薪，后者已被 NON_MONTHLY 挡掉）
+  const singleWan = /(\d+(?:\.\d+)?)\s*万/.exec(text);
+  if (singleWan) {
+    const val = Number(singleWan[1]) * 10;
+    return makeRange(val, openEnded ? Infinity : val);
+  }
+
+  const singleYuan = /(\d{4,6})\s*元(?:\s*\/\s*月)?/.exec(text);
+  if (singleYuan) {
+    const val = Number(singleYuan[1]) / 1000;
+    return makeRange(val, openEnded ? Infinity : val);
   }
 
   return null;
 }
 
 function makeRange(a: number, b: number): { min: number; max: number } | null {
-  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  if (!Number.isFinite(a) || !(Number.isFinite(b) || b === Infinity) || a <= 0 || b <= 0) return null;
   return a <= b ? { min: a, max: b } : { min: b, max: a };
 }
 
@@ -138,14 +154,15 @@ const INACTIVE_HR_PATTERNS: RegExp[] = [
 export function isInactiveHR(activeText: string): string | null {
   const text = (activeText || '').replace(/\s+/g, ' ').trim();
   if (!text) return null;
-  if (ACTIVE_HR_RE.test(text)) return null;
-
+  // 先判不活跃：整节点文本可能同时含「刚刚在线」与「半年内活跃」，泛化的活跃短语
+  // （在线/刚刚）不应压过具体的长期未活跃短语；纯活跃文本不会命中下面的不活跃模式。
   for (const pattern of INACTIVE_HR_PATTERNS) {
     const match = pattern.exec(text);
     if (match?.[0]) {
       return match[0].trim();
     }
   }
+  if (ACTIVE_HR_RE.test(text)) return null;
   return null;
 }
 

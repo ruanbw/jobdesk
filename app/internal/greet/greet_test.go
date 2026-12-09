@@ -205,6 +205,53 @@ func TestFindAssertionsFlagsClaims(t *testing.T) {
 	}
 }
 
+// 「精通 C++17」这类带版本数字的写法不能因词尾后跟数字被整条跳过（此前防编造在 C/C++ 岗位上失效）。
+func TestFindAssertionsVersionSuffix(t *testing.T) {
+	gaps := []string{"无 C++ 开发经验", "无 C# 开发经验"}
+	if got := FindAssertions("我精通 C++17 与 C#13 开发", gaps); len(got) != 2 {
+		t.Fatalf("C++17/C#13 应被抓到，得到 %v", got)
+	}
+	// 同子句里说另一件事的动词不应跨实体误判：熟悉 Java、不是 C++ 是诚实表述
+	if got := FindAssertions("我熟悉 Java，但不是 C++", gaps); len(got) != 0 {
+		t.Fatalf("诚实否认不应被判编造：%v", got)
+	}
+}
+
+// 截断的 JSON 输出逐行回退时，结构残片段不能当正文；并且不短路放大预算重试（回错误由上层重试）。
+func TestFallbacksRejectJSONFragments(t *testing.T) {
+	if _, err := parseReplyResult("{\"strategy\":\"推进\",\"replies\":[\"你好，我对这个岗位很感兴趣，"); err == nil {
+		t.Fatal("截断 JSON 残片不应被当成候选回复成功返回")
+	}
+	variants, err := parseVariants("{\"variants\":[\"合格版本一正文内容\",", 3)
+	if err == nil && len(variants) > 0 {
+		for _, v := range variants {
+			if strings.HasPrefix(v, "{") || strings.Contains(v, "\"variants\"") {
+				t.Fatalf("JSON 残片不应成为版本正文：%q", v)
+			}
+		}
+	}
+}
+
+// 超长正文按 MaxChars 截到句界；回复逐条 120 字、策略 60 字硬上限。
+func TestClampCharsHardLimits(t *testing.T) {
+	long := strings.Repeat("第一句话说明来意。", 30) // 每句 9 字，共 270 字
+	got := clampChars(long, 100)
+	if n := len([]rune(got)); n > 100 {
+		t.Fatalf("截断后 %d 字超过上限", n)
+	}
+	if !strings.HasSuffix(got, "。") {
+		t.Fatalf("应优先截在句界，得到 %q", got)
+	}
+	if got := clampChars("短句。", 100); got != "短句。" {
+		t.Fatalf("未超限不应改动：%q", got)
+	}
+
+	replies := cleanReplies([]string{strings.Repeat("词", 200)})
+	if len(replies) != 1 || len([]rune(replies[0])) > 120 {
+		t.Fatalf("回复应钳到 120 字内：%v", replies)
+	}
+}
+
 func TestEnforceRewritesOnce(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

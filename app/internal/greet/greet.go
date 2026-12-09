@@ -298,6 +298,8 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 			}
 			if normalized := Normalize(text); normalized != "" {
 				final, violations, regenerated, err := enforce(normalized, assessment, provider, system, user, ctx)
+				// 字数硬上限：提示词约束之外生成后按 MaxChars 截到句界，防止超长正文直接落库
+				final = clampChars(final, effective.MaxChars)
 				if err == nil {
 					persistJobGreeting(st, job.JobID, assessment, final)
 				}
@@ -358,7 +360,7 @@ func GenerateWithOptions(ctx context.Context, st *store.Store, providerStore *ap
 					allViolations = append(allViolations, v)
 				}
 			}
-			finalVariants = append(finalVariants, final)
+			finalVariants = append(finalVariants, clampChars(final, effective.MaxChars))
 			if enforceErr != nil {
 				return Result{
 					Text:        finalVariants[0],
@@ -402,6 +404,51 @@ func persistJobGreeting(st *store.Store, jobID string, assessment Assessment, te
 
 var variantPrefixRe = regexp.MustCompile(`^(?:(?:\d+|[一二三四五])[\.、\)）]\s*|[-*•]\s*|(?:版本|角度|方案|打招呼语)\s*[0-9一二三]?\s*(?:[（(][^）)]*[）)])?\s*[：:]\s*)`)
 
+/** looksLikeJSONFragment 判断一行是否 JSON 残片（被截断输出的行回退解析时最容易混进来）：
+ *  以 { / [ 开头、"key": 形态、以 `",` 结尾的引号行。此前逐行回退把 `{"replies":["你好",` 之类
+ *  JSON 碎片当成了候选回复/打招呼语正文，还短路了上层放大 token 的重试。 */
+func looksLikeJSONFragment(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return false
+	}
+	if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+		return true
+	}
+	if strings.HasPrefix(t, "\"") && strings.Contains(t, "\":") && !strings.Contains(t[1:], " ") {
+		return true
+	}
+	if strings.HasPrefix(t, "\"") && strings.HasSuffix(t, "\",") {
+		return true
+	}
+	return false
+}
+
+/** clampChars 按 rune 硬限长：优先在上限内的最后一个句子边界（。！？；）截断，
+ *  找不到像样的边界（不足上限 60%）才在上限处硬切。字数此前只有提示词约束，
+ *  模型无视提示输出超长文本时照常落库，用户还要自己删。 */
+func clampChars(text string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	cut := maxRunes
+	for i := maxRunes - 1; i >= 0; i-- {
+		switch runes[i] {
+		case '。', '！', '？', '；', '.', '!', '?', ';':
+			if i+1 >= maxRunes*6/10 {
+				cut = i + 1
+			}
+			goto done
+		}
+	}
+done:
+	return strings.TrimSpace(string(runes[:cut]))
+}
+
 func parseVariants(raw string, maxCount int) ([]string, error) {
 	if maxCount < 1 {
 		maxCount = 1
@@ -434,7 +481,7 @@ func parseVariants(raw string, maxCount int) ([]string, error) {
 	lines := make([]string, 0, maxCount)
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || line == "{" || line == "}" || line == "[" || line == "]" {
+		if line == "" || looksLikeJSONFragment(line) || line == "{" || line == "}" || line == "[" || line == "]" {
 			continue
 		}
 		if cleaned := cleanVariant(line); cleaned != "" {
@@ -586,7 +633,7 @@ var techToken = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+#./-]{1,}`)
 
 var assertVerb = regexp.MustCompile(`熟悉|精通|擅长|掌握|了解|接触过|多年|\d+\s*年|负责|做过|使用过|开发过|写过|上手过`)
 
-var negation = regexp.MustCompile(`无|没有|未|不具备|不算|并非|零|不熟悉|不精通|不擅长|未接触|没接触|没做过|未做过`)
+var negation = regexp.MustCompile(`无|没有|未|不具备|不算|并非|不是|零|不熟悉|不精通|不擅长|未接触|没接触|没做过|未做过`)
 
 // 子句分隔符：否定只对同一条子句里的技术词生效，不能跨逗号/分号/句末。
 var clauseSep = regexp.MustCompile(`[，。；！？,;!?\n]`)
@@ -635,16 +682,20 @@ func asserts(lower string, runes []rune, key string) bool {
 		start := offset + index
 		end := start + len(key)
 
-		// 避免子串误判（如 Go 命中 MongoDB、Qt 命中 MQTT），中文紧邻不受影响
+		// 避免子串误判（如 Go 命中 MongoDB、Qt 命中 MQTT），中文紧邻不受影响。
+		// 词尾是符号（C++、C#）时其后跟版本数字（C++17）是正常写法，不能因此跳过整条匹配——
+		// 漏检恰好发生在 C/C++ 岗位这类最需要防编造的场景。
 		beforeAlphaNum := start > 0 && isASCIIAlphaNum(lower[start-1])
-		afterAlphaNum := end < len(lower) && isASCIIAlphaNum(lower[end])
+		afterAlphaNum := end < len(lower) && isASCIIAlphaNum(lower[end]) && isASCIIAlphaNum(key[len(key)-1])
 		if !beforeAlphaNum && !afterAlphaNum {
 			runeStart := utf8.RuneCountInString(lower[:start])
 			from, to := clauseBounds(runes, runeStart, keyRunes)
 			clause := runes[from:to]
+			offset := runeStart - from
 
-			// 断言词必须在同一条子句里，否则「我做过 3 年 Java，C++ 只是了解」会被误判
-			if assertVerb.MatchString(string(clause)) && !negatedBefore(clause, runeStart-from) {
+			// 否定紧邻技术词才算诚实表述；断言动词只认技术词邻近窗口——同一条子句里
+			// 远处的「我熟悉 Java」不能把「不是 C++」里的 C++ 判成编造（误报会洗掉诚实表述）
+			if !negatedBefore(clause, offset) && verbNearby(clause, offset, keyRunes) {
 				return true
 			}
 		}
@@ -670,6 +721,24 @@ func clauseBounds(runes []rune, start, length int) (int, int) {
 		}
 	}
 	return from, to
+}
+
+// verbNearby 判断 clause 中技术词邻近窗口内是否有断言动词（前 14 个 rune 或词尾后 8 个 rune）；
+// 窗口覆盖「熟悉 C++ 和 Qt」的并列项与「C++ 只是了解」的动词后置，子句内远处的动词不再算数。
+// 与否定词的邻近判定对称：动词离得太远，多半是在说另一件事。
+func verbNearby(clause []rune, offset, keyRunes int) bool {
+	from := offset - 14
+	if from < 0 {
+		from = 0
+	}
+	to := offset + keyRunes + 8
+	if to > len(clause) {
+		to = len(clause)
+	}
+	if from >= to {
+		return false
+	}
+	return assertVerb.MatchString(string(clause[from:to]))
 }
 
 // negatedBefore 判断技术词（在 clause 内的 rune 偏移 offset）前面是否紧跟着否定词。

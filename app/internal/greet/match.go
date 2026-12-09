@@ -97,7 +97,10 @@ func Assess(ctx context.Context, provider *store.Provider, job Brief, resumeText
 
 		assessment, err := parseAssessment(raw)
 		if err != nil {
-			return Assessment{}, err
+			// 解析失败（截断/未知等级）同样走放大预算重试：此前直接返回，上层退化成无差距的通用 prompt，
+			// FindAssertions 又因 gaps 为空完全失效。两次解析都失败才对外报错。
+			lastErr = err
+			continue
 		}
 
 		assessCache.Add(key, assessment)

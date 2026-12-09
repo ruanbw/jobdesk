@@ -305,7 +305,7 @@ func tryParseReplyJSON(text string) (ReplyResult, bool) {
 	}
 
 	return ReplyResult{
-		Strategy: Normalize(payload.Strategy),
+		Strategy: clampChars(Normalize(payload.Strategy), 60),
 		Replies:  replies,
 	}, true
 }
@@ -321,7 +321,7 @@ func fallbackParseReply(raw string) (ReplyResult, error) {
 
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || line == "{" || line == "}" || line == "[" || line == "]" {
+		if line == "" || line == "{" || line == "}" || line == "[" || line == "]" || looksLikeJSONFragment(line) {
 			continue
 		}
 		if strategyLabelRe.MatchString(line) {
@@ -341,8 +341,9 @@ func fallbackParseReply(raw string) (ReplyResult, error) {
 		return ReplyResult{}, errors.New("模型没有返回可解析的候选回复")
 	}
 
+	// 策略超过 60 字多半是把回复黏进了策略行；逐行回退时有同类问题，统一钳长
 	return ReplyResult{
-		Strategy: strategy,
+		Strategy: clampChars(strategy, 60),
 		Replies:  replies,
 	}, nil
 }
@@ -359,7 +360,8 @@ func cleanReplies(raw []string) []string {
 	out := make([]string, 0, 3)
 	seen := make(map[string]bool, 3)
 	for _, item := range raw {
-		cleaned := cleanSingleReply(item)
+		// 硬上限：提示词要求每条不超过 120 字，代码同步钳长（先截句界再去重，超长第一名句尾差异不算不同版本由 seen 比对处理）
+		cleaned := clampChars(cleanSingleReply(item), 120)
 		if cleaned == "" || seen[cleaned] {
 			continue
 		}

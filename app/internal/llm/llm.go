@@ -213,15 +213,22 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		if err != nil {
 			return nil, err
 		}
-		page, err := client.Models.List(ctx, anthropic.ModelListParams{})
-		if err != nil {
-			return nil, formatSDKError(err)
-		}
-		ids = make([]string, 0, len(page.Data))
-		for _, model := range page.Data {
-			if model.ID != "" {
-				ids = append(ids, model.ID)
+		// 分页取全：默认一页 20 个，上游模型超过一页时后面的永远选不到。上限仍封顶防畸形上游无限翻页。
+		params := anthropic.ModelListParams{Limit: anthropic.Int(1000)}
+		for pageCount := 0; pageCount < 20; pageCount++ {
+			page, err := client.Models.List(ctx, params)
+			if err != nil {
+				return nil, formatSDKError(err)
 			}
+			for _, model := range page.Data {
+				if model.ID != "" {
+					ids = append(ids, model.ID)
+				}
+			}
+			if !page.HasMore || page.LastID == "" {
+				break
+			}
+			params.AfterID = anthropic.String(page.LastID)
 		}
 
 	case KindGemini:
@@ -229,16 +236,29 @@ func FetchModels(ctx context.Context, kind, baseURL, apiKey string) ([]string, e
 		if err != nil {
 			return nil, err
 		}
-		page, err := client.Models.List(ctx, nil)
+		page, err := client.Models.List(ctx, &genai.ListModelsConfig{PageSize: 1000})
 		if err != nil {
 			return nil, formatSDKError(err)
 		}
-		ids = make([]string, 0, len(page.Items))
-		for _, model := range page.Items {
-			id := strings.TrimPrefix(model.Name, "models/")
-			if id != "" {
-				ids = append(ids, id)
+		// 跟 NextPageToken 翻到最后一页（同样封顶页数防畸形上游）
+		for pageCount := 0; pageCount < 20; pageCount++ {
+			for _, model := range page.Items {
+				id := strings.TrimPrefix(model.Name, "models/")
+				if id != "" {
+					ids = append(ids, id)
+				}
 			}
+			if page.NextPageToken == "" {
+				break
+			}
+			next, err := page.Next(ctx)
+			if err != nil {
+				if errors.Is(err, genai.ErrPageDone) {
+					break
+				}
+				return nil, formatSDKError(err)
+			}
+			page = next
 		}
 
 	default: // OpenAI 兼容

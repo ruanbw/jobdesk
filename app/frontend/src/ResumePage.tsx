@@ -368,8 +368,12 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   designDraftRef.current = designDraft
   const prevResumeIdRef = useRef<number | null>(null)
   const [savingDesign, setSavingDesign] = useState(false)
+  // 「存为我的模板」防重复提交：连点/回车重复触发会以 id=0 每次新建一条同名模板
+  const [savingTemplate, setSavingTemplate] = useState(false)
   const [namingTemplate, setNamingTemplate] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorState | null>(null)
+  const editorRef = useRef<EditorState | null>(null)
+  editorRef.current = editor
   const [editorDirty, setEditorDirty] = useState(false)
   const [confirmDiscardEditor, setConfirmDiscardEditor] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -567,6 +571,16 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const handleAgentSaved = useCallback(() => {
     setDesignDraft(null)
     setPendingTemplate(null)
+    // 已保存：归档里的同一草稿一并清掉，否则切走再回来会把已保存草稿复活成「未保存」
+    if (current?.id != null) {
+      const savedId = current.id
+      setDraftsByResume((prevMap) => {
+        if (!(savedId in prevMap)) return prevMap
+        const next = { ...prevMap }
+        delete next[savedId]
+        return next
+      })
+    }
     void refreshList(current?.id ?? null)
     showNotice('ok', '助手已保存设计')
   }, [current?.id, refreshList, showNotice])
@@ -610,7 +624,22 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     setExportedPath('')
     setMode('templates')
     setTemplatesView(view)
-    if (view === 'design') setDesignDraft(current ? (draftsByResume[current.id] ?? null) : null)
+    if (view === 'gallery' && current) {
+      // 离开设计视图时把当前草稿归档；无草稿（已保存）则清掉旧归档，避免之后复活
+      const live = designDraftRef.current
+      const resumeId = current.id
+      setDraftsByResume((prevMap) => {
+        const next = { ...prevMap }
+        if (live) next[resumeId] = live
+        else delete next[resumeId]
+        return next
+      })
+    }
+    if (view === 'design' && current) {
+      // 进入设计视图只恢复归档当无进行时草稿：已有 live 草稿时不要用归档覆盖它
+      const resumeId = current.id
+      setDesignDraft((prev) => prev ?? draftsByResume[resumeId] ?? null)
+    }
   }
 
   const requestApplyTemplate = (tpl: TemplateCardData) => {
@@ -631,12 +660,23 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
       showNotice('error', '先在左侧选一份简历，再套用模板')
       return
     }
+    const draftSnapshot = designDraftRef.current
+    const targetId = current.id
     setSavingDesign(true)
     try {
       await SaveResumeDesign(current.id, tpl.id, tpl.style)
       await refreshList(current.id)
-      setDesignDraft(null)
-      setPendingTemplate(null)
+      // 保存期间新改的草稿不能被成功回调无条件清掉：引用变了就保留它（此时草稿已与刚套用的模板分叉，未保存）
+      if (designDraftRef.current === draftSnapshot) {
+        setDesignDraft(null)
+        setPendingTemplate(null)
+        setDraftsByResume((prevMap) => {
+          if (!(targetId in prevMap)) return prevMap
+          const next = { ...prevMap }
+          delete next[targetId]
+          return next
+        })
+      }
       showNotice('ok', `已套用模板「${tpl.title}」，内容未动，只换了外观`)
     } catch (err) {
       showNotice('error', `套用模板失败：${err instanceof Error ? err.message : String(err)}`)
@@ -650,13 +690,28 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
       showNotice('error', '先在左侧选一份简历')
       return false
     }
+    const draftSnapshot = designDraft
+    const styleSnapshot = resolveStyle(draftSnapshot ?? currentStyle)
+    const templateSnapshot = effectiveTemplateId
+    const targetId = current.id
     setSavingDesign(true)
     try {
-      await SaveResumeDesign(current.id, effectiveTemplateId, resolveStyle(designDraft ?? currentStyle))
+      await SaveResumeDesign(current.id, templateSnapshot, styleSnapshot)
       await refreshList(current.id)
-      setDesignDraft(null)
-      setPendingTemplate(null)
-      showNotice('ok', '设计已保存')
+      // 保存期间继续改了参数：新草稿引用已变，只清归档里等于快照的那份，不能把新改动连带丢弃
+      if (designDraftRef.current === draftSnapshot) {
+        setDesignDraft(null)
+        setPendingTemplate(null)
+        setDraftsByResume((prevMap) => {
+          if (!(targetId in prevMap)) return prevMap
+          const next = { ...prevMap }
+          delete next[targetId]
+          return next
+        })
+        showNotice('ok', '设计已保存')
+      } else {
+        showNotice('ok', '设计已保存到开始保存时的版本；期间的新修改尚未保存')
+      }
       return true
     } catch (err) {
       showNotice('error', `保存设计失败：${err instanceof Error ? err.message : String(err)}`)
@@ -673,7 +728,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
   const saveAsTemplate = async (title: string) => {
     const name = title.trim()
-    if (!name) return
+    if (!name || savingTemplate) return
+    setSavingTemplate(true)
     try {
       await SaveResumeTemplate({
         id: 0,
@@ -688,6 +744,8 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
       showNotice('ok', `已保存为模板「${name}」`)
     } catch (err) {
       showNotice('error', `保存模板失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setSavingTemplate(false)
     }
   }
 
@@ -743,14 +801,20 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
   const saveEditor = async () => {
     if (!editor) return
+    const snapshot = editor
     setSaving(true)
     try {
-      const saved = await SaveResumeVersion(docToBinding(editor.doc), editor.templateId, editor.style)
+      const saved = await SaveResumeVersion(docToBinding(snapshot.doc), snapshot.templateId, snapshot.style)
       await refreshList(saved?.id ?? null)
-      setEditor(null)
-      setEditorDirty(false)
-      setExportedPath('')
-      showNotice('ok', '已保存为新的简历版本，并设为当前使用')
+      // 保存期间继续编辑过：编辑器对象已换新引用，不能无条件关掉把新改动丢弃
+      if (editorRef.current === snapshot) {
+        setEditor(null)
+        setEditorDirty(false)
+        setExportedPath('')
+        showNotice('ok', '已保存为新的简历版本，并设为当前使用')
+      } else {
+        showNotice('ok', '已保存为开始保存时的快照；期间的新修改尚未保存')
+      }
     } catch (err) {
       showNotice('error', `保存失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -1177,7 +1241,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 <li key={tpl.id} className="group/tpl relative">
                   <button
                     type="button"
-                    onClick={() => void applyTemplate({ id, title: tpl.title, style: resolveStyle(tpl.style), builtin: false })}
+                    onClick={() => requestApplyTemplate({ id, title: tpl.title, style: resolveStyle(tpl.style), builtin: false })}
                     className={cn(
                       'flex w-full flex-col gap-1 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150',
                       selected ? 'bg-accent-soft/85' : 'hover:bg-chrome-subtle',
@@ -1874,11 +1938,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
               className="ui-field-input mt-3 w-full"
             />
             <div className="mt-3 flex justify-end gap-2">
-              <Button variant="subtle" onClick={() => setNamingTemplate(null)}>
+              <Button variant="subtle" disabled={savingTemplate} onClick={() => setNamingTemplate(null)}>
                 取消
               </Button>
-              <Button type="submit" variant="primary">
-                保存
+              <Button type="submit" variant="primary" disabled={savingTemplate}>
+                {savingTemplate ? '保存中…' : '保存'}
               </Button>
             </div>
           </form>

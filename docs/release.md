@@ -128,14 +128,19 @@ zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime
         "signature": "…"
       }
     ]
-  }
+  },
+  "signature": "…"
 }
 ```
 
 - 客户端按 `platform` + `arch` 选条目；`arch` 用 Go 的 `GOARCH`（`amd64`/`arm64`）。
-- 签名对象是 **sha256 digest**，不是整个文件；公钥在构建时通过
+- 产物签名对象是 **sha256 digest**，不是整个文件；公钥在构建时通过
   `-X main.updatePublicKey=` 注入，缺公钥的构建会**拒绝安装**（`UpdateAPI.Install`）。
-- `runtime` 段可选：没有它就不做运行时更新（旧清单/旧发布都能正常解析）。
+- 顶层 `signature` 是整份清单（去掉该字段后规范化序列化的 JSON）的 ed25519 签名，覆盖
+  `version`/`publishedAt` 与每个产物的 `platform`/`arch`/`url`/`size`/`digest`：只改版本号
+  把旧产物重排冒充新版、或把 URL 换到别处，都会在客户端验签时被拒绝（`Check`/`Install`/运行时拉取均验）。
+  `sign-release` 生成清单时自动写入，无需额外步骤；旧客户端不认识该字段会忽略，向后兼容。
+- `runtime` 段可选：没有它就不做运行时更新（旧清单/旧发布都能正常解析——但新客户端要求清单带顶层签名）。
 - 下载源只有 GitHub（`releases/download`）；不设镜像，也不依赖第三方 CDN。
 
 ## 6. 自动更新的节奏（M2 已落地）

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"crypto/sha1"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func (s *Service) prepareJobRefs(sessionID string, refs []JobRef) ([]string, err
 		return nil, nil
 	}
 	dir := filepath.Join(s.ConversationDir(sessionID), "context", referencedSubdir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 
@@ -63,9 +64,12 @@ func (s *Service) prepareJobRefs(sessionID string, refs []JobRef) ([]string, err
 			continue
 		}
 
-		name := safeJobFilename(job.ID) + ".md"
+		// 文件名附 ID 摘要：仅清洗后的名字可能碰撞（a/b 与 a_b、超长 ID 前缀相同），
+		// 碰撞会让后写者覆盖先写者的 JD、备注却指向同一文件。
+		sum := sha1.Sum([]byte(job.ID))
+		name := fmt.Sprintf("%s-%x.md", safeJobFilename(job.ID), sum[:4])
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(formatJobMarkdown(*job, false)), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(formatJobMarkdown(*job, false)), 0o600); err != nil {
 			return nil, fmt.Errorf("写入引用岗位 %q 失败: %w", title, err)
 		}
 		notes = append(notes, fmt.Sprintf("- %s（%s）：职位描述见 context/%s/%s",

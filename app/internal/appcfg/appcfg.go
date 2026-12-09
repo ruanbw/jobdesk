@@ -56,9 +56,11 @@ func Resolve() (Paths, error) {
 	}
 
 	for _, dir := range []string{root, piDir, paths.SkillsDir, paths.SessionsDir, paths.Conversations} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return Paths{}, err
 		}
+		// 已存在的旧目录(rwxr-xr-x)也要收紧：里面有明文 API key 与简历快照
+		_ = os.Chmod(dir, 0o700)
 	}
 
 	// 只在文件不存在时把默认设置落盘，方便用户直接编辑。
@@ -388,11 +390,19 @@ func normalizeStringList(items []string) []string {
 	return out
 }
 
+// NormalizeFilterRules 对外出口：与扩展端 normalizeFilterRules 语义对齐（双向夹紧最低薪资）。
+func NormalizeFilterRules(rules FilterRules) FilterRules {
+	return normalizeFilterRules(rules)
+}
+
 func normalizeFilterRules(rules FilterRules) FilterRules {
 	rules.ExcludeCompanies = normalizeStringList(rules.ExcludeCompanies)
 	rules.ExcludeKeywords = normalizeStringList(rules.ExcludeKeywords)
 	if rules.MinSalaryK < 0 {
 		rules.MinSalaryK = 0
+	}
+	if rules.MinSalaryK > 999 {
+		rules.MinSalaryK = 999
 	}
 	return rules
 }
@@ -417,7 +427,11 @@ func normalizeSettings(settings Settings) Settings {
 func (p *ProviderStore) LoadSettings() Settings {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.loadSettingsLocked()
+}
 
+// loadSettingsLocked 调用方必须已持有 p.mu。
+func (p *ProviderStore) loadSettingsLocked() Settings {
 	raw, err := os.ReadFile(p.paths.Settings)
 	if err != nil {
 		return defaultSettings()
@@ -426,7 +440,7 @@ func (p *ProviderStore) LoadSettings() Settings {
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		// 解析失败不能静默吞掉：留一份 .bak，用户还能手工救回自己写的配置
 		backup := p.paths.Settings + ".bak"
-		if backupErr := os.WriteFile(backup, raw, 0o600); backupErr != nil {
+		if backupErr := atomicfile.WriteFile(backup, raw, 0o600); backupErr != nil {
 			log.Printf("settings.json 解析失败且备份失败: %v（解析错误: %v）", backupErr, err)
 		} else {
 			log.Printf("settings.json 解析失败，已备份到 %s（解析错误: %v）", backup, err)
@@ -437,14 +451,32 @@ func (p *ProviderStore) LoadSettings() Settings {
 }
 
 func (p *ProviderStore) SaveSettings(settings Settings) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.saveSettingsLocked(settings)
+}
+
+// saveSettingsLocked 调用方必须已持有 p.mu。
+func (p *ProviderStore) saveSettingsLocked(settings Settings) error {
 	settings = normalizeSettings(settings)
 	encoded, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(p.paths.Settings, append(encoded, '\n'), 0o600)
+}
+
+// UpdateSettings 在一把锁内完成读-改-写并返回落盘后的快照，
+// 避免「LoadSettings → 改字段 → SaveSettings」分段加锁时的 lost-update 竞态。
+func (p *ProviderStore) UpdateSettings(mutator func(*Settings)) (Settings, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return writeFileAtomic(p.paths.Settings, append(encoded, '\n'), 0o600)
+	settings := p.loadSettingsLocked()
+	mutator(&settings)
+	if err := p.saveSettingsLocked(settings); err != nil {
+		return Settings{}, err
+	}
+	return p.loadSettingsLocked(), nil
 }
 
 func (p *ProviderStore) MigrateFromDB(st *store.Store) {
@@ -458,14 +490,21 @@ func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	if err != nil || len(list) == 0 {
 		return
 	}
-	_ = p.saveLocked(list)
+	if err := p.saveLocked(list); err != nil {
+		log.Printf("providers 迁移写文件失败，保留 DB 中的旧记录以便重试: %v", err)
+		return
+	}
+	// 文件已落盘：清掉 DB 里的明文 key 残留（否则备份/旧库拷贝仍含密钥）
+	if err := st.ClearLegacyProviders(); err != nil {
+		log.Printf("清理 DB 中旧 providers 明文密钥失败: %v", err)
+	}
 }
 
 // writeFileAtomic 原子写文件（同目录临时文件 + fsync + rename），
 // 避免并发读写或崩溃留下半截 JSON。用 internal/atomicfile 而非 google/renameio：
 // 后者带 `//go:build !windows`，Windows 目标编译不过。
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	return atomicfile.WriteFile(path, data, perm)

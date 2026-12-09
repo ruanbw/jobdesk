@@ -95,14 +95,14 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		return nil
 	}
 
-	if err := os.MkdirAll(conversationDir, 0o755); err != nil {
+	if err := os.MkdirAll(conversationDir, 0o700); err != nil {
 		return err
 	}
 
 	focusedJobID = strings.TrimSpace(focusedJobID)
 	metaPath := filepath.Join(conversationDir, focusedJobMetaFile)
 	if focusedJobID != "" {
-		if err := atomicfile.WriteFile(metaPath, []byte(focusedJobID+"\n"), 0o644); err != nil {
+		if err := atomicfile.WriteFile(metaPath, []byte(focusedJobID+"\n"), 0o600); err != nil {
 			return err
 		}
 	} else if raw, err := os.ReadFile(metaPath); err == nil {
@@ -111,7 +111,7 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 
 	contextDir := filepath.Join(conversationDir, "context")
 	jobsDir := filepath.Join(contextDir, "jobs")
-	if err := os.MkdirAll(jobsDir, 0o755); err != nil {
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
 		return err
 	}
 
@@ -124,7 +124,7 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		return err
 	}
 
-	if err := atomicfile.WriteFile(filepath.Join(contextDir, "resume.md"), []byte(formatResumeMarkdown(resume)), 0o644); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(contextDir, "resume.md"), []byte(formatResumeMarkdown(resume)), 0o600); err != nil {
 		return err
 	}
 
@@ -141,7 +141,7 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		keepFiles[filename] = true
 
 		content := formatJobMarkdown(job, false)
-		if err := atomicfile.WriteFile(filepath.Join(jobsDir, filename), []byte(content), 0o644); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(jobsDir, filename), []byte(content), 0o600); err != nil {
 			return err
 		}
 	}
@@ -158,7 +158,7 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 	}
 
 	jobsIndex := formatJobsIndexMarkdown(jobs, detailPaths, exportCount)
-	if err := atomicfile.WriteFile(filepath.Join(contextDir, "jobs.md"), []byte(jobsIndex), 0o644); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(contextDir, "jobs.md"), []byte(jobsIndex), 0o600); err != nil {
 		return err
 	}
 
@@ -176,7 +176,7 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		} else {
 			currentContent = fmt.Sprintf("# 当前聚焦岗位\n\n未在本地岗位库中找到 ID 为 `%s` 的岗位记录（可能已被清理或尚未同步）。\n", escapeInlineCode(focusedJobID))
 		}
-		if err := atomicfile.WriteFile(filepath.Join(contextDir, "current-job.md"), []byte(currentContent), 0o644); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(contextDir, "current-job.md"), []byte(currentContent), 0o600); err != nil {
 			return err
 		}
 	}

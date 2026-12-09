@@ -14,6 +14,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // WriteFile 把 data 原子写入 name：同目录临时文件 → fsync → rename。
@@ -51,6 +52,14 @@ func WriteFile(name string, data []byte, perm os.FileMode) error {
 	if err := os.Rename(tmp, name); err != nil {
 		os.Remove(tmp)
 		return errors.Join(err, nil)
+	}
+	// 目录项落盘：仅文件 Sync 不够，断电后 rename 结果可能消失、回退到旧文件。
+	// Windows 不支持目录 fsync，跳过。
+	if runtime.GOOS != "windows" {
+		if d, err := os.Open(dir); err == nil {
+			_ = d.Sync()
+			_ = d.Close()
+		}
 	}
 	return nil
 }

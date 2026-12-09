@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // F1 回归：内容流嵌套数组深度无上限时旧实现递归爆栈（fatal error 不可恢复）。
@@ -115,6 +116,28 @@ func TestTokenizeCMapTokenCap(t *testing.T) {
 	toks := tokenizeCMap(data)
 	if len(toks) > maxCMapTokens {
 		t.Fatalf("token 数 %d 超过上限 %d", len(toks), maxCMapTokens)
+	}
+}
+
+// Form XObject 的 Do 递归全局调用预算：自引用表单大量 Do 不能指数展开。
+func TestFormDoRecursionBudget(t *testing.T) {
+	formStream := []byte(strings.Repeat("/Fm1 Do ", 3000))
+	objects := map[int]*pdfObject{
+		2: {num: 2, dict: []byte("<</Subtype /Form>>"), stream: formStream, hasStr: true},
+	}
+	pageStream := []byte(strings.Repeat("/Fm1 Do ", 3000))
+	budget := &contentBudget{}
+	done := make(chan string, 1)
+	go func() {
+		done <- extractContentStreamText(pageStream, nil, map[string]int{"Fm1": 2}, nil, objects, nil, 0, budget)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Form Do 递归未被预算截断（疑似指数膨胀）")
+	}
+	if budget.doCalls > maxFormDoCalls+64 {
+		t.Fatalf("Do 调用数 %d 超过预算上限 %d", budget.doCalls, maxFormDoCalls)
 	}
 }
 

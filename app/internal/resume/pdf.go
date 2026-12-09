@@ -55,6 +55,19 @@ type pdfCMap struct {
 	codeLens []int // 降序排列的字节长度，如 [2, 1]
 }
 
+/** 内容流提取的全局预算：Form XObject 的 Do 递归此前只有深度上限，
+ *  分支因子^深度可指数膨胀（每层重复解码+分词）。调用次数/总 token/总解码字节任一超限即截断。 */
+type contentBudget struct {
+	doCalls      int
+	tokens       int
+	decodedBytes int
+}
+
+const (
+	maxFormDoCalls        = 2048
+	maxContentTotalTokens = 2000000
+)
+
 func newPDFCMap() *pdfCMap {
 	return &pdfCMap{entries: make(map[string]string)}
 }
@@ -235,9 +248,32 @@ func extractPDFTextPureGo(data []byte) string {
 
 	pages := collectPDFPages(objects)
 	var out strings.Builder
+	budget := &contentBudget{}
+	// 解码缓存：多页共享同一内容流时只解压一次。旧实现每页重复解压同一条 32MB 流，
+	// 总解压预算只在页内 break，页间照样放大成「页数 × 单流大小」的计算量。
+	decodedCache := make(map[int][]byte)
+	decodeObjectStream := func(num int, obj *pdfObject) ([]byte, bool) {
+		if cached, ok := decodedCache[num]; ok {
+			return cached, true
+		}
+		stream, err := decodePDFStream(obj.dict, obj.stream, objects)
+		if err != nil || len(stream) == 0 {
+			return nil, false
+		}
+		totalDecompressed += len(stream)
+		if totalDecompressed > maxPDFTotalDecompressed {
+			return nil, false
+		}
+		decodedCache[num] = stream
+		return stream, true
+	}
 
+	decompressedExceeded := false
 	if len(pages) > 0 {
 		for _, page := range pages {
+			if decompressedExceeded || totalDecompressed > maxPDFTotalDecompressed {
+				break
+			}
 			pageFonts := resolvePageFonts(page.resDict, objects, fontCMaps)
 			pageXObjs := resolvePageXObjects(page.resDict, objects)
 			contentRefs := dictRefList(page.obj.dict, "Contents")
@@ -247,15 +283,15 @@ func extractPDFTextPureGo(data []byte) string {
 				if !ok || !cObj.hasStr {
 					continue
 				}
-				stream, err := decodePDFStream(cObj.dict, cObj.stream, objects)
-				if err != nil || len(stream) == 0 {
+				stream, ok := decodeObjectStream(ref, cObj)
+				if !ok {
+					if totalDecompressed > maxPDFTotalDecompressed {
+						decompressedExceeded = true
+						break
+					}
 					continue
 				}
-				totalDecompressed += len(stream)
-				if totalDecompressed > maxPDFTotalDecompressed {
-					break
-				}
-				part := extractContentStreamText(stream, pageFonts, pageXObjs, globalCMap, objects, fontCMaps, 0)
+				part := extractContentStreamText(stream, pageFonts, pageXObjs, globalCMap, objects, fontCMaps, 0, budget)
 				if strings.TrimSpace(part) != "" {
 					if pageText.Len() > 0 {
 						pageText.WriteByte('\n')
@@ -295,13 +331,12 @@ func extractPDFTextPureGo(data []byte) string {
 			if dictName(obj.dict, "Subtype") == "Image" {
 				continue
 			}
-			stream, err := decodePDFStream(obj.dict, obj.stream, objects)
-			if err != nil || len(stream) == 0 {
-				continue
-			}
-			totalDecompressed += len(stream)
 			if totalDecompressed > maxPDFTotalDecompressed {
 				break
+			}
+			stream, ok := decodeObjectStream(num, obj)
+			if !ok {
+				continue
 			}
 			if out.Len() > maxPDFOutputTextBytes {
 				break
@@ -309,7 +344,7 @@ func extractPDFTextPureGo(data []byte) string {
 			if !bytes.Contains(stream, []byte("BT")) && !bytes.Contains(stream, []byte("Tj")) && !bytes.Contains(stream, []byte("TJ")) {
 				continue
 			}
-			part := extractContentStreamText(stream, nil, nil, globalCMap, objects, fontCMaps, 0)
+			part := extractContentStreamText(stream, nil, nil, globalCMap, objects, fontCMaps, 0, budget)
 			if strings.TrimSpace(part) != "" {
 				if out.Len() > 0 {
 					out.WriteByte('\n')
@@ -1600,11 +1635,19 @@ func extractContentStreamText(
 	objects map[int]*pdfObject,
 	fontCMaps map[int]*pdfCMap,
 	depth int,
+	budget *contentBudget,
 ) string {
 	if depth > 6 {
 		return ""
 	}
+	if budget == nil {
+		budget = &contentBudget{}
+	}
 	tokens := tokenizeContentStream(stream)
+	budget.tokens += len(tokens)
+	if budget.tokens > maxContentTotalTokens {
+		return ""
+	}
 	var out strings.Builder
 	var operands []csToken
 
@@ -1667,6 +1710,9 @@ func extractContentStreamText(
 	}
 
 	for _, tok := range tokens {
+		if out.Len() > maxPDFOutputTextBytes || budget.doCalls > maxFormDoCalls || budget.decodedBytes > maxPDFTotalDecompressed {
+			break
+		}
 		if tok.kind != csTokOp {
 			operands = append(operands, tok)
 			continue
@@ -1761,14 +1807,22 @@ func extractContentStreamText(
 				xName := operands[len(operands)-1].str
 				if ref, ok := pageXObjs[xName]; ok {
 					if xObj, exists := objects[ref]; exists && xObj.hasStr && dictName(xObj.dict, "Subtype") == "Form" {
+						budget.doCalls++
+						if budget.doCalls > maxFormDoCalls {
+							break
+						}
 						if subStream, err := decodePDFStream(xObj.dict, xObj.stream, objects); err == nil && len(subStream) > 0 {
+							budget.decodedBytes += len(subStream)
+							if budget.decodedBytes > maxPDFTotalDecompressed {
+								break
+							}
 							subRes := resolveDictOrRef(xObj.dict, "Resources", objects)
 							subFonts := resolvePageFonts(subRes, objects, fontCMaps)
 							if len(subFonts) == 0 {
 								subFonts = pageFonts
 							}
 							subXObjs := resolvePageXObjects(subRes, objects)
-							subText := extractContentStreamText(subStream, subFonts, subXObjs, globalCMap, objects, fontCMaps, depth+1)
+							subText := extractContentStreamText(subStream, subFonts, subXObjs, globalCMap, objects, fontCMaps, depth+1, budget)
 							if strings.TrimSpace(subText) != "" {
 								appendNewline()
 								out.WriteString(strings.TrimSpace(subText))

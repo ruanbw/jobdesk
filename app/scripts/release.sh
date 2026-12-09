@@ -5,7 +5,6 @@
 #   VERSION=0.2.0 SIGNING_KEY=dist/keys/signing.key ./scripts/release.sh
 #   PLATFORMS=windows      ...              # 只出 Windows
 #   ARCHS="arm64"          ...              # 只出某个 macOS 架构
-#   MIRRORS="https://ghfast.top/ https://gh-proxy.com/"  ...  # 下载镜像（可选）
 #
 # 产物的分工（和 Wails updater 的约束绑定，别随意改）：
 #   - 更新包 = thin，zip 里只有一个顶层条目（macOS 是 JobDesk.app，Windows 是 JobDesk.exe），
@@ -18,7 +17,11 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION="${VERSION:?用法: VERSION=0.2.0 SIGNING_KEY=<pem> [NOTES=...] [PLATFORMS=darwin windows] [ARCHS=...] [MIRRORS=...] ./scripts/release.sh}"
+VERSION="${VERSION:?用法: VERSION=0.2.0 SIGNING_KEY=<pem> [NOTES=...] [PLATFORMS=darwin windows] [ARCHS=...] ./scripts/release.sh}"
+printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || {
+  echo "错误：VERSION '$VERSION' 不是合法语义化版本（例如 0.2.0）"
+  exit 1
+}
 SIGNING_KEY="${SIGNING_KEY:?需要 ed25519 私钥路径（go run ./cmd/sign-release -genkey dist/keys）}"
 NOTES="${NOTES:-}"
 PLATFORMS="${PLATFORMS:-darwin windows}"
@@ -36,6 +39,18 @@ if [ -z "$UPDATE_PUBKEY" ]; then
   echo "错误：没有 updatePublicKey。"
   echo "缺少 dist/keys/signing.pub 时 build-app.sh 会把公钥留空，安装端就不验签名。"
   echo "请用 UPDATE_PUBKEY=<base64 公钥> 显式指定，或先跑 sign-release -genkey。"
+  exit 1
+fi
+# 公钥必须与签名私钥配对：不一致时全部客户端验签失败（或功能不可用），发版前拦住
+EXPECTED_PUBKEY=$(go run ./cmd/sign-release -key "$SIGNING_KEY" -print-pubkey 2>/dev/null || true)
+if [ -z "$EXPECTED_PUBKEY" ]; then
+  echo "错误：无法从 SIGNING_KEY 派生公钥（私钥格式不对？）"
+  exit 1
+fi
+if [ "$EXPECTED_PUBKEY" != "$UPDATE_PUBKEY" ]; then
+  echo "错误：UPDATE_PUBKEY 与 SIGNING_KEY 不配对："
+  echo "  UPDATE_PUBKEY = $UPDATE_PUBKEY"
+  echo "  私钥派生公钥 = $EXPECTED_PUBKEY"
   exit 1
 fi
 OUT="dist/release"

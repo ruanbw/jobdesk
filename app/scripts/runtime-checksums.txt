@@ -1,4 +1,4 @@
-# 内置运行时校验值（bun 1.4.5 的解压后二进制）
+# 内置运行时校验值（bun 1.4.5 的解压后二进制 + pi 1.8.0 的 tarball 字节）
 #
 # 运行时会被 main.go 直接执行（用来跑 pi agent），所以它既是发布产物的一部分，
 # 也是供应链入口：必须固定版本 + 校验内容，否则同一个 VERSION 隔周重跑会打出
@@ -14,3 +14,4 @@ e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f  bun-arm64
 # bun-windows-x64 是 bun-windows-x64.zip 里的 bun.exe（Windows 只支持 amd64：
 # bun 1.4.5 没有 bun-windows-arm64.zip）
 e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1  bun-windows-x64.exe
+32b0ba6dc151a4ca3ef46384e7a62835df5a785f74f81ba0cf11d7be2a5db6bc  pi-coding-agent-1.8.0.tgz

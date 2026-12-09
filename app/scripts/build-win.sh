@@ -16,7 +16,19 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 VERSION="${VERSION:-0.1.0}"
+printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || {
+  echo "错误：VERSION '$VERSION' 不是合法语义化版本（例如 0.2.0）"
+  exit 1
+}
 UPDATE_PUBKEY="${UPDATE_PUBKEY:-}"
+if [ -z "$UPDATE_PUBKEY" ] && [ "${ALLOW_UNSIGNED:-0}" != "1" ]; then
+  echo "错误：没有 UPDATE_PUBKEY，拒绝打出无签名更新的构建（本地调试可用 ALLOW_UNSIGNED=1）"
+  exit 1
+fi
+if [ -n "$UPDATE_PUBKEY" ] && [ "${#UPDATE_PUBKEY}" -ne 44 ]; then
+  echo "错误：UPDATE_PUBKEY 应为 32 字节 ed25519 公钥的 base64（44 字符），实际长度 ${#UPDATE_PUBKEY}"
+  exit 1
+fi
 OUT="dist/win"
 GOARCH_TARGET=amd64
 

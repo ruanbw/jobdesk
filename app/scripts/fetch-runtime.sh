@@ -17,6 +17,8 @@ CHECKSUMS="$ROOT/scripts/runtime-checksums.txt"
 # 与 internal/update/runtime.go 里的 runtimeVersionFile 一致
 runtimeVersionFile="VERSION"
 mkdir -p "$DIR"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT INT TERM
 
 OS_NAME="${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
 case "$OS_NAME" in
@@ -49,27 +51,26 @@ esac
 BUN_TARGET="$DIR/$BUN_LOCAL"
 if [ ! -x "$BUN_TARGET" ]; then
   echo "downloading $BUN_ASSET (bun $BUN_VERSION)"
-  curl -fsSL --retry 3 --retry-delay 2 -o /tmp/bun-runtime.zip \
+  curl -fsSL --retry 3 --retry-delay 2 -o "$WORK/bun-runtime.zip" \
     "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${BUN_ASSET}.zip"
-  rm -rf /tmp/bun-runtime && mkdir -p /tmp/bun-runtime
-  unzip -o -q /tmp/bun-runtime.zip -d /tmp/bun-runtime
-  cp "/tmp/bun-runtime/$BUN_ASSET/$BUN_INNER" "$BUN_TARGET"
+  rm -rf "$WORK/bun-runtime" && mkdir -p "$WORK/bun-runtime"
+  unzip -o -q "$WORK/bun-runtime.zip" -d "$WORK/bun-runtime"
+  cp "$WORK/bun-runtime/$BUN_ASSET/$BUN_INNER" "$BUN_TARGET"
   chmod +x "$BUN_TARGET"
 fi
 
 # 解压后的二进制与 runtime-checksums.txt 不一致就中止：宁可构建失败，
 # 也不要打包一个来路不明的可执行文件。
-if [ -f "$CHECKSUMS" ]; then
-  expected=$(awk -v name="$BUN_LOCAL" '$2 == name { print $1 }' "$CHECKSUMS")
-  if [ -z "$expected" ]; then
-    echo "缺少 $BUN_LOCAL 的校验值：请更新 $CHECKSUMS"
-    exit 1
-  fi
-  actual=$(shasum -a 256 "$BUN_TARGET" | cut -d' ' -f1)
-  if [ "$actual" != "$expected" ]; then
-    echo "bun 校验失败：$BUN_LOCAL 实际 $actual，期望 $expected（版本不符或上游资产被替换）"
-    exit 1
-  fi
+# 校验文件缺失也要失败：缺校验值时跳过等于没校验（旧行为）
+expected=$(awk -v name="$BUN_LOCAL" '$2 == name { print $1 }' "$CHECKSUMS" 2>/dev/null)
+if [ -z "$expected" ]; then
+  echo "缺少 $BUN_LOCAL 的校验值：请更新 $CHECKSUMS"
+  exit 1
+fi
+actual=$(shasum -a 256 "$BUN_TARGET" | cut -d' ' -f1)
+if [ "$actual" != "$expected" ]; then
+  echo "bun 校验失败：$BUN_LOCAL 实际 $actual，期望 $expected（版本不符或上游资产被替换）"
+  exit 1
 fi
 
 # 本机开发用：runtime/bun 指向当前架构（Windows 上由 build-win.sh 复制成 bun.exe，不用软链）
@@ -77,10 +78,27 @@ if [ "$OS_TAG" = darwin ]; then
   ln -sf "$BUN_LOCAL" "$DIR/bun"
 fi
 
-if [ ! -f "$DIR/pi/dist/bundle/cli.js" ]; then
+# pi 复用必须比对版本：旧实现只看 cli.js 是否存在，PI_VERSION 变了也不重拉，
+# 还在 VERSION 里写入新版本号 → 打包出「旧 pi + 新版本号」且客户端不再纠正。
+PI_MARKER="$DIR/pi/.jobdesk-pi-version"
+if [ ! -f "$DIR/pi/dist/bundle/cli.js" ] || [ "$(cat "$PI_MARKER" 2>/dev/null || true)" != "$PI_VERSION" ]; then
   echo "packing pi $PI_VERSION"
+  PI_TGZ="pi-coding-agent-$PI_VERSION.tgz"
+  curl -fsSL --retry 3 --retry-delay 2 -o "$WORK/$PI_TGZ" \
+    "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/$PI_TGZ"
+  expectedPi=$(awk -v name="$PI_TGZ" '$2 == name { print $1 }' "$CHECKSUMS" 2>/dev/null)
+  if [ -z "$expectedPi" ]; then
+    echo "缺少 $PI_TGZ 的校验值：请更新 $CHECKSUMS"
+    exit 1
+  fi
+  actualPi=$(shasum -a 256 "$WORK/$PI_TGZ" | cut -d' ' -f1)
+  if [ "$actualPi" != "$expectedPi" ]; then
+    echo "pi tarball 校验失败：实际 $actualPi，期望 $expectedPi（版本不符或上游资产被替换）"
+    exit 1
+  fi
   rm -rf "$DIR/pi" && mkdir -p "$DIR/pi"
-  (cd "$DIR/pi" && npm pack "@earendil-works/pi-coding-agent@$PI_VERSION" --silent >/dev/null && tar xzf ./*.tgz --strip-components=1 && rm -f ./*.tgz)
+  tar xzf "$WORK/$PI_TGZ" -C "$DIR/pi" --strip-components=1
+  printf '%s\n' "$PI_VERSION" > "$PI_MARKER"
 fi
 
 # 运行时版本标识：客户端拿它与清单里的 runtime.version 逐字比较，

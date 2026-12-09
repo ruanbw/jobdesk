@@ -18,11 +18,13 @@ jobs:
     name: 扩展 · 类型检查 / 单测 / 构建
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
@@ -38,6 +40,12 @@ jobs:
 
       - run: pnpm build:firefox
 
+      # 更新清单占位文件防呆：版本与 package.json 不一致时必须带产物（且产物条目字段完整），
+      # 否则客户端会在「无产物」上报错或永远看不到更新（见 docs/release.md）
+      - name: 更新清单一致性
+        run: |
+          node -e "const m=require('./updates/latest.json'),p=require('./package.json'); if(m.version!==p.version && (!m.artifacts||m.artifacts.length===0)){console.error('updates/latest.json 版本与 package.json 不一致且无产物');process.exit(1)} for(const a of m.artifacts||[]){ if(!a.digest||!a.signature||!a.url){console.error('产物条目缺 digest/signature/url');process.exit(1)} } console.log('manifest ok:', m.version, (m.artifacts||[]).length, 'artifacts')"
+
   desktop:
     name: 桌面端 · vet / race 单测
     # Wails v3 的 application 包在 Linux 上要 cgo + webkit2gtk 头文件，
@@ -47,9 +55,11 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: app/go.mod
           cache: true
@@ -61,6 +71,24 @@ jobs:
       # 这里的测试构建不需要先跑前端，干净 clone 就能过。
       - run: go test -race ./...
 
+      # 前端生产构建（tsc + vite）：不进 CI 时类型/构建断裂只能在发版时爆。
+      # bindings 由 wails3 生成（版本与 go.mod 的 wails v3.1.0 对齐）。
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/frontend/package-lock.json
+
+      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - run: wails3 generate bindings -clean=true -ts -i
+
+      - run: npm ci
+        working-directory: app/frontend
+
+      - run: npm run build
+        working-directory: app/frontend
+
   windows:
     name: 桌面端 · Windows 构建
     # Windows 是自己要发的平台，不能只靠 macOS 上的 vet 担保：
@@ -71,9 +99,11 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: app/go.mod
           cache: true

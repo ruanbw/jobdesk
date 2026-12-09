@@ -8,15 +8,32 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
 ARCH="${ARCH:-$(uname -m)}"
+# 归一 ARCH 本体：下面 clang -arch 与 runtime/bun-$ARCH 都按归一值取，别名只认输入
 case "$ARCH" in
-  x86_64|amd64) GOARCH=amd64 ;;
-  arm64|aarch64) GOARCH=arm64 ;;
+  x86_64|amd64) ARCH=x86_64; GOARCH=amd64 ;;
+  arm64|aarch64) ARCH=arm64; GOARCH=arm64 ;;
   *) echo "unsupported arch: $ARCH"; exit 1 ;;
 esac
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT INT TERM
 
 APP_NAME="JobDesk"
 VERSION="${VERSION:-0.1.0}"
+printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' || {
+  echo "错误：VERSION '$VERSION' 不是合法语义化版本（例如 0.2.0）"
+  exit 1
+}
 UPDATE_PUBKEY="${UPDATE_PUBKEY:-}"
+# 无公钥构建等于无签名更新（main 已在服务层拒绝，但构建期更早拦住）：
+# 本地调试专用口子是 ALLOW_UNSIGNED=1。
+if [ -z "$UPDATE_PUBKEY" ] && [ "${ALLOW_UNSIGNED:-0}" != "1" ]; then
+  echo "错误：没有 UPDATE_PUBKEY，拒绝打出无签名更新的构建（本地调试可用 ALLOW_UNSIGNED=1）"
+  exit 1
+fi
+if [ -n "$UPDATE_PUBKEY" ] && [ "${#UPDATE_PUBKEY}" -ne 44 ]; then
+  echo "错误：UPDATE_PUBKEY 应为 32 字节 ed25519 公钥的 base64（44 字符），实际长度 ${#UPDATE_PUBKEY}"
+  exit 1
+fi
 LDFLAGS="-w -s -X main.version=${VERSION}"
 if [ -n "$UPDATE_PUBKEY" ]; then
   LDFLAGS="$LDFLAGS -X main.updatePublicKey=${UPDATE_PUBKEY}"
@@ -32,16 +49,16 @@ echo "==> 2/4 前端"
 echo "==> 3/4 Go 二进制 (${GOARCH})"
 # wails 的 macOS 后端需要 cgo；跨架构时用 clang 指定目标架构
 if [ "${GOARCH}" = "$(go env GOHOSTARCH)" ]; then
-  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/jobdesk-bin .
+  CGO_ENABLED=1 go build -tags production -trimpath -ldflags="$LDFLAGS" -o "$WORK/jobdesk-bin" .
 else
   CGO_ENABLED=1 GOARCH="${GOARCH}" CC="clang -arch ${ARCH}" \
-    go build -tags production -trimpath -ldflags="$LDFLAGS" -o /tmp/jobdesk-bin .
+    go build -tags production -trimpath -ldflags="$LDFLAGS" -o "$WORK/jobdesk-bin" .
 fi
 
 echo "==> 4/4 组装 .app"
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-cp /tmp/jobdesk-bin "$OUT/Contents/MacOS/$APP_NAME"
+cp "$WORK/jobdesk-bin" "$OUT/Contents/MacOS/$APP_NAME"
 # 图标：macOS 只认 .icns（Finder/Dock 不读 png）；appicon.png 更新过就先重新生成
 if [ -f build/darwin/icons.icns ] && [ build/appicon.png -nt build/darwin/icons.icns ] && command -v wails3 >/dev/null 2>&1; then
   (cd build && wails3 generate icons -input appicon.png -macfilename darwin/icons.icns) >/dev/null 2>&1 || true

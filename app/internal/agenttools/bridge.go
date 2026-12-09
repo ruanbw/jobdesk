@@ -315,6 +315,15 @@ func (b *Bridge) CancelPending(token string) error {
 	return nil
 }
 
+// isNewerBinding 活跃绑定比较：UpdatedAt 为主、Seq 为次级（同毫秒内后绑定的 Seq 必然更大，
+// 与 map 迭代顺序无关——此前同毫秒 tie 时胜者随机，跨会话校验会误放行/误拒）。
+func isNewerBinding(a, b *DesignBinding) bool {
+	if a.UpdatedAt != b.UpdatedAt {
+		return a.UpdatedAt > b.UpdatedAt
+	}
+	return a.Seq > b.Seq
+}
+
 // activeDesign 返回最近绑定的设计草稿。设计页同一时间只开一个，
 // 所以不需要会话 ID 也能定位；多窗口场景下取最新绑定即可。
 func (b *Bridge) activeDesign() *DesignBinding {
@@ -322,7 +331,7 @@ func (b *Bridge) activeDesign() *DesignBinding {
 	defer b.mu.Unlock()
 	var current *DesignBinding
 	for _, binding := range b.designs {
-		if current == nil || binding.UpdatedAt >= current.UpdatedAt {
+		if current == nil || isNewerBinding(binding, current) {
 			current = binding
 		}
 	}
@@ -376,7 +385,7 @@ func (b *Bridge) updateDesign(callerSession string, mutate func(*DesignBinding) 
 	// 防止改动落到新会话的草稿上——外层校验与这里的快照是同一临界区，不再有 TOCTOU 窗口）。
 	var active *DesignBinding
 	for _, candidate := range b.designs {
-		if active == nil || candidate.UpdatedAt >= active.UpdatedAt {
+		if active == nil || isNewerBinding(candidate, active) {
 			active = candidate
 		}
 	}
@@ -771,7 +780,7 @@ func (b *Bridge) executeDesignSave(callerSession string, expectedSeq uint64) (de
 	b.mu.Lock()
 	var binding *DesignBinding
 	for _, candidate := range b.designs {
-		if binding == nil || candidate.UpdatedAt >= binding.UpdatedAt {
+		if binding == nil || isNewerBinding(candidate, binding) {
 			binding = candidate
 		}
 	}

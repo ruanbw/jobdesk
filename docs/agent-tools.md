@@ -7,22 +7,28 @@
 
 ```text
 pi 子进程（每个会话一个）
-  │  --tools read,grep,find,ls,mcp__jobdesk__*,mcp__<用户服务>__*
+  │  --tools mcp__jobdesk__*[,mcp__<用户服务>__*（仅 exposure=direct 时）]
   │  mcp.json → jobdesk = 本二进制 --agent-mcp（stdio, exposure=direct）
   ▼
-app/internal/agentmcp   MCP JSON-RPC server（initialize / tools/list / tools/call）
+app/internal/agentmcp   MCP JSON-RPC server（initialize / tools/list / tools/call）+ 工作区只读工具（workspace_read/ls/grep）
   │  POST /api/agent/tool  (Bearer token, 127.0.0.1)
   ▼
 app/internal/api        token 鉴权后转给 agenttools.Bridge
-app/internal/agenttools 设计工作区状态 + 5 个工具实现 + chat:design 事件
+app/internal/agenttools 设计工作区状态 + 5 个设计工具实现 + chat:design 事件
   ▲                                    │
   │ BindDesign(当前草稿)                │ Wails event
   │                                    ▼
 app/frontend/src/chat   useChat / ChatPanel / ChatTurns / Composer / SessionList
 ```
 
-设计工作区是**应用级**的：同一时间只有一个模板设计页在绑定草稿，因此工具不需要
-会话 ID 就能定位；主聊天页与嵌入面板操作的是同一份草稿。
+设计工作区是**应用级**的：同一时间只有一个模板设计页在绑定草稿。写类工具会校验
+调用方会话（MCP 携带 sessionDir，bridge 据此查到会话 ID，必须与绑定草稿的会话一致
+才允许）——在普通聊天会话里让 agent 调设计保存会被拒绝。
+
+文件读取不走 pi 内置的 read/grep/ls（它们对绝对路径与 `..` 不做包含性检查，
+JD 里的提示注入可借此读工作区外文件）：改由内置 MCP 的
+`workspace_read` / `workspace_ls` / `workspace_grep` 提供，强制限域在会话工作区内。
+外部 MCP 服务默认不 direct 暴露，只有条目显式写 `"exposure": "direct"` 才进工具白名单。
 
 ## 为什么用 MCP 而不是 pi 扩展
 
@@ -33,7 +39,7 @@ app/frontend/src/chat   useChat / ChatPanel / ChatTurns / Composer / SessionList
 
 `--tools` 是白名单：MCP 工具必须显式匹配 `mcp__<server>__*`，否则不会声明给模型
 （只能从 codemode 里调用）。`chat.Service.toolAllowList()` 会读取 `mcp.json`，把
-内置服务和用户自己配置的服务一起列进去。
+内置服务和显式标记 direct 的用户服务列进去。
 
 ## 工具
 

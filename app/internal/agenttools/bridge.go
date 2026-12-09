@@ -42,6 +42,8 @@ type DesignBinding struct {
 	Style         store.TemplateStyle `json:"style"`
 	Dirty         bool                `json:"dirty"`
 	UpdatedAt     int64               `json:"updatedAt"`
+	// Seq 单调递增序号：乐观锁用它（毫秒时间戳在同一毫秒内无法区分两次绑定）
+	Seq uint64 `json:"-"`
 }
 
 // DesignState 是发给前端的事件负载（前端只关心样式与是否未保存）。
@@ -64,24 +66,66 @@ type Bridge struct {
 	mu      sync.Mutex
 	designs map[string]*DesignBinding
 	emit    func(string, any)
+	// workspaces: 会话工作区目录 -> 会话 ID（由 chat 服务启动会话时登记），
+	// 工具调用携带 sessionDir 时据此确认调用方会话，写类工具只许操作自己绑定的设计。
+	workspaces map[string]string
+	seqCounter uint64
 }
 
 // NewBridge 生成一个随机 token（本机 API 用它区分 Agent 通道与普通请求）。
 func NewBridge(st *store.Store) *Bridge {
 	return &Bridge{
-		store:   st,
-		token:   randomToken(),
-		designs: map[string]*DesignBinding{},
+		store:      st,
+		token:      randomToken(),
+		designs:    map[string]*DesignBinding{},
+		workspaces: map[string]string{},
 	}
 }
 
 func randomToken() string {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		// 理论上不会发生；退化成时间戳也不至于让工具完全不可用。
-		return fmt.Sprintf("fallback-%d", time.Now().UnixNano())
+		// 随机源失败时宁可让工具通道不可用（token 为空、Authorized 恒假），
+		// 也不能降级成可预测的时间戳令牌还照常放行。
+		return ""
 	}
 	return hex.EncodeToString(buf)
+}
+
+// BindWorkspace 登记会话工作区目录到会话 ID 的映射（chat 服务启动会话时调用）。
+func (b *Bridge) BindWorkspace(sessionID, dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	b.mu.Lock()
+	if b.workspaces == nil {
+		b.workspaces = map[string]string{}
+	}
+	b.workspaces[filepath.Clean(dir)] = sessionID
+	b.mu.Unlock()
+}
+
+func (b *Bridge) sessionForDir(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.workspaces[filepath.Clean(dir)]
 }
 
 // SetAPIBase 设置 MCP server 回调的本机地址，例如 http://127.0.0.1:7382。
@@ -110,6 +154,9 @@ func (b *Bridge) SetEmitter(emit func(string, any)) {
 
 // Authorized 校验 Authorization: Bearer <token>。
 func (b *Bridge) Authorized(header string) bool {
+	if b.token == "" {
+		return false
+	}
 	header = strings.TrimSpace(header)
 	if !strings.HasPrefix(header, "Bearer ") {
 		return false
@@ -135,6 +182,8 @@ func (b *Bridge) BindDesign(sessionID string, resumeID int64, resumeName, templa
 		UpdatedAt:     time.Now().UnixMilli(),
 	}
 	b.mu.Lock()
+	b.seqCounter++
+	binding.Seq = b.seqCounter
 	b.designs[sessionID] = binding
 	b.mu.Unlock()
 	return nil
@@ -202,10 +251,13 @@ func (b *Bridge) updateDesign(mutate func(*DesignBinding) error) (*DesignBinding
 	next.UpdatedAt = time.Now().UnixMilli()
 
 	b.mu.Lock()
-	// 用户可能正好在工具执行期间切换了简历；只在绑定没被替换时写回。
-	if current := b.designs[binding.SessionID]; current != nil && current.UpdatedAt == binding.UpdatedAt {
+	// 用户可能正好在工具执行期间切换了简历；只在绑定没被替换时写回（序号比对）。
+	if current := b.designs[binding.SessionID]; current != nil && current.Seq == binding.Seq {
+		b.seqCounter++
+		next.Seq = b.seqCounter
 		b.designs[binding.SessionID] = &next
 	} else if current != nil {
+		b.mu.Unlock()
 		return nil, errors.New("设计工作区已切换，本次调整未应用，请重试")
 	}
 	b.mu.Unlock()
@@ -214,8 +266,24 @@ func (b *Bridge) updateDesign(mutate func(*DesignBinding) error) (*DesignBinding
 
 // Call 执行一个工具。args 是模型给出的 JSON 参数。
 func (b *Bridge) Call(tool string, args json.RawMessage) (any, error) {
+	return b.CallFromSession(tool, args, "")
+}
+
+// CallFromSession 与 Call 相同，但携带调用方会话工作区目录：
+// 写类工具据此校验只操作自己会话绑定的设计稿，防跨会话误落库。
+func (b *Bridge) CallFromSession(tool string, args json.RawMessage, sessionDir string) (any, error) {
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
+	}
+	callerSession := b.sessionForDir(sessionDir)
+	// 写类工具必须由绑定了设计工作区的那个会话发起（调用方身份已知且不匹配时拒绝）
+	if callerSession != "" {
+		if binding := b.activeDesign(); binding != nil && binding.SessionID != callerSession {
+			switch tool {
+			case "resume_style_update", "resume_template_apply", "resume_design_save", "resume_template_save":
+				return nil, errors.New("该工具只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
+			}
+		}
 	}
 
 	switch tool {
@@ -226,7 +294,7 @@ func (b *Bridge) Call(tool string, args json.RawMessage) (any, error) {
 	case "resume_template_apply":
 		return b.templateApply(args)
 	case "resume_design_save":
-		return b.designSave()
+		return b.designSave(callerSession)
 	case "resume_template_save":
 		return b.templateSave(args)
 	default:
@@ -544,37 +612,56 @@ type designSaveResult struct {
 	Note          string `json:"note"`
 }
 
-func (b *Bridge) designSave() (designSaveResult, error) {
-	binding := b.activeDesign()
+func (b *Bridge) designSave(callerSession string) (designSaveResult, error) {
+	// 持锁完成「校验序号 → 落库 → 回写」：期间 BindDesign（前端同步）被挡住，
+	// 不会出现旧快照已落库后又把新草稿覆盖回 Dirty=true 的回写竞态。
+	b.mu.Lock()
+	var binding *DesignBinding
+	for _, candidate := range b.designs {
+		if binding == nil || candidate.UpdatedAt >= binding.UpdatedAt {
+			binding = candidate
+		}
+	}
 	if binding == nil {
+		b.mu.Unlock()
 		return designSaveResult{}, errors.New("当前没有绑定的设计工作区，无法保存；请让用户打开「简历 → 模板 → 设计参数」")
 	}
+	if callerSession != "" && callerSession != binding.SessionID {
+		b.mu.Unlock()
+		return designSaveResult{}, errors.New("该保存只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
+	}
 	if binding.ResumeID <= 0 {
+		b.mu.Unlock()
 		return designSaveResult{}, errors.New("当前没有选中的简历，无法保存设计")
 	}
 	if b.store == nil {
+		b.mu.Unlock()
 		return designSaveResult{}, errors.New("本地数据不可用")
 	}
-	saved, err := b.store.SaveResumeDesign(binding.ResumeID, binding.TemplateID, binding.Style)
+	snapshot := *binding
+	saved, err := b.store.SaveResumeDesign(snapshot.ResumeID, snapshot.TemplateID, snapshot.Style)
 	if err != nil {
+		b.mu.Unlock()
 		return designSaveResult{}, err
 	}
+	b.seqCounter++
 	binding.Dirty = false
 	binding.UpdatedAt = time.Now().UnixMilli()
-	b.mu.Lock()
-	b.designs[binding.SessionID] = binding
+	binding.Seq = b.seqCounter
+	result := *binding
 	b.mu.Unlock()
-	b.notify("saved", binding)
 
-	name := binding.ResumeName
+	b.notify("saved", &result)
+
+	name := result.ResumeName
 	if name == "" && saved != nil {
 		name = strings.TrimSpace(saved.Name)
 	}
 	return designSaveResult{
 		OK:            true,
-		ResumeID:      binding.ResumeID,
-		TemplateID:    binding.TemplateID,
-		TemplateTitle: binding.TemplateTitle,
+		ResumeID:      result.ResumeID,
+		TemplateID:    result.TemplateID,
+		TemplateTitle: result.TemplateTitle,
 		Note:          fmt.Sprintf("已保存到简历「%s」的当前版本（内容未改动）", fallback(name, "当前简历")),
 	}, nil
 }
@@ -631,10 +718,10 @@ func (b *Bridge) templateSave(args json.RawMessage) (templateSaveResult, error) 
 // 模型每次发消息前都能看到最新样式，不必先调 resume_style_get。
 func (b *Bridge) WriteDesignContext(conversationDir string) error {
 	contextDir := filepath.Join(conversationDir, "context")
-	if err := os.MkdirAll(contextDir, 0o755); err != nil {
+	if err := os.MkdirAll(contextDir, 0o700); err != nil {
 		return err
 	}
-	return atomicfile.WriteFile(filepath.Join(contextDir, "design.md"), []byte(b.designMarkdown()), 0o644)
+	return atomicfile.WriteFile(filepath.Join(contextDir, "design.md"), []byte(b.designMarkdown()), 0o600)
 }
 
 func (b *Bridge) designMarkdown() string {

@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,8 @@ type Options struct {
 	APIBase string
 	Token   string
 	Version string
+	// Root 工作区根目录（会话目录）；为空时用进程 cwd（pi 以会话目录为 cwd 拉起本进程）。
+	Root string
 }
 
 // Serve 在标准输入输出上运行 MCP server，返回进程退出码。
@@ -142,7 +145,13 @@ func handle(client *http.Client, opts Options, req rpcRequest) (any, *rpcError) 
 		if params.Name == "" {
 			return nil, &rpcError{Code: -32602, Message: "missing tool name"}
 		}
-		text, isError := callTool(client, opts, params.Name, params.Arguments)
+		var text string
+		var isError bool
+		if strings.HasPrefix(params.Name, "workspace_") {
+			text, isError = callWorkspace(opts, params.Name, params.Arguments)
+		} else {
+			text, isError = callTool(client, opts, params.Name, params.Arguments)
+		}
 		return map[string]any{
 			"content": []map[string]any{{"type": "text", "text": text}},
 			"isError": isError,
@@ -167,9 +176,14 @@ func callTool(client *http.Client, opts Options, name string, args json.RawMessa
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
+	sessionDir := opts.Root
+	if sessionDir == "" {
+		sessionDir, _ = os.Getwd()
+	}
 	payload, err := json.Marshal(map[string]any{
-		"tool": name,
-		"args": args,
+		"tool":       name,
+		"args":       args,
+		"sessionDir": sessionDir,
 	})
 	if err != nil {
 		return "参数序列化失败：" + err.Error(), true
@@ -277,6 +291,38 @@ func toolDefinitions() []map[string]any {
 			"title":       "保存简历设计",
 			"description": "把当前设计草稿写入当前选中的简历版本（只改外观，不动内容）。只有在用户明确要求保存时才调用。",
 			"inputSchema": emptySchema,
+		},
+		{
+			"name":        "workspace_read",
+			"title":       "读取工作区文件",
+			"description": "读取当前会话工作区内的文本文件（只能读 context/、attachments/ 等工作区内文件，越界路径会被拒绝）。path 可为相对工作区的路径或留空读不到时报错。",
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"path": map[string]any{"type": "string", "description": "工作区内相对路径，如 context/resume.md"}},
+				"required":             []string{"path"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "workspace_ls",
+			"title":       "列出工作区目录",
+			"description": "列出当前会话工作区内某目录的内容。path 留空时列工作区根目录。",
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"path": map[string]any{"type": "string"}},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "workspace_grep",
+			"title":       "在工作区内搜索",
+			"description": "在工作区文本文件中按正则搜索关键词，返回 文件:行号: 内容。path 可限定子目录，留空搜索整个工作区。",
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"pattern": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"}},
+				"required":             []string{"pattern"},
+				"additionalProperties": false,
+			},
 		},
 		{
 			"name":        "resume_template_save",

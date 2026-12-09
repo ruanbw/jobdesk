@@ -168,7 +168,7 @@ test('extractJobInfo：猎聘页面 DOM 抓不到时退回 schema.org 结构化�
       description: '<p>岗位职责：<br>负责支付网关与对账系统。</p><p>任职要求：<br>精通 Java 并发。</p>',
       hiringOrganization: { name: '结构化公司' },
       jobLocation: { address: { addressLocality: '上海' } },
-      baseSalary: { value: { minValue: 30, maxValue: 50 } },
+      baseSalary: { value: { minValue: 30000, maxValue: 50000, unitCode: 'MON' } },
       experienceRequirements: '5-10年',
       educationRequirements: { credentialCategory: '本科' },
     })}</script></head><body><div class="unknown">暂无</div></body></html>`,
@@ -179,7 +179,7 @@ test('extractJobInfo：猎聘页面 DOM 抓不到时退回 schema.org 结构化�
   assert.equal(info.source, 'liepin');
   assert.equal(info.title, 'Java 开发工程师（结构化）');
   assert.equal(info.company, '结构化公司');
-  assert.equal(info.salary, '30-50');
+  assert.equal(info.salary, '30K-50K', '结构化薪资应折算成带单位的 K 串，裸数字界面读不懂也筛不了');
   assert.deepEqual(info.meta, ['上海', '5-10年', '本科']);
   assert.match(info.description, /支付网关与对账系统/);
   // <br> 要变成换行而不是把两段粘成一行
@@ -384,6 +384,52 @@ test('extractJobInfo：<title> 以「招聘」开头时取其后段当标题', (
 
   const info = extractJobInfo();
   assert.equal(info.title, '前端工程师');
+});
+
+test('extractJobInfo：JSON-LD @graph 里的 JobPosting 也能取到，数字年薪折算成月薪 K', () => {
+  installDom(
+    `<html><head><title>Go 招聘-北京-猎聘</title><script type="application/ld+json">${JSON.stringify({
+      '@graph': [
+        { '@type': 'Organization', name: '图谱公司' },
+        {
+          '@type': 'JobPosting',
+          title: 'Go 后端工程师（图谱）',
+          description: '<p>负责网关研发。</p>',
+          hiringOrganization: { name: '图谱公司' },
+          baseSalary: { value: { minValue: 360000, maxValue: 480000, unitCode: 'YEAR' } },
+        },
+      ],
+    })}</script></head><body><div class="unknown">暂无</div></body></html>`,
+    { url: 'https://www.liepin.com/job/555.shtml' },
+  );
+
+  const info = extractJobInfo();
+  assert.equal(info.title, 'Go 后端工程师（图谱）');
+  assert.equal(info.company, '图谱公司');
+  assert.equal(info.salary, '30K-40K', '年薪 36-48 万应折算为月薪 30-40K');
+  assert.match(info.description, /负责网关研发/);
+});
+
+test('extractJobInfo：JSON-LD 数字单值薪资不丢失，无单位小数字不输出裸串', () => {
+  installDom(
+    `<html><head><script type="application/ld+json">${JSON.stringify({
+      '@type': 'JobPosting',
+      title: '测试工程师',
+      description: '<p>职责内容。</p>',
+      baseSalary: { value: { value: 20000 } },
+    })}</script></head><body></body></html>`,
+  );
+  assert.equal(extractJobInfo('liepin').salary, '20K');
+
+  installDom(
+    `<html><head><script type="application/ld+json">${JSON.stringify({
+      '@type': 'JobPosting',
+      title: '测试工程师',
+      description: '<p>职责内容。</p>',
+      baseSalary: { value: { minValue: 20, maxValue: 30 } },
+    })}</script></head><body></body></html>`,
+  );
+  assert.equal(extractJobInfo('liepin').salary, '', '量级不明的裸数字不应回填成薪资');
 });
 
 test('extractJobInfo：最大文本块兜底不因 class 子串（photo/list）误杀正文容器', () => {

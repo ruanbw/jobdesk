@@ -381,13 +381,45 @@ function jsonLdMeta(record: Record<string, unknown>): string[] {
   return meta;
 }
 
+/** 数字字符串也算金额（schema.org 里 value/minValue 经常写成数字或数字串） */
+function asAmount(value: unknown): number | null {
+  const num = asNumber(value);
+  if (num !== null) return num;
+  if (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim())) return Number(value.trim());
+  return null;
+}
+
+function formatK(valueK: number): string {
+  return `${Math.round(valueK * 10) / 10}K`;
+}
+
+/** 薪资折算成带单位的 K 串：年薪除以 12；无 unitCode 时只有千位以上的元金额能确定量级，
+ *  小数字直接弃用——输出裸串如 "300000-500000" 界面读不懂、筛选也永远解析不了。 */
 function jsonLdSalary(record: Record<string, unknown>): string {
-  const salaryValue = asObject(asObject(record.baseSalary)?.value);
-  const salaryText = asString(salaryValue?.value);
-  if (salaryText) return salaryText;
-  const salaryMin = asNumber(salaryValue?.minValue);
-  const salaryMax = asNumber(salaryValue?.maxValue);
-  return salaryMin !== null && salaryMax !== null ? `${salaryMin}-${salaryMax}` : '';
+  const baseSalary = asObject(record.baseSalary);
+  const salaryValue = asObject(baseSalary?.value);
+  if (!salaryValue) return asString(baseSalary?.value);
+
+  const unitCode = (asString(salaryValue.unitCode) || asString(baseSalary?.unitCode)).toUpperCase();
+  const toK = (amount: number): string | null => {
+    if (unitCode === 'YEAR') return formatK(amount / 12 / 1000);
+    if (unitCode === 'MON' || unitCode === 'MONTH') return formatK(amount / 1000);
+    // 无单位标注：>=1000 按元/月处理；更小无法确定量级，弃用而不是输出裸数
+    return amount >= 1000 ? formatK(amount / 1000) : null;
+  };
+
+  const min = asAmount(salaryValue.minValue);
+  const max = asAmount(salaryValue.maxValue);
+  if (min !== null && max !== null) {
+    const lo = toK(min);
+    const hi = toK(max);
+    return lo && hi ? (lo === hi ? lo : `${lo}-${hi}`) : '';
+  }
+
+  const singleText = asString(salaryValue.value);
+  const single = asAmount(salaryValue.value);
+  if (single !== null) return toK(single) ?? '';
+  return singleText;
 }
 
 function jsonLdRecord(record: Record<string, unknown>): JsonLdJob {
@@ -401,6 +433,23 @@ function jsonLdRecord(record: Record<string, unknown>): JsonLdJob {
   };
 }
 
+/** 递归收集候选记录：顶层数组、@graph、嵌套对象里的数组都要能找到 JobPosting，
+ *  此前只看顶层，{"@graph":[{JobPosting}]} 形态完全取不到。深度与总数封顶防畸形结构空转。 */
+function collectJsonLdRecords(value: unknown, out: Record<string, unknown>[], depth = 0): void {
+  if (depth > 6 || out.length > 200) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonLdRecords(item, out, depth + 1);
+    return;
+  }
+  const record = asObject(value);
+  if (!record) return;
+  out.push(record);
+  const graph = record['@graph'];
+  if (Array.isArray(graph)) {
+    for (const item of graph) collectJsonLdRecords(item, out, depth + 1);
+  }
+}
+
 function jsonLdJob(): JsonLdJob | null {
   for (const node of Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]'))) {
     const raw = node.textContent || '';
@@ -411,10 +460,9 @@ function jsonLdJob(): JsonLdJob | null {
     } catch {
       continue;
     }
-    const items = Array.isArray(parsed) ? parsed : [parsed];
-    for (const item of items) {
-      const record = asObject(item);
-      if (!record) continue;
+    const records: Record<string, unknown>[] = [];
+    collectJsonLdRecords(parsed, records);
+    for (const record of records) {
       const type = record['@type'];
       if (type !== 'JobPosting' && !(Array.isArray(type) && type.includes('JobPosting'))) continue;
       try {

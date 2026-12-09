@@ -98,18 +98,27 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 		return out, fmt.Errorf("单条消息最多发送 %d 个附件", maxAttachmentsPerMsg)
 	}
 	totalBytes := 0
+	// 本条消息已落盘的文件：中途任一附件失败时整体回滚，否则半成品会留在会话目录，
+	// 后续轮次模型 workspace_ls/grep 会把从未成功发送的附件当成当前数据。
+	var written []string
+	fail := func(err error) (preparedAttachments, error) {
+		for _, path := range written {
+			_ = os.Remove(path)
+		}
+		return preparedAttachments{}, err
+	}
 
 	for index, att := range list {
 		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(att.Data))
 		if err != nil || len(raw) == 0 {
-			return out, fmt.Errorf("附件 %q 内容无效", att.Name)
+			return fail(fmt.Errorf("附件 %q 内容无效", att.Name))
 		}
 		if len(raw) > maxAttachmentBytes {
-			return out, fmt.Errorf("附件 %q 超过 %s", att.Name, humanSize(maxAttachmentBytes))
+			return fail(fmt.Errorf("附件 %q 超过 %s", att.Name, humanSize(maxAttachmentBytes)))
 		}
 		totalBytes += len(raw)
 		if totalBytes > maxAttachmentsTotal {
-			return out, fmt.Errorf("附件总大小超过 %s", humanSize(maxAttachmentsTotal))
+			return fail(fmt.Errorf("附件总大小超过 %s", humanSize(maxAttachmentsTotal)))
 		}
 
 		name := safeAttachmentName(att.Name, index)
@@ -122,26 +131,29 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 			// 前端声明的 mime 不可信：按魔数确认确实是图片，防止任意内容改名当图片送模型
 			detected := http.DetectContentType(raw)
 			if !strings.HasPrefix(detected, "image/") {
-				return out, fmt.Errorf("附件 %q 不是有效图片（声明类型 %s，实际 %s）", att.Name, mimeType, detected)
+				return fail(fmt.Errorf("附件 %q 不是有效图片（声明类型 %s，实际 %s）", att.Name, mimeType, detected))
 			}
 			mimeType = detected
-			images, err := prepareImage(dir, name, mimeType, raw)
+			images, savedName, err := prepareImage(dir, name, mimeType, raw)
 			if err != nil {
-				return out, err
+				return fail(err)
 			}
+			written = append(written, filepath.Join(dir, savedName))
 			out.images = append(out.images, images)
-			out.notes = append(out.notes, fmt.Sprintf("- 图片 %s（%s）：已随本条消息以图片形式提供。", name, humanSize(len(raw))))
+			// 说明里用实际落盘名：同名图片第二次上传会存为 <name>-2.<ext>，写错名会让模型打开第一张同名图
+			out.notes = append(out.notes, fmt.Sprintf("- 图片 %s（%s）：已随本条消息以图片形式提供，文件在 %s/%s。", savedName, humanSize(len(raw)), attachmentsSubdir, savedName))
 			continue
 		}
 
 		text, kind, err := extractAttachmentText(name, mimeType, raw)
 		if err != nil {
-			return out, err
+			return fail(err)
 		}
 		textName, err := writeUniqueAttachment(dir, name+".txt", []byte(text))
 		if err != nil {
-			return out, fmt.Errorf("保存附件 %q 失败: %w", name, err)
+			return fail(fmt.Errorf("保存附件 %q 失败: %w", name, err))
 		}
+		written = append(written, filepath.Join(dir, textName))
 		out.notes = append(out.notes,
 			fmt.Sprintf("- %s（%s，%s）：文本已提取到 %s/%s，需要时用 workspace_read 工具读取。",
 				name, kind, humanSize(len(raw)), attachmentsSubdir, textName))
@@ -149,16 +161,17 @@ func (s *Service) prepareAttachments(id string, list []Attachment) (preparedAtta
 	return out, nil
 }
 
-func prepareImage(dir, name, mimeType string, raw []byte) (piagent.Image, error) {
+func prepareImage(dir, name, mimeType string, raw []byte) (piagent.Image, string, error) {
 	image := piagent.Image{
 		Type:     "image",
 		Data:     base64.StdEncoding.EncodeToString(raw),
 		MimeType: mimeType,
 	}
-	if _, err := writeUniqueAttachment(dir, name, raw); err != nil {
-		return image, fmt.Errorf("保存图片 %q 失败: %w", name, err)
+	savedName, err := writeUniqueAttachment(dir, name, raw)
+	if err != nil {
+		return image, "", fmt.Errorf("保存图片 %q 失败: %w", name, err)
 	}
-	return image, nil
+	return image, savedName, nil
 }
 
 // attachmentPath 再确认一次最终路径仍在附件目录内（safeAttachmentName 已去掉分隔符，这里是兜底）。

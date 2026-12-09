@@ -667,7 +667,7 @@ func main() {
 				store:            st,
 				cfg:              cfg,
 				providers:        providers,
-				onProviderChange: func() { _ = chatService.Restart() },
+				onProviderChange: func() { _ = chatService.RestartIdle() }, // 配置变更只重启空闲会话，不切断在途生成
 				apiToken:         apiToken,
 			}),
 			application.NewService(&ChatAPI{service: chatService, tools: agentTools}),

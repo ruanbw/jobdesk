@@ -113,6 +113,17 @@ func (b *Bridge) BindWorkspace(sessionID, dir string) {
 	b.mu.Unlock()
 }
 
+/** UnbindWorkspace 注销某会话的工作区登记（会话删除时调用）；此前映射只增不减，残留条目会误认已删会话为已知调用方。 */
+func (b *Bridge) UnbindWorkspace(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for dir, id := range b.workspaces {
+		if id == sessionID {
+			delete(b.workspaces, dir)
+		}
+	}
+}
+
 func (b *Bridge) sessionForDir(dir string) string {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {

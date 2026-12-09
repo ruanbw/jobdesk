@@ -56,6 +56,15 @@ type Service struct {
 	// busy 标记哪些会话正在跑（从发消息到 agent_end）。自动重启前用它
 	// 判断“现在切会不会把用户正在看的回复切断”。
 	busy map[string]bool
+	// compactBusy 标记哪些会话正在手动/自动压缩上下文（compaction_start~end）。
+	// 与 busy 分开：生成中途的自动压缩结束不代表整轮生成结束，不能共用同一个布尔。
+	compactBusy map[string]bool
+	// generations 是每个会话的生命周期代次：stop/删除/重启时递增，
+	// 在途的启动注册时比对代次，过期的刚启动进程立即关掉而不是注册成孤儿。
+	generations map[string]uint64
+	// inflight 是正在启动中的会话 -> 完成通道；停止/删除/重启先等它收尾，
+	// 避免「刚启动完又被注册」与「删目录后被启动复活」的竞态。
+	inflight map[string]chan struct{}
 	// 每个会话最近一次活动时间（发消息、收事件），用于回收闲置的 pi 子进程。
 	// 每「看一眼」的会话都会拉起一个常驻子进程，不回收的话托盘应用会持续累积。
 	lastActive map[string]time.Time
@@ -82,6 +91,9 @@ func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, a
 		focusedJobs: map[string]string{},
 		clients:     map[string]*piagent.Client{},
 		busy:        map[string]bool{},
+		compactBusy: map[string]bool{},
+		generations: map[string]uint64{},
+		inflight:    map[string]chan struct{}{},
 		lastActive:  map[string]time.Time{},
 		stopSweep:   make(chan struct{}),
 	}
@@ -92,8 +104,52 @@ func New(providers *appcfg.ProviderStore, runtimeDir string, emit func(string, a
 // touchClient 记录会话活动时间；事件流也会调用，避免把正在生成的会话回收掉。
 func (s *Service) touchClient(id string) {
 	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
 	s.lastActive[id] = time.Now()
 	s.mu.Unlock()
+}
+
+/** 生命周期代次与在途登记都用同一把 s.mu；测试里直接拼的 Service 字面量可能缺 map，懒初始化。 */
+func (s *Service) ensureLifecycleMapsLocked() {
+	if s.generations == nil {
+		s.generations = map[string]uint64{}
+	}
+	if s.inflight == nil {
+		s.inflight = map[string]chan struct{}{}
+	}
+	if s.compactBusy == nil {
+		s.compactBusy = map[string]bool{}
+	}
+	if s.busy == nil {
+		s.busy = map[string]bool{}
+	}
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	if s.clients == nil {
+		s.clients = map[string]*piagent.Client{}
+	}
+}
+
+func (s *Service) bumpGeneration(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureLifecycleMapsLocked()
+	s.generations[id]++
+}
+
+/** 等一个会话的在途启动收尾（启动方在注册成功/失败后关通道）。自己刚启动的调用方不要调，会等自己。 */
+func (s *Service) waitInflight(id string) {
+	for {
+		s.mu.Lock()
+		s.ensureLifecycleMapsLocked()
+		done := s.inflight[id]
+		s.mu.Unlock()
+		if done == nil {
+			return
+		}
+		<-done
+	}
 }
 
 func (s *Service) sweepIdleClients() {
@@ -113,18 +169,29 @@ func (s *Service) closeIdleClients() {
 	cutoff := time.Now().Add(-clientIdleTTL)
 
 	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
 	closing := make([]*piagent.Client, 0, len(s.clients))
+	closingIDs := make([]string, 0, len(s.clients))
 	for id, client := range s.clients {
 		last, tracked := s.lastActive[id]
 		if tracked && last.After(cutoff) {
 			continue
 		}
 		closing = append(closing, client)
+		closingIDs = append(closingIDs, id)
+		s.generations[id]++
 		delete(s.clients, id)
 		delete(s.lastActive, id)
+		delete(s.busy, id)
+		delete(s.compactBusy, id)
 	}
 	s.mu.Unlock()
 
+	// 先等在途启动收尾再关：刚拉起还没注册的同会话进程会被代次校验拦下自关，
+	// 这里等其收尾可避免与回收关闭的旧进程短时并存操作同一会话文件
+	for _, id := range closingIDs {
+		s.waitInflight(id)
+	}
 	// 关闭放在锁外：Close 要等 stdout 读取与进程退出
 	for _, client := range closing {
 		if client != nil {
@@ -257,8 +324,13 @@ func (s *Service) DeleteSession(id string) error {
 	if !validSessionID(id) {
 		return errors.New("无效的会话 ID")
 	}
+	// stop 会等在途启动收尾并递增代次，此后删目录不会被在途启动复活
 	s.stop(id)
 	s.setFocusedJob(id, "")
+	if bridge := s.getAgentTools(); bridge != nil {
+		_ = bridge.UnbindDesign(id)
+		bridge.UnbindWorkspace(id)
+	}
 
 	_ = filepath.Walk(s.paths.SessionsDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
@@ -355,11 +427,17 @@ func (s *Service) Stop(id string) error {
 }
 
 func (s *Service) stop(id string) {
+	// 先递增代次：在途启动注册时会发现代次过期并自关刚拉起的进程，不会留下孤儿或复活已停会话
+	s.bumpGeneration(id)
 	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
 	client := s.clients[id]
 	delete(s.clients, id)
+	delete(s.lastActive, id)
+	delete(s.busy, id)
+	delete(s.compactBusy, id)
 	s.mu.Unlock()
-	s.setBusy(id, false)
+	s.waitInflight(id)
 	if client != nil {
 		_ = client.Close()
 	}
@@ -369,6 +447,7 @@ func (s *Service) stop(id string) {
 func (s *Service) setBusy(id string, busy bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ensureLifecycleMapsLocked()
 	if busy {
 		s.busy[id] = true
 		return
@@ -376,12 +455,29 @@ func (s *Service) setBusy(id string, busy bool) {
 	delete(s.busy, id)
 }
 
-// Busy 报告是否有会话正在跑（发出去还没收到 agent_end）。
-// 自动更新重启前要看一眼：正在流式输出的回复会被重启切断。
+func (s *Service) setCompactBusy(id string, busy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ensureLifecycleMapsLocked()
+	if busy {
+		s.compactBusy[id] = true
+		return
+	}
+	delete(s.compactBusy, id)
+}
+
+func (s *Service) isBusy(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy[id] || s.compactBusy[id]
+}
+
+// Busy 报告是否有会话正在跑（发出去还没收到 agent_end，或正在压缩上下文）。
+// 自动更新重启前要看一眼：正在流式输出的回复会被重启切断；只压缩没生成的会话也不能切。
 func (s *Service) Busy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.busy) > 0
+	return len(s.busy) > 0 || len(s.compactBusy) > 0
 }
 
 // noteEvent 根据 pi 的事件类型维护“在跑”标记。
@@ -395,6 +491,11 @@ func (s *Service) noteEvent(id, eventType string) {
 		s.setBusy(id, true)
 	case "agent_end":
 		s.setBusy(id, false)
+	case "compaction_start":
+		s.setCompactBusy(id, true)
+	case "compaction_end":
+		// 只清压缩标记：生成中途的自动压缩结束时整轮还没结束，agent 忙标记不能跟着清
+		s.setCompactBusy(id, false)
 	}
 }
 
@@ -405,6 +506,7 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 	}
 
 	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
 	if client, ok := s.clients[id]; ok {
 		s.lastActive[id] = time.Now()
 		s.mu.Unlock()
@@ -414,12 +516,24 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 
 	val, err, _ := s.startGroup.Do(id, func() (any, error) {
 		s.mu.Lock()
+		s.ensureLifecycleMapsLocked()
 		if client, ok := s.clients[id]; ok {
 			s.lastActive[id] = time.Now()
 			s.mu.Unlock()
 			return client, nil
 		}
+		generation := s.generations[id]
+		done := make(chan struct{})
+		s.inflight[id] = done
 		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			if s.inflight[id] == done {
+				delete(s.inflight, id)
+			}
+			s.mu.Unlock()
+			close(done)
+		}()
 
 		var (
 			started *piagent.Client
@@ -431,6 +545,13 @@ func (s *Service) client(id string) (*piagent.Client, error) {
 		}
 
 		s.mu.Lock()
+		s.ensureLifecycleMapsLocked()
+		if !exited && s.generations[id] != generation {
+			// 启动期间会话被停止/删除/重启过：刚拉起的进程立即关掉，不注册（防孤儿与同会话双进程写同一 JSONL）
+			s.mu.Unlock()
+			_ = client.Close()
+			return nil, errors.New("会话已停止或删除，本次启动未生效")
+		}
 		if !exited {
 			started = client
 			s.clients[id] = client
@@ -501,9 +622,11 @@ func (s *Service) startClient(id string, started **piagent.Client, exited *bool)
 			s.setBusy(id, false)
 			s.notify("chat:event", map[string]any{"conversationId": id, "type": "process_exit", "error": errString(err)})
 			s.mu.Lock()
+			s.ensureLifecycleMapsLocked()
 			*exited = true
 			if *started != nil && s.clients[id] == *started {
 				delete(s.clients, id)
+				delete(s.lastActive, id)
 			}
 			s.mu.Unlock()
 		},
@@ -923,14 +1046,58 @@ func (s *Service) OpenDir(path string) error {
 
 func (s *Service) Restart() error {
 	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
 	clients := make([]interface{ Close() error }, 0, len(s.clients))
+	ids := make(map[string]struct{}, len(s.clients)+len(s.inflight))
+	for id := range s.inflight {
+		ids[id] = struct{}{}
+	}
 	for id, client := range s.clients {
 		clients = append(clients, client)
+		ids[id] = struct{}{}
+		delete(s.clients, id)
+		delete(s.lastActive, id)
+		delete(s.busy, id)
+		delete(s.compactBusy, id)
+	}
+	for id := range ids {
+		s.generations[id]++
+	}
+	s.mu.Unlock()
+
+	// 等在途启动收尾（它们会因代次过期自关），再关快照里的进程，避免同会话双开
+	for id := range ids {
+		s.waitInflight(id)
+	}
+	for _, client := range clients {
+		_ = client.Close()
+	}
+	return nil
+}
+
+// RestartIdle 只重启空闲会话：配置变更（保存 provider）走这里——正在生成/压缩的会话
+// 不切断（其进程在自然结束后下次启动自动用上新配置），空闲的立即重建。
+// 应用退出与手动重启仍用 Restart 的强制语义。
+func (s *Service) RestartIdle() error {
+	s.mu.Lock()
+	s.ensureLifecycleMapsLocked()
+	clients := make([]interface{ Close() error }, 0)
+	ids := make([]string, 0)
+	for id, client := range s.clients {
+		if s.busy[id] || s.compactBusy[id] {
+			continue
+		}
+		clients = append(clients, client)
+		ids = append(ids, id)
+		s.generations[id]++
 		delete(s.clients, id)
 		delete(s.lastActive, id)
 	}
 	s.mu.Unlock()
 
+	for _, id := range ids {
+		s.waitInflight(id)
+	}
 	for _, client := range clients {
 		_ = client.Close()
 	}
@@ -1054,10 +1221,18 @@ func (s *Service) Commands(id string) ([]Command, error) {
 
 // Compact 手动压缩当前会话上下文；压缩过程通过事件流（compaction_*）同步给前端。
 func (s *Service) Compact(id string) error {
+	if s.isBusy(id) {
+		return errors.New("会话正在生成或压缩中，请等结束后再压缩")
+	}
 	client, err := s.client(id)
 	if err != nil {
 		return err
 	}
+	// 全程标忙：compaction 不走 agent_start，此前 Busy() 在压缩期间恒为假，
+	// 自动更新等路径会误判空闲并在压缩中途重启杀进程。compaction_end 事件清标记，
+	// 这里 defer 兜底（超时/出错时事件可能收不到）。
+	s.setCompactBusy(id, true)
+	defer s.setCompactBusy(id, false)
 	_, err = client.Send("compact", nil, 5*time.Minute)
 	return err
 }

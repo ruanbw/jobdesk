@@ -148,3 +148,46 @@ func TestPrepareAttachments(t *testing.T) {
 		t.Error("不支持的二进制格式应报错")
 	}
 }
+
+// 第一个附件成功落盘、第二个失败时已写文件必须回滚，不能留半成品给后续轮次的模型扫到。
+func TestPrepareAttachmentsRollsBackOnFailure(t *testing.T) {
+	root := t.TempDir()
+	svc := &Service{paths: appcfg.Paths{Conversations: root}}
+	id := "rollback-session"
+
+	_, err := svc.prepareAttachments(id, []Attachment{
+		{Name: "ok.md", MimeType: "text/markdown", Data: base64.StdEncoding.EncodeToString([]byte("# JD"))},
+		{Name: "bad.exe", MimeType: "application/octet-stream", Data: base64.StdEncoding.EncodeToString([]byte("MZ"))},
+	})
+	if err == nil {
+		t.Fatal("第二个附件应失败")
+	}
+	dir := filepath.Join(root, id, attachmentsSubdir)
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("失败后附件目录应回滚为空，实际残留 %v", entries)
+	}
+}
+
+// 同名图片第二次上传实际存为 <name>-2，说明文字必须指向真实文件名。
+func TestPrepareImageDuplicateNameNoteUsesSavedName(t *testing.T) {
+	root := t.TempDir()
+	svc := &Service{paths: appcfg.Paths{Conversations: root}}
+	id := "dup-session"
+	png := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	att := Attachment{Name: "截图.png", MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(png)}
+
+	if _, err := svc.prepareAttachments(id, []Attachment{att}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := svc.prepareAttachments(id, []Attachment{att})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.notes) != 1 || !strings.Contains(prepared.notes[0], "截图-2.png") {
+		t.Fatalf("第二次同名图片说明应指向实际落盘名，得到 %v", prepared.notes)
+	}
+}

@@ -508,6 +508,36 @@ func TestRestartAndIdleSweepCloseClients(t *testing.T) {
 	}
 }
 
+// RestartIdle（配置变更路径）只关空闲会话：正在生成的会话不被切断，
+// 空闲会话立即重建（下次使用自动拉起）。强制 Restart 仍关全部（退出/手动重启语义）。
+func TestRestartIdleSkipsBusySessions(t *testing.T) {
+	fx := newFakeService(t)
+	busySession, err := fx.service.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idleSession, err := fx.service.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.service.setBusy(busySession.ID, true)
+
+	if err := fx.service.RestartIdle(); err != nil {
+		t.Fatalf("RestartIdle: %v", err)
+	}
+
+	fx.service.mu.Lock()
+	_, busyAlive := fx.service.clients[busySession.ID]
+	_, idleAlive := fx.service.clients[idleSession.ID]
+	fx.service.mu.Unlock()
+	if !busyAlive {
+		t.Fatal("正在生成的会话不应被 RestartIdle 关闭")
+	}
+	if idleAlive {
+		t.Fatal("空闲会话应被 RestartIdle 关闭")
+	}
+}
+
 func TestNewJobSessionWithoutStore(t *testing.T) {
 	fx := newFakeService(t)
 

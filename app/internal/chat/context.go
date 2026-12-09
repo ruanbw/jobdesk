@@ -157,6 +157,18 @@ func (s *Service) SyncContext(conversationDir string, focusedJobID string) error
 		}
 	}
 
+	// @ 引用岗位的 JD（context/referenced/）按条消息写入、发送前刚被 prepareJobRefs 重写；
+	// SyncContext 在发送前先行执行，清掉上一条消息的引用与已删岗位的过期 JD，
+	// 避免模型在后续轮次 workspace_ls/grep 扫到旧引用当成当前数据。此处不重建该目录。
+	refDir := filepath.Join(contextDir, referencedSubdir)
+	if entries, err := os.ReadDir(refDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
+				_ = os.Remove(filepath.Join(refDir, entry.Name()))
+			}
+		}
+	}
+
 	jobsIndex := formatJobsIndexMarkdown(jobs, detailPaths, exportCount)
 	if err := atomicfile.WriteFile(filepath.Join(contextDir, "jobs.md"), []byte(jobsIndex), 0o600); err != nil {
 		return err

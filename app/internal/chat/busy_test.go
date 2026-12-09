@@ -47,6 +47,33 @@ func TestBusyIsPerConversation(t *testing.T) {
 	}
 }
 
+// 压缩（compaction）期间也算忙：手动压缩不走 agent_start，此前 Busy() 恒假，
+// 自动更新路径会在压缩中途误判空闲并重启杀进程。
+func TestCompactionKeepsBusy(t *testing.T) {
+	s := newBusyTestService()
+
+	s.noteEvent("a", "compaction_start")
+	if !s.Busy() {
+		t.Fatal("compaction_start 之后应当是忙")
+	}
+	s.noteEvent("a", "compaction_end")
+	if s.Busy() {
+		t.Fatal("compaction_end 之后应当空闲")
+	}
+
+	// 生成中途的自动压缩结束不能把整轮生成的忙标记清掉
+	s.noteEvent("a", "agent_start")
+	s.noteEvent("a", "compaction_start")
+	s.noteEvent("a", "compaction_end")
+	if !s.Busy() {
+		t.Fatal("压缩结束但生成未完，仍应当是忙")
+	}
+	s.noteEvent("a", "agent_end")
+	if s.Busy() {
+		t.Fatal("agent_end 之后应当空闲")
+	}
+}
+
 func TestSetBusyFalseOnUnknownIsNoop(t *testing.T) {
 	s := newBusyTestService()
 	s.setBusy("不存在的会话", false)

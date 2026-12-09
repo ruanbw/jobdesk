@@ -295,7 +295,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     if (startingJobChatRef.current) return
 
     setActiveId((current) => {
-      if (current) return current
+      // 双实例（聊天页 + 设计页内嵌）常驻时，另一实例可能已删掉当前会话：
+      // 保留前先确认还存在，否则按 stored/autoSelect 重新选定，避免悬空指向已删会话
+      if (current && list.some((item) => item.id === current)) return current
       if (!scopedInitializedRef.current) {
         scopedInitializedRef.current = true
         const stored = readStoredSession(scopeKey)
@@ -540,9 +542,12 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         }
       }
       if (event.type === 'auto_retry_start') {
+        // 事件层级：service.go 把 pi 原始事件包在 raw 里，外层只有 conversationId/type。
+        // 工具/重试字段都在 raw 一级（旧代码读外层导致工具活动 chip 永不出现、重试恒为 1/1）。
+        const rawEv = (event.raw ?? {}) as { attempt?: unknown; maxAttempts?: unknown }
         setRetry({
-          attempt: Number(event.attempt ?? 1),
-          maxAttempts: Number(event.maxAttempts ?? 1),
+          attempt: Number(rawEv.attempt ?? 1),
+          maxAttempts: Number(rawEv.maxAttempts ?? 1),
         })
       }
       if (event.type === 'auto_retry_end') setRetry(null)
@@ -552,19 +557,21 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         setError('连接中断，请重新发送。')
       }
       if (event.type === 'tool_execution_start') {
-        const id = String(event.toolCallId ?? '')
-        const name = String(event.toolName ?? '')
+        const rawEv = (event.raw ?? {}) as { toolCallId?: unknown; toolName?: unknown; args?: unknown }
+        const id = String(rawEv.toolCallId ?? '')
+        const name = String(rawEv.toolName ?? '')
         if (!id || !name) return
         setToolActivities((current) =>
           current.some((item) => item.id === id)
             ? current
-            : [...current, activityFromStart(id, name, event.args)],
+            : [...current, activityFromStart(id, name, rawEv.args)],
         )
       }
       if (event.type === 'tool_execution_end') {
-        const id = String(event.toolCallId ?? '')
+        const rawEv = (event.raw ?? {}) as { toolCallId?: unknown; isError?: unknown }
+        const id = String(rawEv.toolCallId ?? '')
         if (!id) return
-        const failed = Boolean(event.isError)
+        const failed = Boolean(rawEv.isError)
         setToolActivities((current) =>
           current.map((item) =>
             item.id === id ? { ...item, status: failed ? ('error' as const) : ('done' as const) } : item,
@@ -627,7 +634,10 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     bottomRef.current?.scrollIntoView()
   }, [messages, streaming, toolActivities])
 
+  const creatingSessionRef = useRef(false)
   const createSession = useCallback(async () => {
+    if (creatingSessionRef.current) return
+    creatingSessionRef.current = true
     setError('')
     try {
       const conversation = await NewSession()
@@ -638,12 +648,15 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       requestAnimationFrame(() => textareaRef.current?.focus())
     } catch (err) {
       setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      creatingSessionRef.current = false
     }
   }, [applyPendingModel, loadConversations])
 
   useEffect(() => {
     if (!enableShortcut) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
         event.preventDefault()
         void createSession()
@@ -760,6 +773,7 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
         await applyPendingModel(targetId)
       } catch (err) {
         sendingRef.current = false
+        setDraft((prev) => (prev.trim() === '' ? rawText : prev))
         setError(`新建会话失败：${err instanceof Error ? err.message : String(err)}`)
         return
       }
@@ -773,15 +787,13 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
     const displayText = text || (images.length === 0 ? attachments.map((item) => item.name).join('、') : '')
 
     setToolActivities([])
-    setMessages((current) => [
-      ...current,
-      {
-        role: 'user',
-        text: displayText,
-        ...(images.length > 0 ? { images } : {}),
-        ...(refs.length > 0 ? { mentions } : {}),
-      },
-    ])
+    const optimistic = {
+      role: 'user' as const,
+      text: displayText,
+      ...(images.length > 0 ? { images } : {}),
+      ...(refs.length > 0 ? { mentions } : {}),
+    }
+    setMessages((current) => [...current, optimistic])
     setStreaming(true)
     try {
       // 先同步工作区（设计草稿等），再发消息：Agent 第一轮工具调用就能看到最新状态
@@ -791,6 +803,9 @@ export function useChat(options: UseChatOptions = {}): UseChatResult {
       await loadConversations()
     } catch (err) {
       setStreaming(false)
+      // 发送失败：恢复草稿并移除刚插的乐观气泡，避免文字丢失、界面留幻影气泡
+      setDraft((prev) => (prev.trim() === '' ? rawText : prev))
+      setMessages((current) => current.filter((item) => item !== optimistic))
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       // 发送请求已返回；后续回复走事件流，因此这里就允许下一次发送

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { JobEvents, SetJobPinned, UpdateJobNote, UpdateJobStage } from '../bindings/jobdesk/dataservice'
 import type { Job, JobEvent } from '../bindings/jobdesk/internal/store/models'
@@ -53,15 +53,28 @@ export default function JobProgress({
   // 只在切换岗位时重置表单。原先依赖 job.stage/note/pinned，父组件每次刷新
   // （阶段写入落地、10s 轮询、生成打招呼语）都会把正在输入的备注草稿覆盖成
   // 数据库旧值，同时把「已保存」提示立刻清掉。
+  // 当前展示的岗位 id（异步回调回来时比对，防止切岗位后旧响应覆盖新岗位）
+  const jobIdRef = useRef(job.id)
+  jobIdRef.current = job.id
+
   useEffect(() => {
     setStage((job.stage ?? '') as StageValue)
     setNote(job.note ?? '')
     setPinned(Boolean(job.pinned))
     setSavedAt(0)
     setError('')
-    void JobEvents(job.id)
-      .then((list) => setEvents(list ?? []))
-      .catch(() => setEvents([]))
+    let cancelled = false
+    const targetId = job.id
+    void JobEvents(targetId)
+      .then((list) => {
+        if (!cancelled) setEvents(list ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setEvents([])
+      })
+    return () => {
+      cancelled = true
+    }
   }, [job.id])
 
   const noteDirty = useMemo(() => note !== (job.note ?? ''), [note, job.note])
@@ -69,19 +82,23 @@ export default function JobProgress({
   const changeStage = async (next: StageValue) => {
     if (next === stage) return
     const prev = stage
+    const targetId = job.id
     setStage(next)
     setBusy(true)
     setError('')
     try {
-      await UpdateJobStage(job.id, next)
-      onJobUpdated(job.id, { stage: next, stageUpdatedAt: Date.now() })
-      const list = await JobEvents(job.id)
-      setEvents(list ?? [])
+      await UpdateJobStage(targetId, next)
+      onJobUpdated(targetId, { stage: next, stageUpdatedAt: Date.now() })
+      const list = await JobEvents(targetId)
+      if (jobIdRef.current === targetId) setEvents(list ?? [])
     } catch (err) {
-      setStage(prev)
-      setError(err instanceof Error ? err.message : String(err))
+      // 已切到别的岗位时不要回滚当前岗位的选择
+      if (jobIdRef.current === targetId) {
+        setStage(prev)
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setBusy(false)
+      if (jobIdRef.current === targetId) setBusy(false)
     }
   }
 

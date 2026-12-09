@@ -104,6 +104,19 @@ const COMPONENTS: Components = {
   hr: () => <hr className="my-4 h-px border-0 bg-line/70" />,
   strong: ({ children }) => <strong className="font-semibold text-body">{children}</strong>,
   del: ({ children }) => <del className="text-muted line-through">{children}</del>,
+  img: ({ src, alt }) => {
+    // 远程图片默认不加载：模型可能在回答里埋跟踪像素（分析陌生 JD 是提示注入高发面），
+    // 加载即向第三方泄露 IP/UA/时间。用户自己上传的图片走 data:，不受影响。
+    const srcText = typeof src === 'string' ? src : ''
+    if (srcText.startsWith('data:image/') || srcText.startsWith('blob:')) {
+      return <img src={srcText} alt={alt ?? ''} loading="lazy" className="my-2 max-w-full rounded-xl" />
+    }
+    return (
+      <span className="my-2 flex items-center gap-1.5 rounded-lg bg-surface2/70 px-2.5 py-1.5 text-[12px] text-muted" title={srcText}>
+        <span>远程图片已拦截{alt ? `：${alt}` : ''}</span>
+      </span>
+    )
+  },
   a: ({ href, children }) => (
     <a
       href={href}

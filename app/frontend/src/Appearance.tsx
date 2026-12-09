@@ -89,6 +89,7 @@ export default function Appearance() {
   const [settings, setSettings] = useState<UpdateSettings | null>(null)
   const [currentTheme, setCurrentTheme] = useState<Theme>(() => readCachedTheme())
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
+  const [pickingTheme, setPickingTheme] = useState(false)
 
   useEffect(() => {
     void Settings()
@@ -115,6 +116,10 @@ export default function Appearance() {
   }, [])
 
   const pick = async (theme: Theme) => {
+    if (pickingTheme) return
+    const prevTheme = currentTheme
+    const prevSettings = settings
+    setPickingTheme(true)
     setCurrentTheme(theme)
     applyTheme(theme)
     try {
@@ -124,8 +129,14 @@ export default function Appearance() {
       await SaveSettings(next)
       setStatus({ text: '主题已保存，浏览器扩展将在打开时自动同步。' })
     } catch (err) {
+      // 乐观更新失败必须回滚，否则界面停留在未落盘的假象主题下
+      setCurrentTheme(prevTheme)
+      applyTheme(prevTheme)
+      if (prevSettings) setSettings(prevSettings)
       const msg = err instanceof Error ? err.message : String(err ?? '')
       setStatus({ text: `保存失败：${msg || '无法连接本地服务'}`, error: true })
+    } finally {
+      setPickingTheme(false)
     }
   }
 
@@ -151,6 +162,7 @@ export default function Appearance() {
                 type="button"
                 role="radio"
                 aria-checked={active}
+                disabled={pickingTheme}
                 onClick={() => void pick(option.value)}
                 className={cn(
                   'group flex flex-col gap-2.5 rounded-2xl p-2.5 text-left transition-all duration-150 active:scale-[0.985]',

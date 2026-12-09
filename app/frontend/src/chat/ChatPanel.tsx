@@ -134,7 +134,8 @@ export default function ChatPanel({
       const data = payload?.data ?? payload
       if (!data) return
       if (data.action === 'style' && data.design?.style) {
-        onStyleRef.current?.(data.design.style)
+        // 传整个 design（含 templateId/templateTitle）：Agent 套用模板后只取样式会把模板归属丢弃
+        onStyleRef.current?.(data.design)
         return
       }
       if (data.action === 'saved') {

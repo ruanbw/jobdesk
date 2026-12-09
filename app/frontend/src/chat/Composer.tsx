@@ -12,6 +12,30 @@ import type { Attachment, JobRef, SlashCommand } from './types'
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 const MAX_ATTACHMENTS = 8
+const MAX_TOTAL_BYTES = 32 * 1024 * 1024
+
+// 与后端 extractAttachmentText 的支持集对齐：添加时就拦下不支持的类型，
+// 而不是发送时才报错（那时草稿与附件都已被清掉）。图片/文本按声明类型，
+// 其余按扩展名；魔数校验由后端做。
+const TEXT_EXTENSIONS = new Set([
+  '.md', '.markdown', '.txt', '.text', '.log', '.csv', '.tsv', '.json', '.jsonl',
+  '.yaml', '.yml', '.toml', '.ini', '.conf', '.xml', '.html', '.htm', '.css', '.scss',
+  '.js', '.jsx', '.ts', '.tsx', '.py', '.go', '.java', '.rb', '.rs', '.sh', '.sql',
+])
+const TEXT_MIME_TYPES = new Set([
+  'application/json', 'application/xml', 'application/yaml', 'application/x-yaml',
+  'application/javascript', 'application/typescript', 'application/x-sh', 'application/sql',
+])
+
+function isSupportedAttachment(name: string, mimeType: string): boolean {
+  const mime = (mimeType || '').toLowerCase()
+  if (mime.startsWith('image/') || mime.startsWith('text/')) return true
+  if (TEXT_MIME_TYPES.has(mime)) return true
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) return false
+  const ext = name.slice(dot).toLowerCase()
+  return ext === '.pdf' || ext === '.docx' || TEXT_EXTENSIONS.has(ext)
+}
 
 export interface ComposerModelProps {
   models: ModelOption[]
@@ -153,11 +177,25 @@ export default function Composer({
     if (files.length === 0) return
     const accepted: Attachment[] = []
     let rejected = ''
+    let acceptedBytes = 0
     for (const file of files) {
+      if (attachments.length + accepted.length >= MAX_ATTACHMENTS) {
+        rejected = `最多 ${MAX_ATTACHMENTS} 个附件，多余的已忽略`
+        break
+      }
+      if (!isSupportedAttachment(file.name || 'attachment', file.type)) {
+        rejected = `${file.name} 暂不支持（仅图片、PDF、Word 与文本），已跳过`
+        continue
+      }
       if (file.size > MAX_FILE_BYTES) {
         rejected = `${file.name} 超过 20 MB，已跳过`
         continue
       }
+      if (acceptedBytes + file.size > MAX_TOTAL_BYTES) {
+        rejected = '附件总量超过 32 MB，已跳过后面的文件'
+        break
+      }
+      acceptedBytes += file.size
       try {
         const dataUrl = await readAsDataUrl(file)
         const data = dataUrl.slice(dataUrl.indexOf(',') + 1)
@@ -180,14 +218,21 @@ export default function Composer({
 
   const mergeAttachments = (incoming: Attachment[]) => {
     if (incoming.length === 0) return
-    setAttachments((prev) => {
-      const next = [...prev, ...incoming]
-      if (next.length > MAX_ATTACHMENTS) {
-        setHint(`最多 ${MAX_ATTACHMENTS} 个附件，多余的已忽略`)
-        return next.slice(0, MAX_ATTACHMENTS)
-      }
-      return next
-    })
+    const current = attachments
+    const room = Math.max(0, MAX_ATTACHMENTS - current.length)
+    const currentBytes = current.reduce((sum, item) => sum + (item.size ?? 0), 0)
+    const kept: Attachment[] = []
+    let keptBytes = currentBytes
+    for (const item of incoming) {
+      if (kept.length >= room) break
+      if (keptBytes + (item.size ?? 0) > MAX_TOTAL_BYTES) break
+      kept.push(item)
+      keptBytes += item.size ?? 0
+    }
+    if (kept.length < incoming.length) {
+      setHint(`最多 ${MAX_ATTACHMENTS} 个附件、总计 32 MB，多余的已忽略`)
+    }
+    if (kept.length > 0) setAttachments([...current, ...kept])
   }
 
   const removeAttachment = (id: string) => {
@@ -203,6 +248,10 @@ export default function Composer({
       try {
         const file = await ReadAttachment(path)
         if (!file) continue
+        if (!isSupportedAttachment(file.name || path, file.mimeType ?? '')) {
+          rejected = `${file.name} 暂不支持（仅图片、PDF、Word 与文本），已跳过`
+          continue
+        }
         const data = file.data ?? ''
         const size = Math.round((data.length * 3) / 4)
         if (size > MAX_FILE_BYTES) {
@@ -257,6 +306,9 @@ export default function Composer({
   const submit = (textOverride?: string) => {
     const text = (textOverride ?? draft).trim()
     const builtin = builtinOf(text)
+    // 流式回复期间普通发送会被 useChat 拒绝：这里若仍清空附件，附件会被静默吞掉。
+    // 内置命令（如 /stop）不受此限。
+    if (!builtin && streaming) return
     if (builtin) {
       onDraftChange('')
       if (builtin.name === 'model') {
@@ -377,7 +429,9 @@ export default function Composer({
           }}
           onDragLeave={() => setDragging(false)}
           onDrop={(event) => {
+            // 必须 stopPropagation：外层简历页根节点也监听 drop 做导入，双响应会重复建版本
             event.preventDefault()
+            event.stopPropagation()
             setDragging(false)
             void addFiles(Array.from(event.dataTransfer.files))
           }}
@@ -451,6 +505,7 @@ export default function Composer({
               const files = Array.from(event.clipboardData.files)
               if (files.length > 0) {
                 event.preventDefault()
+                event.stopPropagation()
                 void addFiles(files)
               }
             }}
@@ -572,6 +627,9 @@ export default function Composer({
         type="file"
         multiple
         hidden
+        accept="image/*,.pdf,.docx,.md,.markdown,.txt,.csv,.json,.yaml,.yml,.xml,.html,.js,.ts,.tsx,.py,.go,.java,.sh,.sql,.toml,.ini,.log"
+        aria-hidden="true"
+        tabIndex={-1}
         onChange={(event) => {
           void addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''

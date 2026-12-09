@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useId,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -79,6 +80,7 @@ export default function SelectMenu({
   const [activeIndex, setActiveIndex] = useState(0)
   const [menuStyle, setMenuStyle] = useState<CSSProperties>({})
 
+  const listboxId = useId()
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -230,6 +232,8 @@ export default function SelectMenu({
         role="combobox"
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls={listboxId}
+        aria-activedescendant={open && filtered[activeIndex] ? `${listboxId}-opt-${filtered[activeIndex].value}` : undefined}
         disabled={disabled}
         title={title}
         onClick={() => {
@@ -257,6 +261,7 @@ export default function SelectMenu({
         createPortal(
           <div
             ref={menuRef}
+            id={listboxId}
             role="listbox"
             style={menuStyle}
             className={cn('ui-popover z-[100] flex flex-col overflow-hidden rounded-xl p-1.5', menuClassName)}
@@ -266,6 +271,7 @@ export default function SelectMenu({
                 <IconSearch size={14} className="pointer-events-none absolute left-2.5 text-muted" />
                 <input
                   ref={searchRef}
+                  aria-label="搜索选项"
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value)
@@ -308,6 +314,7 @@ export default function SelectMenu({
                       return (
                         <button
                           key={option.value}
+                          id={`${listboxId}-opt-${option.value}`}
                           type="button"
                           role="option"
                           aria-selected={isSelected}

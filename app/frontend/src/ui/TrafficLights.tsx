@@ -2,7 +2,8 @@ import { Window } from '@wailsio/runtime'
 
 import { cn } from './index'
 
-const GLYPH = 'pointer-events-none absolute inset-0 h-3 w-3 opacity-0 transition-opacity duration-100 group-hover/lights:opacity-100'
+const GLYPH =
+  'pointer-events-none absolute inset-0 h-3 w-3 opacity-0 transition-opacity duration-100 group-hover/lights:opacity-100 group-focus-within/lights:opacity-100'
 
 const LIGHTS = [
   {
@@ -42,19 +43,24 @@ export function TrafficLights({ className }: { className?: string }) {
           aria-label={light.label}
           title={light.label}
           onClick={() => void light.run()}
-          style={{ backgroundColor: light.color, boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.14)' }}
-          className="relative h-3 w-3 shrink-0 rounded-full transition-transform duration-100 active:scale-90 [--wails-draggable:no-drag]"
+          // 命中区 24px（视觉点仍 12px）：12px 的点击目标太小；键盘聚焦时描边+字形可见
+          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-100 active:scale-90 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent [--wails-draggable:no-drag]"
         >
-          <svg viewBox="0 0 12 12" className={GLYPH} aria-hidden="true">
-            <path
-              d={light.path}
-              fill="none"
-              stroke="rgba(0, 0, 0, 0.55)"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <span
+            className="relative block h-3 w-3 rounded-full"
+            style={{ backgroundColor: light.color, boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.14)' }}
+          >
+            <svg viewBox="0 0 12 12" className={GLYPH} aria-hidden="true">
+              <path
+                d={light.path}
+                fill="none"
+                stroke="rgba(0, 0, 0, 0.55)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
         </button>
       ))}
     </div>

@@ -172,13 +172,32 @@ function buildBlocks(doc: ResumeDoc, style: TemplateStyle): PaperBlock[] {
       return
     }
 
-    splitLines(section.text).forEach((line, lineIndex) => {
+    // 超长单行（无换行粘贴几千字）先按词界切块：否则整块高过一页，分页只能独占一页，
+    // 页面 overflow:hidden 会把超出部分静默裁掉。切块只改分页断点，内容不变。
+    const chunkedLines: { text: string; bulleted: boolean }[] = []
+    for (const line of splitLines(section.text)) {
       const bulleted = isBulletLine(line)
+      const plain = bulleted ? stripBullet(line) : line
+      if (plain.length <= 140) {
+        chunkedLines.push({ text: plain, bulleted })
+        continue
+      }
+      let rest = plain
+      while (rest.length > 140) {
+        let cut = rest.lastIndexOf(' ', 140)
+        if (cut < 60) cut = rest.indexOf(' ', 140)
+        if (cut < 0 || cut >= rest.length) cut = 140
+        chunkedLines.push({ text: rest.slice(0, cut).trimEnd(), bulleted })
+        rest = rest.slice(cut).trimStart()
+      }
+      if (rest) chunkedLines.push({ text: rest, bulleted })
+    }
+    chunkedLines.forEach((line, lineIndex) => {
       blocks.push({
         key: `${sectionKey}-line-${lineIndex}`,
         // export.go 的正文首行前空 1.4mm，其余行各自有 0.8mm 行上间距
         paddingTopMm: lineIndex === 0 ? gap(1.4) : gap(0.8),
-        payload: { kind: 'paragraph', text: bulleted ? stripBullet(line) : line, bulleted },
+        payload: { kind: 'paragraph', text: line.text, bulleted: line.bulleted },
       })
     })
   })

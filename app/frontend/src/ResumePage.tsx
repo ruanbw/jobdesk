@@ -360,10 +360,18 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [templatesLoading, setTemplatesLoading] = useState(true)
   const [templatesView, setTemplatesView] = useState<'gallery' | 'design'>('gallery')
   const [designDraft, setDesignDraft] = useState<TemplateStyle | null>(null)
+  // Agent 套用模板后前端暂存的模板归属：保存/套用成功前以它为准，避免保存时用旧 templateId + 新样式落库
+  const [pendingTemplate, setPendingTemplate] = useState<{ id: string; title: string } | null>(null)
+  // 每份简历各自保留未保存的设计草稿（切换简历不静默丢弃）
+  const [draftsByResume, setDraftsByResume] = useState<Record<number, TemplateStyle>>({})
+  const designDraftRef = useRef<TemplateStyle | null>(null)
+  designDraftRef.current = designDraft
+  const prevResumeIdRef = useRef<number | null>(null)
   const [savingDesign, setSavingDesign] = useState(false)
   const [namingTemplate, setNamingTemplate] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [editorDirty, setEditorDirty] = useState(false)
+  const [confirmDiscardEditor, setConfirmDiscardEditor] = useState(false)
   const [saving, setSaving] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportedPath, setExportedPath] = useState('')
@@ -374,6 +382,18 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   const [onlyChanges, setOnlyChanges] = useState(false)
   const [detailView, setDetailView] = useState<'paper' | 'outline'>('paper')
   const [pendingApply, setPendingApply] = useState<TemplateCardData | null>(null)
+
+  // 弹窗 Esc 关闭（与点取消同效），优先级：命名 > 套用确认 > 放弃确认
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (namingTemplate !== null) setNamingTemplate(null)
+      else if (pendingApply) setPendingApply(null)
+      else if (confirmDiscardEditor) setConfirmDiscardEditor(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [namingTemplate, pendingApply, confirmDiscardEditor])
   const [designChatOpen, setDesignChatOpen] = useState(readDesignChatOpen)
 
   const [dragging, setDragging] = useState(false)
@@ -467,10 +487,26 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     return resumes.find((r) => r.id === selectedId) ?? resumes.find((r) => r.isActive) ?? resumes[0]
   }, [resumes, selectedId])
 
-  // 换选中简历时必须丢掉未保存的设计草稿，否则会把 A 的改动存进 B
+  // 换选中简历时把未保存草稿按简历存档并恢复目标简历的草稿：
+  // 静默丢掉草稿（旧行为）与把 A 的改动存进 B 都不行，逐份保留、互不串扰。
   useEffect(() => {
-    setDesignDraft(null)
+    const prevId = prevResumeIdRef.current
+    const curId = current?.id ?? null
+    if (prevId !== null && curId !== null && prevId !== curId) {
+      const stale = designDraftRef.current
+      setDraftsByResume((prevMap) => {
+        const next = { ...prevMap }
+        if (stale) next[prevId] = stale
+        else delete next[prevId]
+        return next
+      })
+      setDesignDraft(draftsByResume[curId] ?? null)
+      setPendingTemplate(null)
+    }
+    prevResumeIdRef.current = curId
     setPendingApply(null)
+    // draftsByResume 只在切换瞬间读一次已提交值，故不进依赖（进依赖会让存档触发自身）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id])
 
   const viewSections = useMemo<DocSection[]>(() => {
@@ -499,8 +535,11 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
 
   const currentStyle = useMemo(() => resolveStyle(current?.style ?? null), [current])
   const currentTemplateId = current?.templateId || 'preset:classic'
+  const effectiveTemplateId = pendingTemplate?.id ?? currentTemplateId
   const currentTemplateTitle =
-    cardTemplates.find((tpl) => tpl.id === currentTemplateId)?.title ?? '自定义样式'
+    cardTemplates.find((tpl) => tpl.id === effectiveTemplateId)?.title ??
+    pendingTemplate?.title ??
+    '自定义样式'
   const designStyle = designDraft ?? currentStyle
 
   // 设计工作区绑定：把当前草稿同步给聊天面板里的 Agent 工具。
@@ -509,19 +548,25 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     return {
       resumeId: current?.id ?? null,
       resumeName: current ? resumeDisplayTitle(current) : '',
-      templateId: currentTemplateId,
+      templateId: effectiveTemplateId,
       templateTitle: currentTemplateTitle,
       style: designStyle,
       dirty: designDraft !== null,
     }
-  }, [mode, templatesView, current, currentTemplateId, currentTemplateTitle, designStyle, designDraft])
+  }, [mode, templatesView, current, effectiveTemplateId, currentTemplateTitle, designStyle, designDraft])
 
-  const applyAgentStyle = useCallback((style: unknown) => {
-    setDesignDraft(resolveStyle(style as Partial<TemplateStyle>))
+  const applyAgentStyle = useCallback((design: unknown) => {
+    const d = design as { style?: unknown; templateId?: string; templateTitle?: string } | null
+    if (!d || !d.style) return
+    setDesignDraft(resolveStyle(d.style as Partial<TemplateStyle>))
+    if (typeof d.templateId === 'string' && d.templateId.trim() !== '') {
+      setPendingTemplate({ id: d.templateId, title: typeof d.templateTitle === 'string' ? d.templateTitle : '' })
+    }
   }, [])
 
   const handleAgentSaved = useCallback(() => {
     setDesignDraft(null)
+    setPendingTemplate(null)
     void refreshList(current?.id ?? null)
     showNotice('ok', '助手已保存设计')
   }, [current?.id, refreshList, showNotice])
@@ -565,7 +610,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     setExportedPath('')
     setMode('templates')
     setTemplatesView(view)
-    if (view === 'design') setDesignDraft(null)
+    if (view === 'design') setDesignDraft(current ? (draftsByResume[current.id] ?? null) : null)
   }
 
   const requestApplyTemplate = (tpl: TemplateCardData) => {
@@ -591,6 +636,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
       await SaveResumeDesign(current.id, tpl.id, tpl.style)
       await refreshList(current.id)
       setDesignDraft(null)
+      setPendingTemplate(null)
       showNotice('ok', `已套用模板「${tpl.title}」，内容未动，只换了外观`)
     } catch (err) {
       showNotice('error', `套用模板失败：${err instanceof Error ? err.message : String(err)}`)
@@ -599,26 +645,29 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
     }
   }
 
-  const saveDesign = async () => {
+  const saveDesign = async (): Promise<boolean> => {
     if (!current) {
       showNotice('error', '先在左侧选一份简历')
-      return
+      return false
     }
     setSavingDesign(true)
     try {
-      await SaveResumeDesign(current.id, currentTemplateId, resolveStyle(designDraft ?? currentStyle))
+      await SaveResumeDesign(current.id, effectiveTemplateId, resolveStyle(designDraft ?? currentStyle))
       await refreshList(current.id)
       setDesignDraft(null)
+      setPendingTemplate(null)
       showNotice('ok', '设计已保存')
+      return true
     } catch (err) {
       showNotice('error', `保存设计失败：${err instanceof Error ? err.message : String(err)}`)
+      return false
     } finally {
       setSavingDesign(false)
     }
   }
 
   const resetDesign = () => {
-    const tpl = cardTemplates.find((item) => item.id === currentTemplateId)
+    const tpl = cardTemplates.find((item) => item.id === effectiveTemplateId)
     setDesignDraft(tpl ? tpl.style : DEFAULT_STYLE)
   }
 
@@ -671,9 +720,9 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
   }
 
   const closeEditor = () => {
-    // 关闭也要拦截：右下角 ✕ 与其它入口对称，否则一处有确认、一处直接丢
+    // 脏了先确认：给「放弃修改」出口，而不是只能保存（旧行为把误改也绑架成必须落库）
     if (editorDirty) {
-      showNotice('error', '当前编辑还未保存，请先保存后再关闭')
+      setConfirmDiscardEditor(true)
       return
     }
     setEditor(null)
@@ -1123,7 +1172,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
             )}
             {templates.map((tpl) => {
               const id = String(tpl.id)
-              const selected = currentTemplateId === id
+              const selected = effectiveTemplateId === id
               return (
                 <li key={tpl.id} className="group/tpl relative">
                   <button
@@ -1501,7 +1550,7 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 ) : (
                   <TemplateGallery
                     templates={cardTemplates}
-                    activeId={currentTemplateId}
+                    activeId={effectiveTemplateId}
                     sample={current ? docFromResume(current) : SAMPLE_DOC}
                     onApply={requestApplyTemplate}
                     onDelete={(tpl) => {
@@ -1742,8 +1791,9 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 onClick={() => {
                   const target = pendingApply
                   setPendingApply(null)
-                  void saveDesign().then(() => {
-                    if (target) void applyTemplate(target)
+                  void saveDesign().then((savedOk) => {
+                    // 保存失败时中止套用：applyTemplate 成功会清空草稿，失败的保存不该被连带丢弃
+                    if (savedOk && target) void applyTemplate(target)
                   })
                 }}
               >
@@ -1759,6 +1809,38 @@ export default function ResumePage({ activeResume, onActiveChange }: ResumePageP
                 }}
               >
                 丢弃并套用
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDiscardEditor && (
+        <div
+          className="absolute inset-0 z-50 flex items-center justify-center bg-black/25 p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="放弃未保存的修改"
+        >
+          <div className="ui-popover w-full max-w-[380px] rounded-2xl p-4">
+            <h3 className="text-[14px] font-semibold text-body">放弃未保存的修改？</h3>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
+              当前编辑还没有保存。放弃后本次改动无法恢复；也可以先保存再关闭。
+            </p>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <Button variant="subtle" onClick={() => setConfirmDiscardEditor(false)}>
+                继续编辑
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setConfirmDiscardEditor(false)
+                  setEditor(null)
+                  setEditorDirty(false)
+                  setExportedPath('')
+                }}
+              >
+                放弃修改并关闭
               </Button>
             </div>
           </div>

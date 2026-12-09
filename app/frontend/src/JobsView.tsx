@@ -163,7 +163,8 @@ export default function JobsView({
       }
       const stage = job.stage || ''
       if (stageFilter === 'active') {
-        if (!stage || stage === 'ignored') return false
+        // 「进行中」不含已拒绝/不合适（它们有各自的分类）
+        if (!stage || stage === 'ignored' || stage === 'rejected') return false
       } else if (stageFilter !== 'all') {
         if (stage !== stageFilter) return false
       }
@@ -346,6 +347,7 @@ export default function JobsView({
         <input
           value={jobQuery}
           onChange={(event) => setJobQuery(event.target.value)}
+          aria-label="搜索岗位、公司或薪资"
           placeholder="搜索岗位、公司或薪资…"
           className="h-8 w-full rounded-xl border border-transparent bg-chrome-subtle pl-8 pr-7 text-[13px] text-body transition-all placeholder:text-muted/75 hover:bg-chrome-hover focus:border-accent/40 focus:bg-canvas focus:ring-2 focus:ring-accent/20 focus:outline-none"
         />
@@ -501,6 +503,9 @@ export default function JobsView({
           <div className="flex items-center gap-2">
             <h1 className="text-[14px] font-semibold text-body">岗位</h1>
             {jobs.length > 0 && <Badge tone="neutral">{jobs.length}</Badge>}
+            {jobs.length >= 200 && (
+              <span className="px-1 text-[11px] text-muted">仅显示最近 200 条，置顶/流程中岗位不受此限</span>
+            )}
           </div>
 
           {viewToggle}

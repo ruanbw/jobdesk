@@ -81,6 +81,7 @@ export default function GreetSettings() {
   const [settings, setSettings] = useState<AppSettings | null>(null)
   const [prefs, setPrefs] = useState<GreetPrefs>(DEFAULT_PREFS)
   const [busy, setBusy] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
 
   useEffect(() => {
@@ -88,14 +89,17 @@ export default function GreetSettings() {
       .then((value) => {
         setSettings(value)
         setPrefs(normalizePrefs(value.greetPrefs))
+        setLoaded(true)
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err ?? '')
         setStatus({ text: `读取打招呼语偏好失败：${msg || '无法连接本地服务'}`, error: true })
+        setLoaded(true)
       })
   }, [])
 
   const persist = async (nextPrefs: GreetPrefs, okText: string) => {
+    if (!loaded) return
     setBusy(true)
     setStatus(null)
     try {
@@ -235,11 +239,11 @@ export default function GreetSettings() {
             onChange={(event) => setPrefs((prev) => ({ ...prev, customPrompt: event.target.value }))}
           />
           <div className="flex items-center justify-end gap-2">
-            <Button onClick={resetDefaults} disabled={busy}>
+            <Button onClick={resetDefaults} disabled={busy || !loaded}>
               <IconRefresh size={14} />
               恢复默认
             </Button>
-            <Button variant="primary" onClick={save} disabled={busy}>
+            <Button variant="primary" onClick={save} disabled={busy || !loaded}>
               {busy ? '保存中…' : '保存偏好'}
             </Button>
           </div>

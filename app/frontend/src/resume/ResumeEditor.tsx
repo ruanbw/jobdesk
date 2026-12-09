@@ -292,9 +292,14 @@ function SortableField({
         aria-label="字段内容"
         onChange={(event) => onChange({ value: event.target.value })}
       />
-      <MiniButton label="删除这一行" danger onClick={onDelete}>
+      <ConfirmButton
+        onConfirm={onDelete}
+        title="删除这一行"
+        ariaLabel="删除这一行"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-danger transition-colors hover:bg-danger-soft"
+      >
         <IconTrash size={14} />
-      </MiniButton>
+      </ConfirmButton>
     </div>
   )
 }
@@ -406,9 +411,14 @@ function SortableEntry({
           <MiniButton label="下移条目" disabled={index === total - 1} onClick={() => onMove(1)}>
             <IconChevronDown size={14} />
           </MiniButton>
-          <MiniButton label="删除条目" danger onClick={onDelete}>
+          <ConfirmButton
+            onConfirm={onDelete}
+            title="删除条目"
+            ariaLabel="删除条目"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-danger transition-colors hover:bg-danger-soft"
+          >
             <IconTrash size={14} />
-          </MiniButton>
+          </ConfirmButton>
         </div>
       </div>
       <TextArea
@@ -530,6 +540,11 @@ function TagsBody({ section, onChange }: SectionBodyProps) {
         aria-label="技能标签输入"
         onChange={(event) => handleChange(event.target.value)}
         onKeyDown={handleKeyDown}
+        onBlur={() => {
+          // 失焦/折叠分区时把未回车的草稿一并提交，避免组件卸载后静默丢失
+          if (draft.trim()) commit([draft])
+          setDraft('')
+        }}
       />
     </div>
   )

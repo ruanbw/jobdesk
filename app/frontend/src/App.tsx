@@ -163,7 +163,8 @@ export default function App() {
             />
           </div>
 
-          {tab === 'jobs' && (
+          {/* 岗位页常驻挂载：搜索词、筛选与已生成的打招呼语都在组件内，切 Tab 卸载会清空 */}
+          <div className={cn('min-h-0 flex-1', tab === 'jobs' ? 'flex' : 'hidden')}>
             <JobsView
               jobs={jobs}
               selectedId={selectedJobId}
@@ -174,7 +175,7 @@ export default function App() {
               onJobUpdated={handleJobUpdated}
               onRefreshJobs={refreshJobs}
             />
-          )}
+          </div>
 
           {/* 简历页常驻挂载：编辑器草稿与「未保存」标记都在组件内部，
               切 Tab 卸载会直接丢掉未保存的编辑（页内已有拦截，Tab 切换没有） */}
@@ -182,12 +183,13 @@ export default function App() {
             <ResumePage activeResume={resume} onActiveChange={setResume} />
           </div>
 
-          {tab === 'settings' && (
+          {/* 设置页常驻挂载：各子页未保存草稿在页内另有 visited 保活 */}
+          <div className={cn('min-h-0 flex-1', tab === 'settings' ? 'flex' : 'hidden')}>
             <Settings
               section={settingsSection}
               onSectionChange={setSettingsSection}
             />
-          )}
+          </div>
         </main>
       </div>
     </NavRailContext.Provider>

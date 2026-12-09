@@ -55,7 +55,7 @@ function normalizeRules(rules?: BindingFilterRules | null): NormalizedFilterRule
     enabled: Boolean(rules.enabled),
     excludeCompanies: cleanList(rules.excludeCompanies),
     excludeKeywords: cleanList(rules.excludeKeywords),
-    minSalaryK: Math.max(0, Math.floor(Number(rules.minSalaryK) || 0)),
+    minSalaryK: Math.min(999, Math.max(0, Math.floor(Number(rules.minSalaryK) || 0))),
     hideInactiveHR: Boolean(rules.hideInactiveHR),
     dimViewed: Boolean(rules.dimViewed),
     autoHideFlagged: Boolean(rules.autoHideFlagged),
@@ -169,6 +169,7 @@ export default function FilterSettings() {
   const [keywordDraft, setKeywordDraft] = useState('')
   const [companyDraft, setCompanyDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const [status, setStatus] = useState<{ text: string; kind: 'ok' | 'error' | 'muted' } | null>(null)
 
   useEffect(() => {
@@ -176,10 +177,12 @@ export default function FilterSettings() {
       .then((value) => {
         setSettings(value)
         setRules(normalizeRules(value.filterRules))
+        setLoaded(true)
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err ?? '')
         setStatus({ text: `读取排雷规则失败：${msg || '无法连接本地服务'}`, kind: 'error' })
+        setLoaded(true)
       })
 
     const off = Events.On(EVENTS.settingsFilterRules, (payload: any) => {
@@ -196,6 +199,8 @@ export default function FilterSettings() {
 
   const persist = useCallback(
     async (nextRules: NormalizedFilterRules, okText = '排雷规则已保存，列表页点击「刷新规则」或重新切换页面即可生效。') => {
+      // 数据到达前禁用保存：否则默认值会把服务器上已有的自定义规则覆盖掉
+      if (!loaded) return
       const normalized = normalizeRules(nextRules)
       setRules(normalized)
       setSaving(true)
@@ -212,7 +217,7 @@ export default function FilterSettings() {
         setSaving(false)
       }
     },
-    [settings],
+    [loaded, settings],
   )
 
   const onSaveClick = async () => {
@@ -310,7 +315,7 @@ export default function FilterSettings() {
                 disabled={!rules.enabled}
                 value={rules.minSalaryK}
                 onChange={(event) => {
-                  const val = Math.max(0, Math.floor(Number(event.target.value) || 0))
+                  const val = Math.min(999, Math.max(0, Math.floor(Number(event.target.value) || 0)))
                   setRules((prev) => ({ ...prev, minSalaryK: val }))
                 }}
                 className="w-24 text-right tabular-nums"
@@ -344,10 +349,10 @@ export default function FilterSettings() {
       </SettingGroup>
 
       <div className="flex items-center gap-2.5">
-        <Button variant="primary" disabled={saving} onClick={() => void onSaveClick()}>
+        <Button variant="primary" disabled={saving || !loaded} onClick={() => void onSaveClick()}>
           {saving ? '保存中…' : '保存排雷规则'}
         </Button>
-        <Button disabled={saving} onClick={() => void onResetClick()}>
+        <Button disabled={saving || !loaded} onClick={() => void onResetClick()}>
           恢复默认
         </Button>
       </div>

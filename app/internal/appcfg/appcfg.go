@@ -59,8 +59,10 @@ func Resolve() (Paths, error) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return Paths{}, err
 		}
-		// 已存在的旧目录(rwxr-xr-x)也要收紧：里面有明文 API key 与简历快照
-		_ = os.Chmod(dir, 0o700)
+		// 已存在的旧目录(rwxr-xr-x)也要收紧：里面有明文 API key 与简历快照；收紧失败向上抛，别带着宽权限继续跑
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return Paths{}, err
+		}
 	}
 
 	// 只在文件不存在时把默认设置落盘，方便用户直接编辑。
@@ -115,10 +117,22 @@ func (p *ProviderStore) saveLocked(list []store.Provider) error {
 	if err != nil {
 		return err
 	}
+	// providers.json 与 models.json 非原子双写：先留旧 providers 内容，models 写失败时回滚文件，
+	// 保住「文件对」；不回滚的话 providers 已换新而 models 还是旧端点/已删供应商的明文密钥残留
+	prevProviders, prevErr := os.ReadFile(p.paths.Providers)
+	hadPrevProviders := prevErr == nil
 	if err := writeFileAtomic(p.paths.Providers, append(encoded, '\n'), 0o600); err != nil {
 		return err
 	}
-	return p.writeModelsLocked(list)
+	if err := p.writeModelsLocked(list); err != nil {
+		if hadPrevProviders {
+			_ = writeFileAtomic(p.paths.Providers, prevProviders, 0o600)
+		} else {
+			_ = os.Remove(p.paths.Providers)
+		}
+		return err
+	}
+	return nil
 }
 
 func (p *ProviderStore) UpsertProvider(provider store.Provider) (store.Provider, error) {
@@ -207,6 +221,10 @@ func (p *ProviderStore) DefaultModel() (store.Provider, bool) {
 func (p *ProviderStore) WriteModels(list []store.Provider) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// 调用方手里的列表是锁外快照，可能已被并发保存刷新：锁内以文件最新列表为准（文件不存在/不可读才用传入列表）
+	if fresh, err := p.listProvidersLocked(); err == nil && len(fresh) > 0 {
+		list = fresh
+	}
 	return p.writeModelsLocked(list)
 }
 
@@ -427,27 +445,36 @@ func normalizeSettings(settings Settings) Settings {
 func (p *ProviderStore) LoadSettings() Settings {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.loadSettingsLocked()
+	settings, err := p.loadSettingsLocked()
+	if err != nil {
+		log.Printf("读取 settings.json 失败（读路径返回兜底默认设置）: %v", err)
+	}
+	return settings
 }
 
-// loadSettingsLocked 调用方必须已持有 p.mu。
-func (p *ProviderStore) loadSettingsLocked() Settings {
+// loadSettingsLocked 调用方必须已持有 p.mu。文件不存在回默认（无错）；
+// 其他读取错误与解析失败返回错误——UpdateSettings 据此中止保存，不以默认设置覆盖用户原文件
+// （此前读失败等同不存在，后续 POST /api/settings 直接拿默认覆盖，chatPrompt 等字段全丢）。
+// 解析失败仍返回默认设置供只读场景兜底，同时留一份 .bak 供手工恢复。
+func (p *ProviderStore) loadSettingsLocked() (Settings, error) {
 	raw, err := os.ReadFile(p.paths.Settings)
 	if err != nil {
-		return defaultSettings()
+		if os.IsNotExist(err) {
+			return defaultSettings(), nil
+		}
+		return defaultSettings(), err
 	}
 	settings := defaultSettings()
 	if err := json.Unmarshal(raw, &settings); err != nil {
-		// 解析失败不能静默吞掉：留一份 .bak，用户还能手工救回自己写的配置
 		backup := p.paths.Settings + ".bak"
 		if backupErr := atomicfile.WriteFile(backup, raw, 0o600); backupErr != nil {
 			log.Printf("settings.json 解析失败且备份失败: %v（解析错误: %v）", backupErr, err)
 		} else {
 			log.Printf("settings.json 解析失败，已备份到 %s（解析错误: %v）", backup, err)
 		}
-		return defaultSettings()
+		return defaultSettings(), err
 	}
-	return normalizeSettings(settings)
+	return normalizeSettings(settings), nil
 }
 
 func (p *ProviderStore) SaveSettings(settings Settings) error {
@@ -471,19 +498,37 @@ func (p *ProviderStore) saveSettingsLocked(settings Settings) error {
 func (p *ProviderStore) UpdateSettings(mutator func(*Settings)) (Settings, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	settings := p.loadSettingsLocked()
+	settings, err := p.loadSettingsLocked()
+	if err != nil {
+		// 读失败/解析失败时中止：不以默认设置继续保存覆盖原文件
+		return Settings{}, err
+	}
 	mutator(&settings)
 	if err := p.saveSettingsLocked(settings); err != nil {
 		return Settings{}, err
 	}
-	return p.loadSettingsLocked(), nil
+	saved, _ := p.loadSettingsLocked()
+	return saved, nil
 }
 
 func (p *ProviderStore) MigrateFromDB(st *store.Store) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// providers.json 已存在不等于迁移完成：上次可能在写文件后、清 DB/写 models 前崩溃。
+	// DB 里还有旧记录就以文件为准补完（重写 models + 清 DB），幂等可重试。
 	if _, err := os.Stat(p.paths.Providers); err == nil {
+		if dbList, dbErr := st.ListProviders(); dbErr == nil && len(dbList) > 0 {
+			if fileList, fileErr := p.listProvidersLocked(); fileErr == nil {
+				if writeErr := p.writeModelsLocked(fileList); writeErr != nil {
+					log.Printf("迁移补完：重写 models.json 失败，保留 DB 记录以便重试: %v", writeErr)
+					return
+				}
+				if clearErr := st.ClearLegacyProviders(); clearErr != nil {
+					log.Printf("迁移补完：清理 DB 旧 providers 明文密钥失败: %v", clearErr)
+				}
+			}
+		}
 		return
 	}
 	list, err := st.ListProviders()

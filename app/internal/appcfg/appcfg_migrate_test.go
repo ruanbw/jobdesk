@@ -151,6 +151,97 @@ func TestMigrateFromDBCopiesProvidersOnce(t *testing.T) {
 	}
 }
 
+// 迁移中途崩溃（文件已写、DB 未清、models 未写）的半成品状态要能补完：
+// 再次 MigrateFromDB 应以文件为准重写 models 并清掉 DB 明文记录，而不是因文件存在直接跳过。
+func TestMigrateFromDBCompletesHalfDoneMigration(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	// 模拟半成品：DB 里还有旧记录，文件已是新列表，models.json 缺失
+	if _, err := st.UpsertProvider(store.Provider{
+		ID: "old", Name: "旧", Kind: "openai", BaseURL: "https://old.example.test",
+		APIKey: "sk-leaked", DefaultModel: "m-old",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths := testPaths(t)
+	ps := NewProviderStore(paths)
+	if _, err := ps.UpsertProvider(store.Provider{
+		ID: "new", Name: "新", Kind: "openai", BaseURL: "https://new.example.test",
+		APIKey: "sk-new", DefaultModel: "m-new",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(paths.ModelsJSON); err != nil {
+		t.Fatal(err)
+	}
+
+	ps.MigrateFromDB(st)
+
+	dbList, err := st.ListProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dbList) != 0 {
+		t.Fatalf("补完迁移应清掉 DB 旧记录，实际剩 %+v", dbList)
+	}
+	if _, err := os.Stat(paths.ModelsJSON); err != nil {
+		t.Fatalf("补完迁移应重写 models.json: %v", err)
+	}
+}
+
+// settings.json 不可读（非不存在错误，如路径是目录）时 UpdateSettings 必须中止，
+// 不能拿默认设置继续保存把原文件覆盖掉。
+func TestUpdateSettingsAbortsWhenSettingsUnreadable(t *testing.T) {
+	paths := testPaths(t)
+	if err := os.MkdirAll(paths.Settings, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ps := NewProviderStore(paths)
+	if _, err := ps.UpdateSettings(func(s *Settings) { s.Theme = "dark" }); err == nil {
+		t.Fatal("settings 不可读时 UpdateSettings 应返回错误而不是覆盖")
+	}
+}
+
+// saveLocked 双写失败回滚：models.json 写失败（目标是目录）时 providers.json 应回到旧内容。
+func TestSaveLockedRollsBackProvidersWhenModelsWriteFails(t *testing.T) {
+	paths := testPaths(t)
+	ps := NewProviderStore(paths)
+	if _, err := ps.UpsertProvider(store.Provider{
+		ID: "p1", Name: "一", Kind: "openai", BaseURL: "https://a.example.test",
+		APIKey: "sk-1", DefaultModel: "m1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(paths.Providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 让 models.json 写失败：其路径改成目录
+	if err := os.Remove(paths.ModelsJSON); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.ModelsJSON, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.UpsertProvider(store.Provider{
+		ID: "p2", Name: "二", Kind: "openai", BaseURL: "https://b.example.test",
+		APIKey: "sk-2", DefaultModel: "m2",
+	}); err == nil {
+		t.Fatal("models 写失败时 UpsertProvider 应报错")
+	}
+	after, err := os.ReadFile(paths.Providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("models 写失败应回滚 providers.json\nbefore: %s\nafter: %s", before, after)
+	}
+}
+
 func TestMigrateFromDBSkipsEmptyDatabase(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

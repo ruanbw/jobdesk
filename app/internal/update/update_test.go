@@ -17,6 +17,16 @@ import (
 	"testing"
 )
 
+// testPubKeyB64 生成一对测试密钥并返回公钥的 base64（New 现在拒绝空公钥）。
+func testPubKeyB64(t *testing.T) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(pub)
+}
+
 func TestBuildManifestSignsDigest(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -123,7 +133,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	service, err := New("0.1.0", server.URL, "", func(string, any) {}, nil)
+	service, err := New("0.1.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -138,7 +148,7 @@ func TestCheckAgainstManifest(t *testing.T) {
 		t.Errorf("notes = %q", info.Notes)
 	}
 
-	upToDate, err := New("0.2.0", server.URL, "", func(string, any) {}, nil)
+	upToDate, err := New("0.2.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

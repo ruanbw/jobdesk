@@ -17,8 +17,12 @@ import (
 	"time"
 
 	"encoding/hex"
+	"net/url"
+	"regexp"
+
 	"github.com/wailsapp/wails/v3/pkg/updater"
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/endpoint"
+	"golang.org/x/mod/semver"
 	"net/http"
 	"runtime"
 )
@@ -113,13 +117,16 @@ func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, 
 		CurrentVersion: strings.TrimPrefix(currentVersion, "v"),
 		Providers:      []updater.Provider{provider},
 	}
-	if publicKeyBase64 != "" {
-		raw, err := base64.StdEncoding.DecodeString(publicKeyBase64)
-		if err != nil {
-			return nil, err
-		}
-		config.PublicKey = raw
+	// 没有公钥的更新通道一律拒绝初始化：Wails 在无公钥时只验 digest 甚至不验，
+	// 静默降级等于「无签名也能装」。调用方应把这个错误当「更新不可用」处理。
+	rawKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(publicKeyBase64))
+	if err != nil {
+		return nil, fmt.Errorf("更新公钥格式不对: %w", err)
 	}
+	if len(rawKey) != ed25519.PublicKeySize {
+		return nil, errors.New("没有配置更新公钥，拒绝初始化更新服务")
+	}
+	config.PublicKey = rawKey
 	if err := service.up.Init(config); err != nil {
 		return nil, err
 	}
@@ -263,6 +270,9 @@ func BuildManifest(opts ManifestOptions, artifacts []Artifact, key ed25519.Priva
 	if len(artifacts) == 0 {
 		return nil, fmt.Errorf("没有产物")
 	}
+	if v := strings.TrimSpace(opts.Version); v == "" || !semver.IsValid("v"+strings.TrimPrefix(v, "v")) {
+		return nil, fmt.Errorf("版本号 %q 不是合法 semver", opts.Version)
+	}
 
 	built, err := buildArtifacts(opts, artifacts, key)
 	if err != nil {
@@ -387,8 +397,18 @@ func EnsureRuntime(ctx context.Context, manifestURL string, publicKey ed25519.Pu
 		return "", nil
 	}
 	want := doc.Runtime.Version
-	if RuntimeVersionIn(dir) == want {
+	installed := RuntimeVersionIn(dir)
+	if installed == want {
 		return want, nil
+	}
+	// 防旧清单重放降级：签名对象只有 digest，往期合法清单永远验签通过。
+	// 本机记下见过的最高运行时版本，低于它的一律拒绝。
+	floor := runtimeVersionFloor(dir)
+	if floor == "" {
+		floor = installed
+	}
+	if compareRuntimeVersions(want, floor) < 0 {
+		return "", fmt.Errorf("拒绝回滚运行时：清单版本 %s 低于本机已见最高版本 %s", want, floor)
 	}
 
 	artifact, ok := pickArtifact(doc.Runtime.Artifacts, runtime.GOOS, runtime.GOARCH)
@@ -399,7 +419,69 @@ func EnsureRuntime(ctx context.Context, manifestURL string, publicKey ed25519.Pu
 	if err := installRuntime(ctx, artifact, want, dir, publicKey); err != nil {
 		return "", err
 	}
+	rememberRuntimeVersion(dir, want)
 	return want, nil
+}
+
+// runtimeVersionFloorFile 记本机见过的最高运行时版本（放在运行时目录的父级，
+// 整目录替换时不会被新 staging 抹掉）。
+const runtimeVersionFloorFile = ".jobdesk-runtime-max-version"
+
+func runtimeVersionFloor(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(dir), runtimeVersionFloorFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func rememberRuntimeVersion(dir, version string) {
+	if compareRuntimeVersions(version, runtimeVersionFloor(dir)) < 0 {
+		return
+	}
+	path := filepath.Join(filepath.Dir(dir), runtimeVersionFloorFile)
+	_ = os.WriteFile(path, []byte(version+"\n"), 0o600)
+}
+
+var runtimeVersionNumRe = regexp.MustCompile(`\d+`)
+
+// compareRuntimeVersions 按版本号里的数字序比较；任一侧无数字时按相等处理
+// （相等字符串已由调用方先行处理；格式变更时不误拦新版本）。
+func compareRuntimeVersions(a, b string) int {
+	na := runtimeVersionNumbers(a)
+	nb := runtimeVersionNumbers(b)
+	if len(na) == 0 || len(nb) == 0 {
+		return 0
+	}
+	for i := 0; i < len(na) || i < len(nb); i++ {
+		var x, y int
+		if i < len(na) {
+			x = na[i]
+		}
+		if i < len(nb) {
+			y = nb[i]
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func runtimeVersionNumbers(v string) []int {
+	fields := runtimeVersionNumRe.FindAllString(v, -1)
+	out := make([]int, 0, len(fields))
+	for _, f := range fields {
+		n := 0
+		for _, r := range f {
+			n = n*10 + int(r-'0')
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // hasRuntimeBin 报告 dir 里有没有 bun 可执行文件（名字按平台不同）。
@@ -419,6 +501,9 @@ type manifestDoc struct {
 }
 
 func fetchManifest(ctx context.Context, url string) (*manifestDoc, error) {
+	if err := checkDownloadURL(url); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -474,7 +559,7 @@ func installRuntime(ctx context.Context, a manifestArtifact, version, dir string
 	blobPath := blob.Name()
 	defer os.Remove(blobPath)
 
-	sum, err := downloadTo(ctx, a.URL, blob)
+	sum, err := downloadTo(ctx, a.URL, blob, a.Size)
 	closeErr := blob.Close()
 	if err != nil {
 		return err
@@ -505,9 +590,17 @@ func installRuntime(ctx context.Context, a manifestArtifact, version, dir string
 	return swapDir(staging, dir)
 }
 
+// maxRuntimeDownloadBytes 运行时包下载的绝对上限（expectedSize 未知时用）。
+const maxRuntimeDownloadBytes = 1 << 30
+
 // downloadTo 把 url 的内容写进 f，返回 sha256。
-func downloadTo(ctx context.Context, url string, f *os.File) ([sha256.Size]byte, error) {
+// expectedSize>0 时用它做流式限长并核对字节数；验签在下载之后才做，
+// 没有上限时托管方可用无穷流在验签前打满磁盘。
+func downloadTo(ctx context.Context, url string, f *os.File, expectedSize int64) ([sha256.Size]byte, error) {
 	var zero [sha256.Size]byte
+	if err := checkDownloadURL(url); err != nil {
+		return zero, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -522,13 +615,47 @@ func downloadTo(ctx context.Context, url string, f *os.File) ([sha256.Size]byte,
 	if res.StatusCode != http.StatusOK {
 		return zero, fmt.Errorf("下载运行时: %s", res.Status)
 	}
+	var limit int64 = maxRuntimeDownloadBytes
+	if expectedSize > 0 {
+		limit = expectedSize
+	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), res.Body); err != nil {
+	written, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, limit+1))
+	if err != nil {
 		return zero, fmt.Errorf("下载运行时: %w", err)
+	}
+	if written > limit {
+		return zero, errors.New("下载内容超过大小上限")
+	}
+	if expectedSize > 0 && written != expectedSize {
+		return zero, fmt.Errorf("下载内容大小 %d 与清单声明的 %d 不符", written, expectedSize)
 	}
 	var sum [sha256.Size]byte
 	copy(sum[:], h.Sum(nil))
 	return sum, nil
+}
+
+// checkDownloadURL 远端地址强制 https；仅回环地址允许 http（本地测试与自建源）。
+func checkDownloadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("下载地址非法: %w", err)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if u.Scheme == "http" && isLoopbackURLHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("拒绝非 https 下载地址: %s", u.Scheme)
+}
+
+func isLoopbackURLHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	return host == "127.0.0.1" || host == "::1"
 }
 
 // verifyArtifact 检查摘要与签名（签名对象就是 digest，与应用包同一约定）。
@@ -565,6 +692,10 @@ func unzipRuntime(archivePath, dst string) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
+	if len(zr.File) > maxRuntimeZipEntries {
+		return fmt.Errorf("运行时包条目数超过上限")
+	}
+	var totalUnpacked int64
 	for _, f := range zr.File {
 		name := filepath.ToSlash(f.Name)
 		if !strings.HasPrefix(name, "runtime/") {
@@ -590,17 +721,27 @@ func unzipRuntime(archivePath, dst string) error {
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := writeZipEntry(f, target); err != nil {
+		written, err := writeZipEntry(f, target)
+		if err != nil {
 			return err
+		}
+		totalUnpacked += written
+		if totalUnpacked > maxRuntimeUnpackedBytes {
+			return fmt.Errorf("运行时包解压后超过上限")
 		}
 	}
 	return nil
 }
 
-func writeZipEntry(f *zip.File, target string) error {
+const (
+	maxRuntimeZipEntries    = 20000
+	maxRuntimeUnpackedBytes = 2 << 30
+)
+
+func writeZipEntry(f *zip.File, target string) (int64, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rc.Close()
 	mode := f.Mode().Perm()
@@ -609,13 +750,28 @@ func writeZipEntry(f *zip.File, target string) error {
 	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := io.Copy(out, io.LimitReader(rc, 1<<30)); err != nil {
+	expected := int64(f.UncompressedSize64)
+	var limit int64 = maxRuntimeUnpackedBytes
+	if expected > 0 && expected < limit {
+		limit = expected
+	}
+	written, err := io.Copy(out, io.LimitReader(rc, limit+1))
+	if err != nil {
 		out.Close()
-		return err
+		return 0, err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return 0, err
+	}
+	if written > limit {
+		return written, fmt.Errorf("zip 条目 %s 超过大小上限", f.Name)
+	}
+	if expected > 0 && written != expected {
+		return written, fmt.Errorf("zip 条目 %s 解压不完整（%d/%d）", f.Name, written, expected)
+	}
+	return written, nil
 }
 
 // swapDir 用 staging 换掉 dir：先把旧的挪开（Windows 上目录不能直接覆盖），

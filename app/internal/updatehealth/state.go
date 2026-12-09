@@ -173,6 +173,11 @@ func MarkHealthySoon(current string) {
 
 // KeepPrevious 把 target（exe 或 .app 包）复制到 <配置目录>/previous/，
 // 并把它写进状态的 Previous 字段。更新之前调用，此时磁盘上还是旧版本。
+//
+// 原子性：先拷到临时目录并校验完整，成功后才整体换入 previous/ 并更新状态；
+// 任一步失败都不动旧副本、也不把半成品写进状态（旧实现先 RemoveAll 销毁旧
+// 备份再拷贝，拷贝途中失败会留下半截文件恰好落在原路径上，下次回滚判据只看
+// 「存在」就会把半成品拷回去启动）。
 func KeepPrevious(current, target string) (string, error) {
 	if target == "" {
 		return "", errors.New("不知道要备份哪个文件")
@@ -185,29 +190,66 @@ func KeepPrevious(current, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.RemoveAll(pdir); err != nil {
+	parent := filepath.Dir(pdir)
+	tmpDir := filepath.Join(parent, fmt.Sprintf("previous.tmp-%d", os.Getpid()))
+	if err := os.RemoveAll(tmpDir); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(pdir, 0o755); err != nil {
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		return "", err
 	}
-	dst := filepath.Join(pdir, filepath.Base(target))
+	cleanupTmp := func() { _ = os.RemoveAll(tmpDir) }
+	dstTmp := filepath.Join(tmpDir, filepath.Base(target))
 	if info.IsDir() {
-		err = copyTree(target, dst)
+		err = copyTree(target, dstTmp)
 	} else {
-		err = copyFile(target, dst)
+		err = copyFile(target, dstTmp)
 	}
 	if err != nil {
+		cleanupTmp()
 		return "", fmt.Errorf("保留上一版失败: %w", err)
 	}
+	// 校验完整性：目标存在且（文件时）大小与源一致
+	st, err := os.Stat(dstTmp)
+	if err != nil {
+		cleanupTmp()
+		return "", fmt.Errorf("保留上一版失败（副本校验）: %w", err)
+	}
+	if !info.IsDir() && st.Size() != info.Size() {
+		cleanupTmp()
+		return "", fmt.Errorf("保留上一版失败（副本大小 %d != 源 %d）", st.Size(), info.Size())
+	}
+
+	// 整体换入：旧目录先挪开，新的就位后删旧；任一步失败尽量恢复旧目录
+	oldDir := filepath.Join(parent, fmt.Sprintf("previous.old-%d", os.Getpid()))
+	_ = os.RemoveAll(oldDir)
+	hadOld := false
+	if exists(pdir) {
+		if err := os.Rename(pdir, oldDir); err != nil {
+			cleanupTmp()
+			return "", fmt.Errorf("保留上一版失败（腾出旧副本目录）: %w", err)
+		}
+		hadOld = true
+	}
+	if err := os.Rename(tmpDir, pdir); err != nil {
+		if hadOld {
+			_ = os.Rename(oldDir, pdir)
+		}
+		cleanupTmp()
+		return "", fmt.Errorf("保留上一版失败（换入新副本）: %w", err)
+	}
+	if hadOld {
+		_ = os.RemoveAll(oldDir)
+	}
+	dst := filepath.Join(pdir, filepath.Base(target))
 
 	mu.Lock()
-	st := readLocked()
-	if st.Version == "" {
-		st.Version = current
+	stt := readLocked()
+	if stt.Version == "" {
+		stt.Version = current
 	}
-	st.Previous = dst
-	writeLocked(st)
+	stt.Previous = dst
+	writeLocked(stt)
 	mu.Unlock()
 	return dst, nil
 }

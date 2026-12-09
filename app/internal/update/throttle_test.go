@@ -140,7 +140,7 @@ func TestCheckReportsBlocked(t *testing.T) {
 	}))
 	defer server.Close()
 
-	service, err := New("0.1.0", server.URL, "", func(string, any) {}, nil)
+	service, err := New("0.1.0", server.URL, testPubKeyB64(t), func(string, any) {}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

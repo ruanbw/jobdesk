@@ -4,23 +4,44 @@ package updatehealth
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 )
 
-// spawnRestore 起一个 PowerShell：等本进程退出 → 把当前 exe 挪开 → 副本换回 → 启动。
+// spawnRestore 起一个 PowerShell：等本进程退出 → 把上一版副本换回目标 → 启动它。
 //
-// Windows 不能删除正在运行的 exe，但可以改名；所以顺序是"挪开 → 拷回 → 启动"。
+// Windows 不能删除正在运行的 exe，但可以改名；所以顺序是"挪开 → 换回 → 启动"。
+// 每一步都检查结果并写日志：拷贝先落临时名并校验存在，换位失败就把旧的挪回来，
+// 不再静默继续到「启动回坏版本」的死循环。
 func spawnRestore(pid int, previous, target string) error {
+	configDir := filepath.Dir(filepath.Dir(previous))
+	logPath := filepath.Join(configDir, "restore.log")
+	_ = os.MkdirAll(configDir, 0o700)
+	psLog := psQuote(logPath)
 	ps := fmt.Sprintf(
-		`Wait-Process -Id %d -Timeout 90 -ErrorAction SilentlyContinue; `+
+		`$ErrorActionPreference = 'Stop'; `+
+			`function Log($m) { Add-Content -LiteralPath %s -Value ("[restore] " + $m) }; `+
+			`try { `+
+			`Log ("start pid=%d"); `+
+			`$deadline = (Get-Date).AddSeconds(90); `+
+			`while ((Get-Process -Id %d -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 200 }; `+
 			`Start-Sleep -Milliseconds 500; `+
 			`$t = %s; $p = %s; `+
-			`if (Test-Path -LiteralPath $t) { Move-Item -LiteralPath $t -Destination ($t + ".replaced") -Force -ErrorAction SilentlyContinue }; `+
-			`Copy-Item -LiteralPath $p -Destination $t -Force; `+
-			`Start-Process -FilePath $t`,
-		pid, psQuote(target), psQuote(previous),
+			`$tmp = $t + ".restore-tmp-" + $PID; $old = $t + ".restore-old-" + $PID; `+
+			`if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }; `+
+			`Copy-Item -LiteralPath $p -Destination $tmp -Recurse -Force; `+
+			`if (-not (Test-Path -LiteralPath $tmp)) { throw "copy failed" }; `+
+			`$had = $false; `+
+			`if (Test-Path -LiteralPath $t) { Move-Item -LiteralPath $t -Destination $old -Force; $had = $true }; `+
+			`try { Move-Item -LiteralPath $tmp -Destination $t -Force } catch { if ($had) { Move-Item -LiteralPath $old -Destination $t -Force }; throw }; `+
+			`if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }; `+
+			`Log "swapped, launching"; `+
+			`Start-Process -FilePath $t `+
+			`} catch { Log ("FAILED: " + $_.Exception.Message) }`,
+		psLog, pid, pid, psQuote(target), psQuote(previous),
 	)
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
 	// DETACHED_PROCESS：脚本活过本进程，且不弹窗口

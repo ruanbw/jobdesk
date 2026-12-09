@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
-import { Dialogs } from '@wailsio/runtime'
-
-import { ReadAttachment } from '../../bindings/jobdesk/chatapi'
+import { PickAttachments } from '../../bindings/jobdesk/chatapi'
 import type { ModelOption } from '../../bindings/jobdesk/internal/chat/models'
 import type { Job } from '../../bindings/jobdesk/internal/store/models'
 import ModelPicker from '../ModelPicker'
@@ -242,37 +240,31 @@ export default function Composer({
     setAttachments((prev) => prev.filter((item) => item.id !== id))
   }
 
-  // WKWebView 不支持 <input type="file">，桌面端走 Wails 原生选择器 + Go 读文件；
-  // 原生接口不可用（例如浏览器里跑前端）时退回隐藏 input。
-  const addPaths = async (paths: string[]) => {
+  // 桌面端走后端原生选择框（路径不经过前端手，见 Go 侧 PickAttachments）；原生接口不可用
+  //（例如浏览器里跑前端）时退回隐藏 input。隐藏 input 的 File 已由用户选择，内容仍要过类型/大小检查。
+  const addPickedAttachments = (files: { name: string; mimeType: string; data: string }[]) => {
     const accepted: Attachment[] = []
     let rejected = ''
-    for (const path of paths) {
-      try {
-        const file = await ReadAttachment(path)
-        if (!file) continue
-        if (!isSupportedAttachment(file.name || path, file.mimeType ?? '')) {
-          rejected = `${file.name} 暂不支持（仅图片、PDF、Word 与文本），已跳过`
-          continue
-        }
-        const data = file.data ?? ''
-        const size = Math.round((data.length * 3) / 4)
-        if (size > MAX_FILE_BYTES) {
-          rejected = `${file.name} 超过 20 MB，已跳过`
-          continue
-        }
-        const mimeType = file.mimeType ?? ''
-        accepted.push({
-          id: newAttachmentId(),
-          name: file.name,
-          mimeType,
-          data,
-          size,
-          preview: mimeType.startsWith('image/') ? `data:${mimeType};base64,${data}` : undefined,
-        })
-      } catch (err) {
-        rejected = err instanceof Error ? err.message : String(err)
+    for (const file of files) {
+      if (!isSupportedAttachment(file.name || 'attachment', file.mimeType ?? '')) {
+        rejected = `${file.name} 暂不支持（仅图片、PDF、Word 与文本），已跳过`
+        continue
       }
+      const data = file.data ?? ''
+      const size = Math.round((data.length * 3) / 4)
+      if (size > MAX_FILE_BYTES) {
+        rejected = `${file.name} 超过 20 MB，已跳过`
+        continue
+      }
+      const mimeType = file.mimeType ?? ''
+      accepted.push({
+        id: newAttachmentId(),
+        name: file.name || 'attachment',
+        mimeType,
+        data,
+        size,
+        preview: mimeType.startsWith('image/') ? `data:${mimeType};base64,${data}` : undefined,
+      })
     }
     mergeAttachments(accepted)
     if (rejected) setHint(rejected)
@@ -280,20 +272,8 @@ export default function Composer({
 
   const pickFiles = async () => {
     try {
-      const selected = await Dialogs.OpenFile({
-        Title: '选择附件',
-        AllowsMultipleSelection: true,
-        CanChooseFiles: true,
-        AllowsOtherFiletypes: true,
-        Filters: [
-          {
-            DisplayName: '图片、PDF、Word、文本',
-            Pattern: '*.png;*.jpg;*.jpeg;*.webp;*.gif;*.pdf;*.docx;*.md;*.txt;*.csv;*.json',
-          },
-        ],
-      })
-      const paths = Array.isArray(selected) ? selected : selected ? [selected] : []
-      if (paths.length > 0) await addPaths(paths)
+      const files = (await PickAttachments()) ?? []
+      if (files.length > 0) addPickedAttachments(files)
     } catch {
       fileInputRef.current?.click()
     }

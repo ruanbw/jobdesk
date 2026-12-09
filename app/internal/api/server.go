@@ -40,6 +40,8 @@ type Server struct {
 	reply               func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
 	onThemeChange       func(string)
 	onFilterRulesChange func(appcfg.FilterRules)
+	// onShowWindow 由第二实例通过 POST /show（需连接令牌）触发：聚焦已运行实例的主窗口
+	onShowWindow func()
 }
 
 type Option func(*Server)
@@ -71,6 +73,11 @@ func WithAllowNoToken() Option {
 	return func(s *Server) { s.allowNoToken = true }
 }
 
+// WithOnShowWindow 注入「显示主窗口」回调（第二实例唤醒用）。
+func WithOnShowWindow(fn func()) Option {
+	return func(s *Server) { s.onShowWindow = fn }
+}
+
 // WithAgentTools 打开 /api/agent/tool：pi 扩展用 token 回调本机，执行内置工具。
 func WithAgentTools(bridge *agenttools.Bridge) Option {
 	return func(s *Server) { s.agentTools = bridge }
@@ -96,6 +103,12 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 	r.Use(s.guard())
 
 	r.GET("/healthz", s.health)
+	r.POST("/show", func(c *gin.Context) {
+		if s.onShowWindow != nil {
+			s.onShowWindow()
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	})
 
 	apiGroup := r.Group("/api")
 	{

@@ -333,7 +333,17 @@ func (u *UpdateAPI) Check() (update.Info, error) {
 }
 
 func (u *UpdateAPI) Install() error {
-	if u.service == nil {
+	// 用户手动点安装：清掉“这个版本装不上”的记录，再给一次机会。
+	if u.service != nil {
+		u.service.Retry()
+	}
+	return installWithBackup(context.Background(), u.service, u.store, u.cfg, u.version)
+}
+
+// installWithBackup 是所有安装路径的统一收口（手动按钮、自动流程、调试环境变量）：
+// 公钥门禁 + 换包前备份（失败即中止）+ 安装。调试路径此前绕过了备份直接 Install，无快照无副本可退。
+func installWithBackup(ctx context.Context, service *update.Service, st *store.Store, cfg *config.Config, version string) error {
+	if service == nil {
 		return errors.New("更新功能未启用")
 	}
 	// 没有公钥时，带签名的清单会 100% 安装失败（verify.go 要求公钥），
@@ -342,14 +352,10 @@ func (u *UpdateAPI) Install() error {
 	if strings.TrimSpace(updatePublicKey) == "" {
 		return errors.New("未配置更新公钥（UPDATE_PUBKEY），无法校验更新包来源，已停用更新安装")
 	}
-	// 用户手动点安装：清掉“这个版本装不上”的记录，再给一次机会。
-	u.service.Retry()
-	// 换包之前先把数据库快照与旧版本副本准备好（自动流程走的是同一个函数）。
-	// 备份失败（多半是磁盘满）时中止安装：没有快照的更新一旦失败无处可退。
-	if !prepareUpdate(u.store, u.cfg, u.version) {
+	if !prepareUpdate(st, cfg, version) {
 		return errors.New("更新前备份失败，已取消安装（请先释放磁盘空间）")
 	}
-	return u.service.Install(context.Background())
+	return service.Install(ctx)
 }
 
 // Restart 把已经下载好的更新换进去并重启。
@@ -378,6 +384,7 @@ func (u *UpdateAPI) State() string {
 type ChatAPI struct {
 	service *chat.Service
 	tools   *agenttools.Bridge
+	appRef  *atomic.Pointer[application.App]
 }
 
 func (c *ChatAPI) Sessions() ([]chat.Session, error) { return c.service.Sessions() }
@@ -403,9 +410,37 @@ func (c *ChatAPI) SendWithAttachments(id, text string, attachments []chat.Attach
 	return c.service.SendWithAttachments(id, text, attachments, jobs)
 }
 
-// ReadAttachment 读取原生文件选择器选中的文件，供输入框附件使用。
-func (c *ChatAPI) ReadAttachment(path string) (chat.Attachment, error) {
-	return chat.ReadAttachmentFile(path)
+// PickAttachments 由后端弹原生文件选择框并直接读取选中文件返回附件内容：
+// 路径不经过前端手——此前 ReadAttachment(path) 把任意路径文件读权限暴露给前端脚本被污染后的任意调用。
+// 用户在原生选择框里的「同意」与这次读取是同一次调用内完成的，前端碰不到路径。
+func (c *ChatAPI) PickAttachments() ([]chat.Attachment, error) {
+	app := c.appRef.Load()
+	if app == nil {
+		return nil, errors.New("应用尚未就绪，请稍后再试")
+	}
+	dlg := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                    "选择附件",
+		CanChooseFiles:           true,
+		AllowsMultipleSelection:  true,
+		AllowsOtherFileTypes:     true,
+		Filters: []application.FileFilter{{
+			DisplayName: "图片、PDF、Word、文本",
+			Pattern:     "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.pdf;*.docx;*.md;*.txt;*.csv;*.json",
+		}},
+	})
+	paths, err := dlg.PromptForMultipleSelection()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]chat.Attachment, 0, len(paths))
+	for _, path := range paths {
+		attachment, err := chat.ReadAttachmentFile(path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, attachment)
+	}
+	return out, nil
 }
 
 func (c *ChatAPI) Stop(id string) error { return c.service.Stop(id) }
@@ -538,6 +573,26 @@ func (d *DataService) Connection() map[string]string {
 	}
 }
 
+// requestShowExistingInstance 第二实例启动时通知已运行实例显示并聚焦主窗口。
+// 走本机 API 的 POST /show（需要连接令牌，令牌文件同用户可读）；失败就只是退出，不影响首实例。
+func requestShowExistingInstance(cfg *config.Config) {
+	token, err := config.LoadOrCreateAPIToken(cfg.Dir)
+	if err != nil {
+		return
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		"http://127.0.0.1:"+strconv.Itoa(cfg.Port)+"/show", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	if err == nil {
+		resp.Body.Close()
+	}
+}
+
 func main() {
 	// MCP 子进程模式：pi 按 mcp.json 用 `本二进制 --agent-mcp` 拉起我们，
 	// 这里只能跑 stdio JSON-RPC，不能碰数据库/端口/窗口，所以放在最前面。
@@ -560,7 +615,24 @@ func main() {
 		updater.HandleHelperMode() // 完成替换/回滚/重启后会 os.Exit，不返回
 	}
 
-	// 启动健康门禁必须紧跟着：更新后的新版本如果连启动都活不下来（最典型是
+	cfg, err := config.Load(7382)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+	setupLog(cfg.Dir)
+
+	// 先绑端口再做健康计数与开库：端口占用说明已有实例在跑——第二实例若先过 Guard，
+	// 会在首实例还没跑满 healthyAfter 时把失败计数推过阈值、误触发回滚换掉运行中的程序。
+	// 绑不上就直接退出（也是单实例约束），并尽力唤醒首实例窗口，别让用户对着没反应的图标反复点。
+	apiListener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
+	if err != nil {
+		log.Printf("本机 API 端口 %d 无法监听（可能已有一个 JobDesk 在运行）: %v", cfg.Port, err)
+		requestShowExistingInstance(cfg)
+		return
+	}
+	defer apiListener.Close()
+
+	// 启动健康门禁紧跟着端口：更新后的新版本如果连启动都活不下来（最典型是
 	// schema 迁移把自己搞崩），就要在打开数据库之前安排回滚——再晚就会崩在
 	// 同一个地方，连提示都出不去。
 	if updatehealth.Guard(version) {
@@ -569,22 +641,6 @@ func main() {
 	}
 	// 跑过 healthyAfter 才算这台机器能跑这个版本；没跑到就会在下一次启动计数。
 	updatehealth.MarkHealthySoon(version)
-
-	cfg, err := config.Load(7382)
-	if err != nil {
-		log.Fatalf("加载配置失败: %v", err)
-	}
-	setupLog(cfg.Dir)
-
-	// 先绑端口再开库：端口被占说明已有实例在跑（或同端口被别的程序占用）。
-	// 旧行为是 goroutine 里 ListenAndServe 只打日志，窗口照常打开、扩展却无端点；
-	// 第二实例还会与第一实例同时开库互相踩。现在绑不上就直接退出并说清原因，
-	// 这也实现了单实例约束（在打开数据库之前）。
-	apiListener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port)))
-	if err != nil {
-		log.Fatalf("本机 API 端口 %d 无法监听（可能已有一个 JobDesk 在运行）: %v", cfg.Port, err)
-	}
-	defer apiListener.Close()
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
@@ -604,6 +660,7 @@ func main() {
 	log.Printf("配置目录: %s（提供商 %s）", paths.Root, paths.Providers)
 
 	var appRef atomic.Pointer[application.App]
+	var windowRef atomic.Pointer[application.WebviewWindow]
 
 	// 内置工具桥：pi 扩展 → 本机 API → 设计工作区 / 前端事件。
 	// API 服务与聊天服务都要用它，所以放在两者之前创建。
@@ -625,6 +682,12 @@ func main() {
 			api.WithOnThemeChange(func(theme string) {
 				if a := appRef.Load(); a != nil {
 					a.Event.Emit(eventSettingsTheme, theme)
+				}
+			}),
+			api.WithOnShowWindow(func() {
+				if w := windowRef.Load(); w != nil {
+					w.Show()
+					w.Focus()
 				}
 			}),
 			api.WithOnFilterRulesChange(func(rules appcfg.FilterRules) {
@@ -687,7 +750,7 @@ func main() {
 				onProviderChange: func() { _ = chatService.RestartIdle() }, // 配置变更只重启空闲会话，不切断在途生成
 				apiToken:         apiToken,
 			}),
-			application.NewService(&ChatAPI{service: chatService, tools: agentTools}),
+			application.NewService(&ChatAPI{service: chatService, tools: agentTools, appRef: &appRef}),
 			application.NewService(&UpdateAPI{service: updateService, providers: providers, version: version, store: st, cfg: cfg}),
 		},
 		Assets: application.AssetOptions{
@@ -723,7 +786,8 @@ func main() {
 				return
 			}
 			log.Printf("发现新版本 %s，开始安装", info.Latest)
-			if err := updateService.Install(loopCtx); err != nil {
+			// 调试路径也走统一安装收口（公钥门禁 + 换包前备份），不绕过保命备份
+			if err := installWithBackup(loopCtx, updateService, st, cfg, version); err != nil {
 				log.Printf("安装失败: %v", err)
 				return
 			}
@@ -738,6 +802,7 @@ func main() {
 	go keepRuntimeCurrent(loopCtx, manifestURL, filepath.Join(cfg.Dir, "runtime"))
 
 	window := newAppWindow(app, providers)
+	windowRef.Store(window)
 	window.OnWindowEvent(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()
 		window.Hide()

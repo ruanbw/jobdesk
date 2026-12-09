@@ -19,7 +19,7 @@ func TestLoadKeepsExistingDB(t *testing.T) {
 	if err := os.WriteFile(newDB, []byte("current"), 0o644); err != nil {
 		t.Fatalf("准备新数据库失败: %v", err)
 	}
-	cfg, err := Load(0)
+	cfg, err := Load(7382)
 	if err != nil {
 		t.Fatalf("Load 失败: %v", err)
 	}

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -24,9 +26,12 @@ func init() {
 }
 
 type Server struct {
-	store               *store.Store
-	providers           *appcfg.ProviderStore
-	agentTools          *agenttools.Bridge
+	store      *store.Store
+	providers  *appcfg.ProviderStore
+	agentTools *agenttools.Bridge
+	// apiToken 非空时 /api/* 与 /healthz（agent/tool 除外）要求 Bearer 令牌。
+	// 为空时保持旧的 Origin 校验行为（仅测试与未配置场景）。
+	apiToken            string
 	greet               func(context.Context, store.Job) (greet.Result, error)
 	greetWithOpts       func(context.Context, store.Job, greet.Options) (greet.Result, error)
 	reply               func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
@@ -51,6 +56,11 @@ func WithOnFilterRulesChange(fn func(appcfg.FilterRules)) Option {
 
 func WithReply(fn func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)) Option {
 	return func(s *Server) { s.reply = fn }
+}
+
+// WithAPIToken 配置本机 API 连接令牌：扩展必须在 Authorization 头携带它。
+func WithAPIToken(token string) Option {
+	return func(s *Server) { s.apiToken = strings.TrimSpace(token) }
 }
 
 // WithAgentTools 打开 /api/agent/tool：pi 扩展用 token 回调本机，执行内置工具。
@@ -96,21 +106,79 @@ func New(st *store.Store, providers *appcfg.ProviderStore, generate func(context
 		apiGroup.POST("/agent/tool", limitBody(1<<20), s.postAgentTool)
 	}
 
+	r.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	})
+	r.NoMethod(func(c *gin.Context) {
+		c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
+	})
+
 	return r
+}
+
+// bindJSON 统一绑定失败响应：超限回 413，其余 400 不透传内部错误细节。
+func bindJSON(c *gin.Context, target any) bool {
+	if err := c.ShouldBindJSON(target); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "请求体过大"})
+			return false
+		}
+		log.Printf("绑定请求体失败: %v", err)
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json"})
+		return false
+	}
+	return true
+}
+
+// storeErr 统一存储错误响应：岗位不存在回 404，其余只记日志回通用 500 文案。
+func storeErr(c *gin.Context, err error) {
+	if errors.Is(err, store.ErrJobNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "岗位不存在"})
+		return
+	}
+	log.Printf("存储操作失败: %v", err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "服务器内部错误"})
 }
 
 func (s *Server) health(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "service": "jobdesk-app"})
 }
 
+// jobPostInput 是扩展上报岗位的窄 DTO：只收抓取字段。
+// 整体绑定 store.Job 会让上报方能伪造 stage/pinned/匹配评估等服务端托管字段。
+type jobPostInput struct {
+	ID          string   `json:"id"`
+	Source      string   `json:"source"`
+	Title       string   `json:"title"`
+	Salary      string   `json:"salary"`
+	Company     string   `json:"company"`
+	Meta        []string `json:"meta"`
+	Tags        []string `json:"tags"`
+	Description string   `json:"description"`
+	URL         string   `json:"url"`
+}
+
+func (in jobPostInput) toJob() store.Job {
+	return store.Job{
+		ID: in.ID, Source: in.Source, Title: in.Title, Salary: in.Salary,
+		Company: in.Company, Meta: in.Meta, Tags: in.Tags,
+		Description: in.Description, URL: in.URL,
+	}
+}
+
 func (s *Server) postJob(c *gin.Context) {
-	var job store.Job
-	if err := c.ShouldBindJSON(&job); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	var input jobPostInput
+	if !bindJSON(c, &input) {
+		return
+	}
+	job := input.toJob()
+	if strings.TrimSpace(job.ID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少岗位 ID"})
 		return
 	}
 	if err := s.store.UpsertJob(job); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	if err := s.store.Prune(time.Now()); err != nil {
@@ -124,7 +192,7 @@ func (s *Server) listJobs(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	jobs, err := s.store.ListJobs(limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"jobs": jobs})
@@ -135,12 +203,11 @@ func (s *Server) postVisit(c *gin.Context) {
 		JobID     string `json:"jobId" binding:"required"`
 		VisitedAt int64  `json:"visitedAt"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &body) {
 		return
 	}
 	if err := s.store.AddVisit(body.JobID, body.VisitedAt); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -151,12 +218,15 @@ func (s *Server) postJobStage(c *gin.Context) {
 		JobID string `json:"jobId" binding:"required"`
 		Stage string `json:"stage"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &body) {
+		return
+	}
+	if !store.ValidStage(strings.TrimSpace(body.Stage)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的求职阶段"})
 		return
 	}
 	if err := s.store.UpdateJobStage(body.JobID, body.Stage, 0); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "stage": body.Stage})
@@ -167,12 +237,11 @@ func (s *Server) postJobNote(c *gin.Context) {
 		JobID string `json:"jobId" binding:"required"`
 		Note  string `json:"note"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &body) {
 		return
 	}
 	if err := s.store.UpdateJobNote(body.JobID, body.Note); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -180,12 +249,11 @@ func (s *Server) postJobNote(c *gin.Context) {
 
 func (s *Server) postResume(c *gin.Context) {
 	var resume store.Resume
-	if err := c.ShouldBindJSON(&resume); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &resume) {
 		return
 	}
 	if err := s.store.SaveResume(resume); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -195,7 +263,7 @@ func (s *Server) postResume(c *gin.Context) {
 func (s *Server) listProviders(c *gin.Context) {
 	list, err := s.providers.ListProviders()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 
@@ -223,17 +291,17 @@ func (s *Server) postGreeting(c *gin.Context) {
 	}
 
 	var req struct {
-		store.Job
+		jobPostInput
 		Options *greet.Options `json:"options"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &req) {
 		return
 	}
 	if req.Title == "" && req.Description == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少岗位信息"})
 		return
 	}
+	job := req.jobPostInput.toJob()
 
 	var opts greet.Options
 	if req.Options != nil {
@@ -245,12 +313,14 @@ func (s *Server) postGreeting(c *gin.Context) {
 		err    error
 	)
 	if s.greetWithOpts != nil {
-		result, err = s.greetWithOpts(c.Request.Context(), req.Job, opts)
+		result, err = s.greetWithOpts(c.Request.Context(), job, opts)
 	} else {
-		result, err = s.greet(c.Request.Context(), req.Job)
+		result, err = s.greet(c.Request.Context(), job)
 	}
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		// 上游错误细节（含第三方网关 URL/文本）只记日志，客户端看通用文案
+		log.Printf("生成打招呼语失败: %v", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "生成失败，请稍后重试"})
 		return
 	}
 
@@ -278,8 +348,7 @@ func (s *Server) postReply(c *gin.Context) {
 	}
 
 	var req greet.ReplyRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &req) {
 		return
 	}
 
@@ -297,7 +366,8 @@ func (s *Server) postReply(c *gin.Context) {
 
 	result, err := s.reply(c.Request.Context(), req)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		log.Printf("生成回复失败: %v", err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "生成失败，请稍后重试"})
 		return
 	}
 	replies := result.Replies
@@ -313,7 +383,7 @@ func (s *Server) postReply(c *gin.Context) {
 func (s *Server) getResume(c *gin.Context) {
 	resume, err := s.store.LatestResume()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		storeErr(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"resume": resume})
@@ -338,8 +408,7 @@ func (s *Server) postSettings(c *gin.Context) {
 		GreetPrefs  *appcfg.GreetPrefs  `json:"greetPrefs"`
 		FilterRules *appcfg.FilterRules `json:"filterRules"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &body) {
 		return
 	}
 	if body.Theme == nil && body.GreetPrefs == nil && body.FilterRules == nil {
@@ -355,21 +424,22 @@ func (s *Server) postSettings(c *gin.Context) {
 		}
 	}
 
-	settings := s.providers.LoadSettings()
-	if body.Theme != nil {
-		settings.Theme = *body.Theme
-	}
-	if body.GreetPrefs != nil {
-		settings.GreetPrefs = appcfg.NormalizeGreetPrefs(*body.GreetPrefs)
-	}
-	if body.FilterRules != nil {
-		settings.FilterRules = *body.FilterRules
-	}
-	if err := s.providers.SaveSettings(settings); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	// 读-改-写在同一把锁内（UpdateSettings），避免并发改不同字段时互相覆盖
+	saved, err := s.providers.UpdateSettings(func(settings *appcfg.Settings) {
+		if body.Theme != nil {
+			settings.Theme = *body.Theme
+		}
+		if body.GreetPrefs != nil {
+			settings.GreetPrefs = appcfg.NormalizeGreetPrefs(*body.GreetPrefs)
+		}
+		if body.FilterRules != nil {
+			settings.FilterRules = appcfg.NormalizeFilterRules(*body.FilterRules)
+		}
+	})
+	if err != nil {
+		storeErr(c, err)
 		return
 	}
-	saved := s.providers.LoadSettings()
 	if body.Theme != nil && s.onThemeChange != nil {
 		s.onThemeChange(saved.Theme)
 	}
@@ -397,11 +467,11 @@ func (s *Server) postAgentTool(c *gin.Context) {
 	}
 
 	var body struct {
-		Tool string          `json:"tool"`
-		Args json.RawMessage `json:"args"`
+		Tool       string          `json:"tool"`
+		Args       json.RawMessage `json:"args"`
+		SessionDir string          `json:"sessionDir"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json: " + err.Error()})
+	if !bindJSON(c, &body) {
 		return
 	}
 	if strings.TrimSpace(body.Tool) == "" {
@@ -409,12 +479,19 @@ func (s *Server) postAgentTool(c *gin.Context) {
 		return
 	}
 
-	result, err := s.agentTools.Call(body.Tool, body.Args)
+	result, err := s.agentTools.CallFromSession(body.Tool, body.Args, body.SessionDir)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "result": result})
+}
+
+func validBearer(header, token string) bool {
+	if token == "" || !strings.HasPrefix(header, "Bearer ") {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))), []byte(token)) == 1
 }
 
 func isExtensionOrigin(origin string) bool {
@@ -448,10 +525,21 @@ func (s *Server) guard() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "host not allowed"})
 			return
 		}
-		origin := c.GetHeader("Origin")
-		if origin != "" && !isExtensionOrigin(origin) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin not allowed"})
-			return
+		path := c.Request.URL.Path
+		switch {
+		case path == "/api/agent/tool":
+			// pi 子进程回调：不用浏览器 Origin、不用连接令牌，由 handler 校 bridge token
+		case s.apiToken != "":
+			if !validBearer(c.GetHeader("Authorization"), s.apiToken) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: 连接令牌不匹配"})
+				return
+			}
+		default:
+			origin := c.GetHeader("Origin")
+			if origin != "" && !isExtensionOrigin(origin) {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin not allowed"})
+				return
+			}
 		}
 		if c.Request.Method == http.MethodPost && !strings.Contains(c.GetHeader("Content-Type"), "application/json") {
 			c.AbortWithStatusJSON(http.StatusUnsupportedMediaType, gin.H{"error": "content-type must be application/json"})

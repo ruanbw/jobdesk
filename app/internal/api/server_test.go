@@ -477,3 +477,53 @@ func TestSettingsFilterRulesEndpoints(t *testing.T) {
 		t.Errorf("excludeCompanies=%v, want [某外包公司]", got.FilterRules.ExcludeCompanies)
 	}
 }
+
+func TestAPITokenRequiredWhenConfigured(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	root := t.TempDir()
+	providers := appcfg.NewProviderStore(appcfg.Paths{
+		Root:      root,
+		Providers: filepath.Join(root, "providers.json"),
+		Settings:  filepath.Join(root, "settings.json"),
+	})
+	handler := New(st, providers, nil, WithAPIToken("test-token-value-0123456789abcdef"))
+
+	// 无令牌的本机进程/扩展调用应被拒（读简历、改设置、烧额度的口子）
+	req := newReq(http.MethodGet, "/api/resume", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("无令牌状态=%d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 错令牌同样拒绝
+	req = newReq(http.MethodGet, "/api/resume", nil)
+	req.Header.Set("Authorization", "Bearer wrong-token")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("错令牌状态=%d, want 401", rec.Code)
+	}
+
+	// 对令牌放行
+	req = newReq(http.MethodGet, "/api/resume", nil)
+	req.Header.Set("Authorization", "Bearer test-token-value-0123456789abcdef")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("对令牌状态=%d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	// agent/tool 不走连接令牌（有自己的 bridge token，未启用时回 503 而不是 401）
+	req = newReq(http.MethodPost, "/api/agent/tool", bytes.NewBufferString(`{"tool":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code == http.StatusUnauthorized {
+		t.Errorf("agent/tool 不应被连接令牌拦截: %s", rec.Body.String())
+	}
+}

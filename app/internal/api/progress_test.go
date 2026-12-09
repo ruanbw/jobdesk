@@ -82,8 +82,8 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 	unknownReq.Header.Set("Content-Type", "application/json")
 	unknownRec := httptest.NewRecorder()
 	handler.ServeHTTP(unknownRec, unknownReq)
-	if unknownRec.Code != http.StatusBadRequest {
-		t.Errorf("unknown job note status=%d, want 400", unknownRec.Code)
+	if unknownRec.Code != http.StatusNotFound {
+		t.Errorf("unknown job note status=%d, want 404", unknownRec.Code)
 	}
 
 	listReq := newReq(http.MethodGet, "/api/jobs", nil)

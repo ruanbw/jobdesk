@@ -120,7 +120,10 @@ test('flush：全部成功后清空队列，并按顺序调用接口', async () 
 
     assert.equal(fetchStub.calls.length, 2);
     assert.match(fetchStub.calls[0]!.url, /\/api\/visits$/);
-    assert.deepEqual(bodyOf(fetchStub.calls[0]!), { jobId: 'j1', visitedAt: 111 });
+    // visit 带队列条目 uid 作幂等键：服务端同键只计一次，超时重试不翻倍
+    assert.equal((bodyOf(fetchStub.calls[0]!) as { jobId: string }).jobId, 'j1');
+    assert.equal((bodyOf(fetchStub.calls[0]!) as { visitedAt: number }).visitedAt, 111);
+    assert.ok((bodyOf(fetchStub.calls[0]!) as { clientOpId?: string }).clientOpId, 'visit 应携带 clientOpId');
     assert.match(fetchStub.calls[1]!.url, /\/api\/jobs$/);
     assert.equal((bodyOf(fetchStub.calls[1]!) as { id: string }).id, 'j2');
   } finally {

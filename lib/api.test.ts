@@ -161,8 +161,8 @@ test('api.postJob / postVisit / postResume：上报体形状正确', async () =>
       url: 'https://www.zhipin.com/web/geek/resume',
       syncedAt: 1,
     });
-    assert.equal(fetchStub.calls[2]?.url, `${DEFAULT_BASE_URL}/api/resume`);
-    assert.equal((bodyOf(fetchStub.calls[2]!) as { name: string }).name, '张三');
+    assert.equal(fetchStub.calls[3]?.url, `${DEFAULT_BASE_URL}/api/resume`);
+    assert.equal((bodyOf(fetchStub.calls[3]!) as { name: string }).name, '张三');
   } finally {
     fetchStub.restore();
   }

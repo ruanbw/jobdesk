@@ -63,6 +63,8 @@ export default function JobProgress({
     setPinned(Boolean(job.pinned))
     setSavedAt(0)
     setError('')
+    // 切岗位必须清忙：旧岗位请求未回时其 finally 因守卫跳过 setBusy(false)，新岗位控件会永久禁用
+    setBusy(false)
     let cancelled = false
     const targetId = job.id
     void JobEvents(targetId)
@@ -89,14 +91,21 @@ export default function JobProgress({
     try {
       await UpdateJobStage(targetId, next)
       onJobUpdated(targetId, { stage: next, stageUpdatedAt: Date.now() })
-      const list = await JobEvents(targetId)
-      if (jobIdRef.current === targetId) setEvents(list ?? [])
     } catch (err) {
       // 已切到别的岗位时不要回滚当前岗位的选择
       if (jobIdRef.current === targetId) {
         setStage(prev)
         setError(err instanceof Error ? err.message : String(err))
+        setBusy(false)
       }
+      return
+    }
+    // 阶段已落库：时间线刷新失败只提示，不回滚阶段（否则详情页回到旧阶段、列表却是新阶段，自相矛盾）
+    try {
+      const list = await JobEvents(targetId)
+      if (jobIdRef.current === targetId) setEvents(list ?? [])
+    } catch {
+      if (jobIdRef.current === targetId) setError('阶段已保存，但时间线刷新失败，切换岗位后可见')
     } finally {
       if (jobIdRef.current === targetId) setBusy(false)
     }
@@ -104,32 +113,38 @@ export default function JobProgress({
 
   const saveNote = async () => {
     if (!noteDirty) return
+    const targetId = job.id
+    const targetNote = note
     setBusy(true)
     setError('')
     try {
-      await UpdateJobNote(job.id, note)
-      onJobUpdated(job.id, { note })
-      setSavedAt(Date.now())
+      await UpdateJobNote(targetId, targetNote)
+      onJobUpdated(targetId, { note: targetNote })
+      if (jobIdRef.current === targetId) setSavedAt(Date.now())
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (jobIdRef.current === targetId) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (jobIdRef.current === targetId) setBusy(false)
     }
   }
 
   const togglePin = async () => {
     const next = !pinned
+    const targetId = job.id
     setPinned(next)
     setBusy(true)
     setError('')
     try {
-      await SetJobPinned(job.id, next)
-      onJobUpdated(job.id, { pinned: next })
+      await SetJobPinned(targetId, next)
+      onJobUpdated(targetId, { pinned: next })
     } catch (err) {
-      setPinned(!next)
-      setError(err instanceof Error ? err.message : String(err))
+      // 回滚只在仍是同一岗位时做；切岗后本地状态已归新岗位，旧结果不能污染它的置顶态
+      if (jobIdRef.current === targetId) {
+        setPinned(!next)
+        setError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setBusy(false)
+      if (jobIdRef.current === targetId) setBusy(false)
     }
   }
 

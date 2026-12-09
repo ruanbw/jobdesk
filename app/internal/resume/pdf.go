@@ -345,7 +345,8 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 				sStart++
 			}
 			sEnd := -1
-			if length, ok := dictInt(dict, "Length"); ok && length >= 0 && sStart+length <= n {
+			// 先判 length <= n-sStart 而不是 sStart+length <= n：Length 接近 int 上限时加法会回绕为负、绕过检查后在负下标 panic
+			if length, ok := dictInt(dict, "Length"); ok && length >= 0 && sStart <= n && length <= n-sStart {
 				check := skipPDFWhitespace(data, sStart+length)
 				if bytes.HasPrefix(data[check:], []byte("endstream")) {
 					sEnd = sStart + length
@@ -623,6 +624,10 @@ func decodePDFStream(dict, raw []byte, objects map[int]*pdfObject) ([]byte, erro
 			// 未实现的滤镜（如 DCTDecode 图像流），跳过
 			return nil, fmt.Errorf("unsupported filter %s", filter)
 		}
+		// 每个滤镜阶段统一卡上限：此前只有 Flate 限长，ASCII85 的 'z' 膨胀（1→4 字节）可绕过单流上限
+		if len(cur) > maxDecompressedStreamBytes {
+			return nil, errors.New("PDF 流解压后超过大小上限")
+		}
 	}
 	return cur, nil
 }
@@ -676,8 +681,17 @@ func applyPredictorIfNeeded(dict, data []byte) []byte {
 	if !ok || bpc <= 0 {
 		bpc = 8
 	}
-	bpp := (colors*bpc + 7) / 8
-	rowBytes := (columns*colors*bpc + 7) / 8
+	// 参数范围校验 + int64 checked 乘法：Columns 填到 2^61 量级时 (Columns*Colors*BPC+7)/8 会溢出成 0 或负数，
+	// 行循环永不前进（死循环占满一核）或负下标 panic。合法 PDF 的列数远小于 100 万、颜色分量不超过 32。
+	if colors > 32 || bpc > 16 || columns > 1<<20 {
+		return data
+	}
+	rawRowBits := int64(columns) * int64(colors) * int64(bpc)
+	rowBytes := int((rawRowBits + 7) / 8)
+	bpp := int((int64(colors)*int64(bpc) + 7) / 8)
+	if rowBytes <= 0 || bpp < 1 || bpp > rowBytes || rowBytes > maxDecompressedStreamBytes {
+		return data
+	}
 
 	if predictor == 2 {
 		// TIFF Predictor 2

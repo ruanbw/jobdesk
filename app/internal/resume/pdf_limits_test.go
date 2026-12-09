@@ -38,6 +38,41 @@ func TestInflateStreamOverflowErrors(t *testing.T) {
 	}
 }
 
+// Predictor 参数溢出回归：Columns 填到近 int64 上限时行宽溢出成 0/负数，旧实现死循环或 panic。
+func TestApplyPredictorHugeColumnsDoesNotHangOrPanic(t *testing.T) {
+	parms := []byte("<</DecodeParms <</Predictor 2 /Columns 2305843009213693952 /Colors 1 /BitsPerComponent 8>>>>")
+	data := bytes.Repeat([]byte("abcd"), 1024)
+	out := applyPredictorIfNeeded(parms, data)
+	if len(out) != len(data) {
+		t.Fatalf("参数越界时应原样返回，得到长度 %d", len(out))
+	}
+
+	parmsPNG := []byte("<</DecodeParms <</Predictor 12 /Columns 9223372036854775807 /Colors 4 /BitsPerComponent 16>>>>")
+	out = applyPredictorIfNeeded(parmsPNG, data)
+	if len(out) != len(data) {
+		t.Fatalf("PNG Predictor 越界时应原样返回，得到长度 %d", len(out))
+	}
+}
+
+// 流 /Length 接近 int 上限不能让 sStart+length 回绕后负下标 panic。
+func TestParsePDFObjectsHugeStreamLengthDoesNotPanic(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n1 0 obj\n<</Length 9223372036854775807>>\nstream\nhello\nendstream\nendobj\n")
+	objects := parsePDFObjects(buf.Bytes())
+	if len(objects) == 0 {
+		t.Fatal("应至少解析出对象而不是 panic")
+	}
+}
+
+// ASCII85 的 'z' 膨胀（1 字节→4 字节）不能绕过单流解压上限。
+func TestDecodeASCII85ExpansionCapped(t *testing.T) {
+	raw := []byte(strings.Repeat("z", (maxDecompressedStreamBytes/4)+1024))
+	dict := []byte("<</Filter /ASCII85Decode>>")
+	if _, err := decodePDFStream(dict, raw, nil); err == nil {
+		t.Fatal("ASCII85 输出超过单流上限应报错")
+	}
+}
+
 // CMap 总条目上限：大量 bfrange 区间不能把映射表撑爆。
 func TestParseToUnicodeCMapTotalCap(t *testing.T) {
 	var buf bytes.Buffer

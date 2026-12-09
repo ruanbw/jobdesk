@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +23,18 @@ import (
 )
 
 const (
-	maxDecompressedStreamBytes = 32 << 20 // 32MB 防解压炸弹
+	maxDecompressedStreamBytes = 32 << 20 // 单流解压上限 32MB 防解压炸弹
 	maxCMapRangeEntries        = 65536
+	// 全局资源预算：恶意 PDF 可靠大量小对象/区间在单流上限之下打满 CPU 与内存，
+	// 任一超限即停止解析（返回已拿到的部分或空），不让解析器无限烧。
+	maxPDFInputBytes        = 32 << 20
+	maxPDFObjects           = 20000
+	maxPDFTotalDecompressed = 64 << 20
+	maxPDFOutputTextBytes   = 8 << 20
+	maxCMapTotalEntries     = 65536
+	maxContentArrayDepth    = 64
+	maxContentTokens        = 200000
+	maxPDFDictScanBytes     = 256 << 10
 )
 
 type pdfObject struct {
@@ -50,7 +59,11 @@ func (c *pdfCMap) add(src []byte, dst string) {
 	if len(src) == 0 || dst == "" {
 		return
 	}
-	c.entries[string(src)] = dst
+	key := string(src)
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= maxCMapTotalEntries {
+		return
+	}
+	c.entries[key] = dst
 }
 
 func (c *pdfCMap) finalize() {
@@ -70,6 +83,9 @@ func (c *pdfCMap) merge(other *pdfCMap) {
 		return
 	}
 	for k, v := range other.entries {
+		if len(c.entries) >= maxCMapTotalEntries {
+			break
+		}
 		if _, exists := c.entries[k]; !exists {
 			c.entries[k] = v
 		}
@@ -114,6 +130,9 @@ func (c *pdfCMap) decode(raw []byte) (string, bool) {
 func ExtractPDFText(data []byte) (string, error) { return extractPDFText(data) }
 
 func extractPDFText(data []byte) (string, error) {
+	if len(data) > maxPDFInputBytes {
+		return "", errors.New("PDF 文件过大")
+	}
 	if !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
 		return "", errors.New("无效的 PDF 文件头")
 	}
@@ -149,6 +168,7 @@ func extractPDFTextPureGo(data []byte) string {
 
 	cmapsByObj := make(map[int]*pdfCMap)
 	globalCMap := newPDFCMap()
+	totalDecompressed := 0
 
 	for num, obj := range objects {
 		if !obj.hasStr {
@@ -157,6 +177,10 @@ func extractPDFTextPureGo(data []byte) string {
 		decoded, err := decodePDFStream(obj.dict, obj.stream, objects)
 		if err != nil || len(decoded) == 0 {
 			continue
+		}
+		totalDecompressed += len(decoded)
+		if totalDecompressed > maxPDFTotalDecompressed {
+			break
 		}
 		if bytes.Contains(decoded, []byte("beginbfchar")) || bytes.Contains(decoded, []byte("beginbfrange")) {
 			cm := parseToUnicodeCMap(decoded)
@@ -210,6 +234,10 @@ func extractPDFTextPureGo(data []byte) string {
 				if err != nil || len(stream) == 0 {
 					continue
 				}
+				totalDecompressed += len(stream)
+				if totalDecompressed > maxPDFTotalDecompressed {
+					break
+				}
 				part := extractContentStreamText(stream, pageFonts, pageXObjs, globalCMap, objects, fontCMaps, 0)
 				if strings.TrimSpace(part) != "" {
 					if pageText.Len() > 0 {
@@ -223,6 +251,9 @@ func extractPDFTextPureGo(data []byte) string {
 					out.WriteString("\n\n")
 				}
 				out.WriteString(pageText.String())
+			}
+			if out.Len() > maxPDFOutputTextBytes {
+				break
 			}
 		}
 	}
@@ -251,6 +282,13 @@ func extractPDFTextPureGo(data []byte) string {
 			if err != nil || len(stream) == 0 {
 				continue
 			}
+			totalDecompressed += len(stream)
+			if totalDecompressed > maxPDFTotalDecompressed {
+				break
+			}
+			if out.Len() > maxPDFOutputTextBytes {
+				break
+			}
 			if !bytes.Contains(stream, []byte("BT")) && !bytes.Contains(stream, []byte("Tj")) && !bytes.Contains(stream, []byte("TJ")) {
 				continue
 			}
@@ -264,7 +302,14 @@ func extractPDFTextPureGo(data []byte) string {
 		}
 	}
 
-	return cleanExtractedPDFText(out.String())
+	text := out.String()
+	if len(text) > maxPDFOutputTextBytes {
+		text = text[:maxPDFOutputTextBytes]
+		for len(text) > 0 && !utf8.ValidString(text) {
+			text = text[:len(text)-1]
+		}
+	}
+	return cleanExtractedPDFText(text)
 }
 
 func parsePDFObjects(data []byte) map[int]*pdfObject {
@@ -334,8 +379,10 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			bodyEnd = pos + endObjRel
 			i = bodyEnd + len("endobj")
 		} else {
-			bodyEnd = min(n, pos+4096)
-			i = bodyEnd
+			// 找不到 endobj 时本对象延到文件尾并停止扫描：逐个 4KB 前进的对象
+			// 会让每一步都从当前位置重扫剩余全文（二次方），且多半是损坏文件。
+			bodyEnd = n
+			i = n
 		}
 
 		body := data[afterObj:bodyEnd]
@@ -355,6 +402,9 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			stream: streamData,
 			hasStr: hasStream,
 		}
+		if len(objects) >= maxPDFObjects {
+			break
+		}
 	}
 
 	var objStms []*pdfObject
@@ -363,15 +413,20 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			objStms = append(objStms, obj)
 		}
 	}
+	objStmDecompressed := 0
 	for _, stm := range objStms {
 		count, okN := dictInt(stm.dict, "N")
 		first, okF := dictInt(stm.dict, "First")
-		if !okN || !okF || count <= 0 || first <= 0 {
+		if !okN || !okF || count <= 0 || first <= 0 || count > maxPDFObjects {
 			continue
 		}
 		decoded, err := decodePDFStream(stm.dict, stm.stream, objects)
 		if err != nil || first > len(decoded) {
 			continue
+		}
+		objStmDecompressed += len(decoded)
+		if objStmDecompressed > maxPDFTotalDecompressed {
+			break
 		}
 		headerFields := strings.Fields(string(decoded[:first]))
 		if len(headerFields) < count*2 {
@@ -402,7 +457,8 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			if _, exists := objects[e.num]; exists {
 				continue
 			}
-			body := bytes.TrimSpace(decoded[start:end])
+			// 必须拷贝：切片会钉住整个 ObjStm 解压缓冲，多个大 ObjStm 各钉一份 32MB
+			body := append([]byte(nil), bytes.TrimSpace(decoded[start:end])...)
 			var dict []byte
 			if ds := bytes.Index(body, []byte("<<")); ds >= 0 {
 				if de := findMatchingDictEnd(body, ds); de > ds {
@@ -414,6 +470,12 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 				body: body,
 				dict: dict,
 			}
+			if len(objects) >= maxPDFObjects {
+				break
+			}
+		}
+		if len(objects) >= maxPDFObjects {
+			break
 		}
 	}
 
@@ -467,6 +529,11 @@ func matchObjHeader(data []byte, pos int) (num, gen, after int, ok bool) {
 
 func findMatchingDictEnd(data []byte, start int) int {
 	n := len(data)
+	// 有界扫描：未闭合的 << 若扫到文件尾，每个 obj 头都重复全文件扫描即成二次方。
+	// 合法字典远小于此上限；超限视为未闭合。
+	if limit := start + maxPDFDictScanBytes; limit < n {
+		n = limit
+	}
 	depth := 0
 	for i := start; i < n; i++ {
 		switch data[i] {
@@ -567,7 +634,10 @@ func inflateStream(raw []byte) ([]byte, error) {
 	}
 	if zr, err := zlib.NewReader(bytes.NewReader(trimmed)); err == nil {
 		defer zr.Close()
-		out, rErr := io.ReadAll(io.LimitReader(zr, maxDecompressedStreamBytes))
+		out, rErr := io.ReadAll(io.LimitReader(zr, maxDecompressedStreamBytes+1))
+		if len(out) > maxDecompressedStreamBytes {
+			return nil, errors.New("PDF 流解压后超过大小上限")
+		}
 		if len(out) > 0 || rErr == nil {
 			return out, nil
 		}
@@ -575,7 +645,10 @@ func inflateStream(raw []byte) ([]byte, error) {
 	// 部分 PDF 流缺少 zlib 头，回退 raw flate
 	fr := flate.NewReader(bytes.NewReader(trimmed))
 	defer fr.Close()
-	out, err := io.ReadAll(io.LimitReader(fr, maxDecompressedStreamBytes))
+	out, err := io.ReadAll(io.LimitReader(fr, maxDecompressedStreamBytes+1))
+	if len(out) > maxDecompressedStreamBytes {
+		return nil, errors.New("PDF 流解压后超过大小上限")
+	}
 	if len(out) > 0 {
 		return out, nil
 	}
@@ -937,10 +1010,13 @@ func parseToUnicodeCMap(data []byte) *pdfCMap {
 	tokens := tokenizeCMap(data)
 
 	for i := 0; i < len(tokens); i++ {
+		if len(cm.entries) >= maxCMapTotalEntries {
+			break
+		}
 		switch tokens[i] {
 		case "beginbfchar":
 			i++
-			for i+1 < len(tokens) && tokens[i] != "endbfchar" {
+			for i+1 < len(tokens) && tokens[i] != "endbfchar" && len(cm.entries) < maxCMapTotalEntries {
 				srcHex := tokens[i]
 				dstHex := tokens[i+1]
 				if strings.HasPrefix(srcHex, "<") && strings.HasPrefix(dstHex, "<") {
@@ -997,7 +1073,7 @@ func parseToUnicodeCMap(data []byte) *pdfCMap {
 					if len(dstBytes) > 0 {
 						baseDst := make([]byte, len(dstBytes))
 						copy(baseDst, dstBytes)
-						for code := startVal; code <= endVal; code++ {
+						for code := startVal; code <= endVal && len(cm.entries) < maxCMapTotalEntries; code++ {
 							src := uint64ToBytes(code, len(startBytes))
 							cm.add(src, decodeCMapUTF16(baseDst))
 							incrementBigEndian(baseDst)
@@ -1277,17 +1353,20 @@ func tokenizeContentStream(data []byte) []csToken {
 	var tokens []csToken
 	n := len(data)
 	for i := 0; i < n; {
-		tok, next, ok := nextContentToken(data, i)
+		tok, next, ok := nextContentToken(data, i, 0)
 		if !ok {
 			break
 		}
 		tokens = append(tokens, tok)
+		if len(tokens) >= maxContentTokens {
+			break
+		}
 		i = next
 	}
 	return tokens
 }
 
-func nextContentToken(data []byte, i int) (csToken, int, bool) {
+func nextContentToken(data []byte, i int, depth int) (csToken, int, bool) {
 	n := len(data)
 	for i < n {
 		if isPDFWhitespace(data[i]) {
@@ -1328,6 +1407,10 @@ func nextContentToken(data []byte, i int) (csToken, int, bool) {
 		}
 		return csToken{kind: csTokStr, raw: hexRaw}, j, true
 	case '[':
+		if depth >= maxContentArrayDepth {
+			// 嵌套数组深度无上限会递归爆栈（fatal 不可恢复）：超限当普通记号消费一个字符继续解析
+			return csToken{kind: csTokOp, str: "["}, i + 1, true
+		}
 		var elems []csToken
 		j := i + 1
 		for j < n {
@@ -1339,11 +1422,14 @@ func nextContentToken(data []byte, i int) (csToken, int, bool) {
 				j++
 				break
 			}
-			elem, next, ok := nextContentToken(data, j)
+			elem, next, ok := nextContentToken(data, j, depth+1)
 			if !ok {
 				break
 			}
 			elems = append(elems, elem)
+			if len(elems) >= maxContentTokens {
+				break
+			}
 			j = next
 		}
 		return csToken{kind: csTokArray, array: elems}, j, true
@@ -1736,6 +1822,13 @@ func scoreExtractedText(text string) float64 {
 }
 
 func extractPDFTextFallbacks(data []byte) []string {
+	// 不再用系统原生解析器（python3/Quartz、osascript、strings）吃不可信 PDF：
+	// 纯 Go 解析失败往往正是恶意构造，交给原生工具等于扩大攻击面且耗时不可控（四步最坏 ~32s）。
+	// 只留 pdftotext，并对输出设上限（管道流式读取，不用 cmd.Output 全量收集）。
+	binPath, err := exec.LookPath("pdftotext")
+	if err != nil {
+		return nil
+	}
 	tmp, err := os.CreateTemp("", "jobdesk-resume-*.pdf")
 	if err != nil {
 		return nil
@@ -1750,68 +1843,26 @@ func extractPDFTextFallbacks(data []byte) []string {
 		return nil
 	}
 
-	var candidates []string
-	tryCmd := func(name string, args ...string) string {
-		if _, err := exec.LookPath(name); err != nil {
-			return ""
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, name, args...)
-		out, err := cmd.Output()
-		if err != nil {
-			return ""
-		}
-		return cleanExtractedPDFText(string(out))
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, "-layout", tmpPath, "-")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil
 	}
-
-	if out := tryCmd("pdftotext", "-layout", tmpPath, "-"); out != "" {
-		candidates = append(candidates, out)
-		if isAcceptableExtractedText(out) {
-			return candidates
-		}
+	if err := cmd.Start(); err != nil {
+		return nil
 	}
-
-	if runtime.GOOS == "darwin" {
-		pyScript := `import sys
-from Quartz import PDFDocument
-from Foundation import NSURL
-doc = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1]))
-if doc:
-    print(doc.string() or "")`
-		if out := tryCmd("python3", "-c", pyScript, tmpPath); out != "" {
-			candidates = append(candidates, out)
-			if isAcceptableExtractedText(out) {
-				return candidates
-			}
-		}
-
-		jxaScript := `ObjC.import('Foundation');
-ObjC.import('PDFKit');
-function run(argv) {
-  var url = $.NSURL.fileURLWithPath(argv[0]);
-  var doc = $.PDFDocument.alloc.initWithURL(url);
-  if (!doc || doc.isNil()) return '';
-  var s = doc.string;
-  return (!s || s.isNil()) ? '' : ObjC.unwrap(s);
-}`
-		if out := tryCmd("osascript", "-l", "JavaScript", "-e", jxaScript, tmpPath); out != "" {
-			candidates = append(candidates, out)
-			if isAcceptableExtractedText(out) {
-				return candidates
-			}
-		}
+	raw, _ := io.ReadAll(io.LimitReader(stdout, maxPDFOutputTextBytes+1))
+	_ = cmd.Wait()
+	if len(raw) > maxPDFOutputTextBytes {
+		raw = raw[:maxPDFOutputTextBytes]
 	}
-
-	if len(candidates) == 0 {
-		if out := tryCmd("strings", "-n", "4", tmpPath); out != "" {
-			if cleaned := filterPDFStringsNoise(out); isAcceptableExtractedText(cleaned) {
-				candidates = append(candidates, cleaned)
-			}
-		}
+	out := cleanExtractedPDFText(string(raw))
+	if out == "" {
+		return nil
 	}
-
-	return candidates
+	return []string{out}
 }
 
 func filterPDFStringsNoise(raw string) string {

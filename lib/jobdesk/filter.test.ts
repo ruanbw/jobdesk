@@ -34,6 +34,17 @@ test('薪资区间：元/月', () => {
   assert.deepEqual(parseSalaryRangeK('20,000-30,000元/月'), range(20, 30), '千分位写法应能解析');
 });
 
+test('薪资区间：跨单位、裸数字、复合与单值千', () => {
+  assert.deepEqual(parseSalaryRangeK('10K-1.5万'), range(10, 15), 'K-万跨单位上限应折算（此前取错为左值）');
+  assert.deepEqual(parseSalaryRangeK('1万-20K'), range(10, 20));
+  assert.deepEqual(parseSalaryRangeK('8千-1.2万'), range(8, 12));
+  assert.deepEqual(parseSalaryRangeK('8000-12000'), range(8, 12), '裸数字区间按元折算');
+  assert.deepEqual(parseSalaryRangeK('8千'), range(8, 8), '单值千应解析（此前返回 null）');
+  assert.deepEqual(parseSalaryRangeK('2万5千'), range(25, 25), '复合写法 2万5千 = 25K');
+  assert.deepEqual(parseSalaryRangeK('20-30K'), range(20, 30), '左侧缺单位继承右侧');
+  assert.deepEqual(parseSalaryRangeK('20-30K·13薪'), range(20, 30), '「13薪」不应被当成区间端点');
+});
+
 test('薪资区间：单值与开放下限', () => {
   assert.deepEqual(parseSalaryRangeK('1.5万'), range(15, 15), '单值万应解析（此前返回 null）');
   assert.deepEqual(parseSalaryRangeK('10K以上'), { min: 10, max: Infinity }, '「10K以上」是下限，上限不应被当成 10K');

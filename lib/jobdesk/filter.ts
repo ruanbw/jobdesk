@@ -85,55 +85,89 @@ export const MAX_MIN_SALARY_K = 999;
 /** 跳过日薪、时薪、周薪、次结、面议等非月薪 K 格式，避免误杀 */
 const NON_MONTHLY_SALARY_RE = /面议|\/\s*[天日时周次年]|元\s*\/\s*[天日时周次年]|日结|时薪|小时|按天|按次|年薪/i;
 
+type SalaryUnit = 'wan' | 'qian' | 'k' | 'yuan' | 'none';
+
+interface SalaryToken {
+  /** 原始数字（尚未按单位折算） */
+  amount: number;
+  unit: SalaryUnit;
+  /** 「2万5千」复合写法折算后的千位数，unit 为 wan 时非 0 */
+  extraQian: number;
+  start: number;
+  end: number;
+}
+
+/** 金额词元：数字 + 可选单位，含「2万5千」复合写法。此前按 千-万→K→万→元 的分支顺序匹配，
+ *  跨单位区间（10K-1.5万）会落进单值分支把左数当单值（上限取错）、裸数字与单值千则完全不解析；
+ *  改为先统一切词元、左右各自折算，缺单位的一侧继承另一侧的单位。 */
+const SALARY_TOKEN_RE = /(\d+(?:\.\d+)?)(?:\s*万(?:\s*(\d+(?:\.\d+)?)\s*千)?|\s*([kK千])|\s*(元(?:\s*\/\s*月)?)?)?/g;
+
+function tokenizeSalary(text: string): SalaryToken[] {
+  const tokens: SalaryToken[] = [];
+  SALARY_TOKEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SALARY_TOKEN_RE.exec(text)) !== null) {
+    const amount = Number(match[1]);
+    if (!Number.isFinite(amount)) continue;
+    const hasWan = /万/.test(match[0]!.slice(match[1]!.length));
+    const unitLetter = match[3];
+    const hasYuan = match[4] !== undefined;
+    tokens.push({
+      amount,
+      unit: hasWan ? 'wan' : unitLetter ? (unitLetter === '千' ? 'qian' : 'k') : hasYuan ? 'yuan' : 'none',
+      extraQian: match[2] !== undefined ? Number(match[2]) : 0,
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+    if (match[0].length === 0) SALARY_TOKEN_RE.lastIndex += 1;
+  }
+  return tokens;
+}
+
+/** 按单位折算成 K；unit 为 none 时返回 null，由调用方决定继承或按元处理 */
+function tokenToK(token: SalaryToken): number | null {
+  switch (token.unit) {
+    case 'wan':
+      return token.amount * 10 + token.extraQian;
+    case 'qian':
+    case 'k':
+      return token.amount;
+    case 'yuan':
+      return token.amount / 1000;
+    default:
+      return null;
+  }
+}
+
 export function parseSalaryRangeK(salaryText: string): { min: number; max: number } | null {
-  // 千分位写法（20,000-30,000 元/月）先剥逗号，否则区间正则全落空、单值也取不到
+  // 千分位写法（20,000-30,000 元/月）先剥逗号，否则词元切分全落空
   const text = (salaryText || '').replace(/\u00a0/g, ' ').replace(/(\d),(?=\d)/g, '$1').trim();
   if (!text || NON_MONTHLY_SALARY_RE.test(text)) return null;
   // 「10K以上」是下限不是单值：上限按无上限处理，否则 evaluateJobCard 会拿 max 与门槛比而误标低薪
   const openEnded = /(?:以上|\+(?!\d)|\d\s*起(?:\s|$|·))/.test(text);
 
-  // 「8千-1.2万」这类跨单位区间：左侧是千、右侧是万。必须先于 kRange/wanRange
-  // 判定，否则 wanRange 会把「8千」的 8 当成 8 万，得出 12-80K（放大近 7 倍）。
-  const qianWanRange = /(\d+(?:\.\d+)?)\s*千\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*万/.exec(text);
-  if (qianWanRange) {
-    return makeRange(Number(qianWanRange[1]), Number(qianWanRange[2]) * 10);
+  const tokens = tokenizeSalary(text);
+  if (!tokens.length) return null;
+
+  const RANGE_SEP_RE = /^[\s\-~～—–至]+$/;
+  for (let i = 0; i + 1 < tokens.length; i += 1) {
+    const left = tokens[i]!;
+    const right = tokens[i + 1]!;
+    if (!RANGE_SEP_RE.test(text.slice(left.end, right.start))) continue;
+    // 缺单位的一侧继承另一侧单位；两侧都缺单位时按「元」折算（裸数字区间如 8000-12000）
+    const leftK =
+      tokenToK(left) ?? (right.unit !== 'none' ? tokenToK({ ...left, unit: right.unit }) : left.amount >= 1000 ? left.amount / 1000 : null);
+    const rightK =
+      tokenToK(right) ?? (left.unit !== 'none' ? tokenToK({ ...right, unit: left.unit }) : right.amount >= 1000 ? right.amount / 1000 : null);
+    if (leftK === null || rightK === null) continue;
+    return makeRange(leftK, rightK);
   }
 
-  const kRange = /(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*(?:[kK](?![a-zA-Z])|千)/.exec(text);
-  if (kRange) {
-    return makeRange(Number(kRange[1]), Number(kRange[2]));
-  }
-
-  const wanRange = /(\d+(?:\.\d+)?)\s*万?\s*[-~～—–至]\s*(\d+(?:\.\d+)?)\s*万/.exec(text);
-  if (wanRange) {
-    return makeRange(Number(wanRange[1]) * 10, Number(wanRange[2]) * 10);
-  }
-
-  const yuanRange = /(\d{4,6})\s*[-~～—–至]\s*(\d{4,6})\s*元(?:\s*\/\s*月)?/.exec(text);
-  if (yuanRange) {
-    return makeRange(Number(yuanRange[1]) / 1000, Number(yuanRange[2]) / 1000);
-  }
-
-  const singleK = /(\d+(?:\.\d+)?)\s*[kK](?![a-zA-Z])/.exec(text);
-  if (singleK) {
-    const val = Number(singleK[1]);
-    return makeRange(val, openEnded ? Infinity : val);
-  }
-
-  // 单值「1.5万」月薪（无区间、非「30万/年」这类年薪，后者已被 NON_MONTHLY 挡掉）
-  const singleWan = /(\d+(?:\.\d+)?)\s*万/.exec(text);
-  if (singleWan) {
-    const val = Number(singleWan[1]) * 10;
-    return makeRange(val, openEnded ? Infinity : val);
-  }
-
-  const singleYuan = /(\d{4,6})\s*元(?:\s*\/\s*月)?/.exec(text);
-  if (singleYuan) {
-    const val = Number(singleYuan[1]) / 1000;
-    return makeRange(val, openEnded ? Infinity : val);
-  }
-
-  return null;
+  // 单值：带单位直接折算；裸数字只有达到千位（元/月量级）才当薪资，避免把「13薪」等杂数当金额
+  const only = tokens[0]!;
+  const singleK = tokenToK(only) ?? (only.amount >= 1000 ? only.amount / 1000 : null);
+  if (singleK === null) return null;
+  return makeRange(singleK, openEnded ? Infinity : singleK);
 }
 
 function makeRange(a: number, b: number): { min: number; max: number } | null {

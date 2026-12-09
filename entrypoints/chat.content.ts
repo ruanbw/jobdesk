@@ -4,7 +4,7 @@ import type { ChatTurn, ReplyResult, ReplyScenario } from '@/lib/api.ts';
 import { chatAdapter } from '@/lib/jobdesk/chat-adapter.ts';
 import { extractJobInfo } from '@/lib/jobdesk/extract.ts';
 import type { JobInfo } from '@/lib/jobdesk/messages.ts';
-import { isJobDetailUrl } from '@/lib/jobdesk/sources.ts';
+import { isJobDetailUrl, jobId as jobIdOf } from '@/lib/jobdesk/sources.ts';
 
 const ACTIONS_ID = 'jobdesk-chat-actions';
 const BUTTON_ID = 'jobdesk-greeting-button';
@@ -25,8 +25,17 @@ export default defineContentScript({
   runAt: 'document_idle',
   main() {
     browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-      const payload = message as { type?: string; text?: string } | undefined;
+      const payload = message as { type?: string; text?: string; jobId?: string } | undefined;
       if (payload?.type !== 'INSERT_TEXT' || !payload.text) return;
+      // 调用方声明的预期岗位与本页当前会话不一致时不填：侧边栏点击瞬间切标签页可能把 A 文案填进 B 输入框。
+      // 两边都取到 ID 才比对，取不到（顶部岗位栏缺失）时放行，交给侧边栏的标签页复核兜底。
+      if (payload.jobId) {
+        const currentId = jobIdOf(currentJob().url);
+        if (currentId && currentId !== payload.jobId) {
+          sendResponse({ ok: false, reason: 'job-mismatch' });
+          return;
+        }
+      }
       sendResponse({ ok: insertText(payload.text) });
     });
 
@@ -37,23 +46,32 @@ export default defineContentScript({
       debounceTimer = setTimeout(() => ensureButton(), 300);
     };
 
-    ensureButton();
-    const timer = setInterval(ensureButton, 2500);
-    const observer = new MutationObserver(scheduleEnsure);
-    if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let observer: MutationObserver | null = null;
+    const startWatching = () => {
+      clearInterval(timer);
+      timer = setInterval(ensureButton, 2500);
+      observer?.disconnect();
+      observer = new MutationObserver(scheduleEnsure);
+      if (document.body) {
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
+      ensureButton();
+    };
+    const disposeWatching = () => {
+      clearTimeout(debounceTimer);
+      clearInterval(timer);
+      observer?.disconnect();
+      observer = null;
+      closeReplyPopover();
+    };
 
-    window.addEventListener(
-      'pagehide',
-      () => {
-        clearTimeout(debounceTimer);
-        clearInterval(timer);
-        observer.disconnect();
-        closeReplyPopover();
-      },
-      { once: true },
-    );
+    startWatching();
+    window.addEventListener('pagehide', disposeWatching);
+    // bfcache 恢复：文档未重建但定时器/观察者已在 pagehide 时停掉，pageshow 时重新拉起（一次性销毁会让恢复后按钮全灭）
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) startWatching();
+    });
   },
 });
 
@@ -1163,19 +1181,28 @@ function ensureButton() {
   void checkModelReady().then((ready) => syncButtonsReady(greetButton, replyButton, ready));
 
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  // 生成代次：重置定时器与按钮状态都按代次写回，迟到的旧定时器不许动新一轮的状态
+  let greetGeneration = 0;
+  const scheduleGreetReset = (generation: number, delay: number) => {
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      if (generation !== greetGeneration) return;
+      greetButton.dataset.busy = '';
+      if (greetButton.isConnected) applyGreetingReadyState(greetButton, Boolean(modelReady));
+    }, delay);
+  };
   greetButton.addEventListener('click', async () => {
     if (greetButton.dataset.busy === '1') return;
+    const generation = ++greetGeneration;
     clearTimeout(resetTimer);
     greetButton.dataset.busy = '1';
     greetButton.disabled = true;
 
     const ready = await checkModelReady();
     if (!ready) {
+      // 不在这里另设定时器：finally 会统一安排重置并清掉本定时器变量——此前两处各设一个时
+      // 第一个成孤儿无法清除，会在 2 秒时提前解锁并发起第二次生成
       greetButton.textContent = '先在 app 里配置模型';
-      resetTimer = setTimeout(() => {
-        greetButton.dataset.busy = '';
-        if (greetButton.isConnected) applyGreetingReadyState(greetButton, false);
-      }, 2500);
       return;
     }
 
@@ -1221,10 +1248,7 @@ function ensureButton() {
       greetButton.title = reason;
       console.warn('[jobdesk] 生成打招呼语失败:', reason);
     } finally {
-      resetTimer = setTimeout(() => {
-        greetButton.dataset.busy = '';
-        if (greetButton.isConnected) applyGreetingReadyState(greetButton, Boolean(modelReady));
-      }, 2000);
+      if (generation === greetGeneration) scheduleGreetReset(generation, 2000);
     }
   });
 

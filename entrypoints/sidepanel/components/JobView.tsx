@@ -228,7 +228,7 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
         setError('当前标签页已切换，请回到该岗位的沟通页面再点「填入」')
         return
       }
-      const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: activeGreeting })) as
+      const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: activeGreeting, jobId: jobId(job.url) })) as
         | { ok?: boolean }
         | undefined
       if (!res?.ok) {

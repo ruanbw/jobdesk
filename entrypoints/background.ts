@@ -138,12 +138,14 @@ async function handle(message: Message | undefined) {
       },
     });
     if (message.visit) await enqueue({ kind: 'visit', payload: { jobId: id, visitedAt: Date.now() } });
-    return flushAndReport();
+    // queued=true 是给内容脚本的入队确认：先确认已落袋，再单独报告 flush 结果
+    //（桌面端离线时 flush 报错只代表没送达、数据已在队列里，内容脚本不应因此重发）
+    return { queued: true, ...(await flushAndReport()) };
   }
 
   if (message.type === 'SAVE_RESUME') {
     await enqueue({ kind: 'resume', payload: message.resume });
-    return flushAndReport();
+    return { queued: true, ...(await flushAndReport()) };
   }
 
   if (message.type === 'MODEL_STATUS') {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isJobDetailUrl, type JobInfo } from '@/lib/jobdesk/messages.ts';
+import { type JobInfo } from '@/lib/jobdesk/messages.ts';
+import { isJobDetailUrl, jobId } from '@/lib/jobdesk/sources.ts';
 
 export type JobStatus = 'loading' | 'ready' | 'not-job-page' | 'no-data';
 
@@ -12,6 +13,13 @@ async function readJobFromActiveTab(): Promise<{ job: JobInfo | null; onJobPage:
 
   try {
     const job = (await browser.tabs.sendMessage(tab.id, { type: 'GET_JOB_INFO' })) as JobInfo | undefined;
+    if (job) {
+      // SPA 切换瞬间可能读到旧 DOM 却已在新 URL 下：回读标签页 URL 复核岗位 ID 一致才接受，
+      // 否则按无数据重试（确信以新页面为准），避免把 A 岗位文案拿去给 B 生成打招呼语
+      const expected = jobId(tab.url ?? '');
+      const [now] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!expected || !now || jobId(now.url ?? '') !== expected) return { job: null, onJobPage: true };
+    }
     return { job: job ?? null, onJobPage: true };
   } catch {
     // 内容脚本尚未注入（页面刚打开/刚跳转），按“在岗位页但暂无数据”处理

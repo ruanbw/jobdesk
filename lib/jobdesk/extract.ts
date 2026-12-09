@@ -25,31 +25,48 @@ const clean = (raw: string) =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
+/** 节点可见文本：浏览器里 innerText 能区分 display:none（为空），此时不能退回 textContent，
+ *  否则隐藏节点会把不可见文本当成可见字段采出来；测试环境（linkedom）没有 innerText 才用 textContent。 */
+function nodeText(el: HTMLElement): string {
+  const anyEl = el as HTMLElement & { innerText?: string };
+  if (typeof anyEl.innerText === 'string') return clean(anyEl.innerText);
+  return clean(el.textContent || '');
+}
+
+/** 按选择器优先级取第一个可见非空节点：同一选择器的后续节点也要看，
+ *  此前只看首节点，首个为空（如骨架占位）时整个选择器被跳过、误落到后面的泛化选择器（推荐区薪资等）。 */
 function pick(selectors: string[], root: ParentNode = document): string {
   for (const selector of selectors) {
-    const el = root.querySelector<HTMLElement>(selector);
-    if (!el) continue;
-    const text = clean(el.innerText || el.textContent || '');
-    if (text) return text;
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>(selector))) {
+      const text = nodeText(el);
+      if (text) return text;
+    }
   }
   return '';
 }
 
+/** 收集全部选择器的命中并去重：meta 常分两组节点（城市在一个选择器、经验/学历在另一个），
+ *  首个命中即停会把后半字段整组丢掉（meta 只剩城市）。顺序即优先级，去重保序。 */
 function pickAll(selectors: string[], root: ParentNode = document): string[] {
+  const seen = new Set<string>();
+  const items: string[] = [];
   for (const selector of selectors) {
-    const items = Array.from(root.querySelectorAll<HTMLElement>(selector))
-      .map((el) => clean(el.innerText || el.textContent || ''))
-      .filter(Boolean);
-    if (items.length) return [...new Set(items)];
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>(selector))) {
+      const text = nodeText(el);
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        items.push(text);
+      }
+    }
   }
-  return [];
+  return items;
 }
 
-/** 多个节点拼成一段（详情正文常被拆成若干段落） */
+/** 多个节点拼成一段（详情正文常被拆成若干段落）；只取首个有内容的选择器，避免多组选择器拼出重复正文 */
 function pickJoined(selectors: string[], root: ParentNode = document): string {
   for (const selector of selectors) {
     const items = Array.from(root.querySelectorAll<HTMLElement>(selector))
-      .map((el) => clean(el.innerText || el.textContent || ''))
+      .map((el) => nodeText(el))
       .filter(Boolean);
     if (items.length) return [...new Set(items)].join('\n\n');
   }
@@ -202,7 +219,7 @@ function sectionByHeading(): string {
     const sibling = heading.nextElementSibling as HTMLElement | null;
     const fromParent = heading.parentElement?.querySelector<HTMLElement>('.job-sec-text, .text, .paragraph') ?? null;
     for (const node of [fromParent, sibling]) {
-      const text = node ? clean(node.innerText || node.textContent || '') : '';
+      const text = node ? nodeText(node) : '';
       if (text.length > 20) return text;
     }
   }
@@ -227,14 +244,40 @@ function pickMeta(selectors: string[]): string[] {
   return splitMeta(pickAll(selectors).join(' '));
 }
 
-const NOISE = /nav|header|footer|menu|sidebar|recommend|hot|banner|breadcrumb|dialog|modal|chat|login|captcha|list/i;
+/** 噪声类名按 token 边界匹配（拆连字符并切驼峰）：此前用子串匹配，
+ *  `photoWrap` 里的 p**hot**o、`job-description-list` 里的 list 会被误杀，正文兜底直接落空。 */
+const NOISE_TOKENS = new Set([
+  'nav',
+  'header',
+  'footer',
+  'menu',
+  'sidebar',
+  'recommend',
+  'hot',
+  'banner',
+  'breadcrumb',
+  'dialog',
+  'modal',
+  'chat',
+  'login',
+  'captcha',
+]);
+
+function isNoiseClass(className: string): boolean {
+  const tokens = className
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((token) => token.toLowerCase());
+  return tokens.some((token) => NOISE_TOKENS.has(token));
+}
 
 function largestTextBlock(): string {
   let best = '';
   let bestScore = -Infinity;
 
   for (const el of document.querySelectorAll<HTMLElement>('div, section, article')) {
-    if (typeof el.className === 'string' && NOISE.test(el.className)) continue;
+    if (typeof el.className === 'string' && isNoiseClass(el.className)) continue;
 
     // 先用无重排开销的 textContent 粗筛，避免对整页每个容器触发 innerText 同步布局
     const rawLen = el.textContent?.length ?? 0;
@@ -264,7 +307,8 @@ interface JsonLdJob {
   meta: string[];
 }
 
-const HTML_ENTITIES: Record<string, string> = {
+/** null 原型表：普通对象上 `&constructor;` 会命中继承来的 Object 构造函数，把函数字符串写进描述 */
+const HTML_ENTITIES: Record<string, string> = Object.assign(Object.create(null), {
   nbsp: ' ',
   amp: '&',
   lt: '<',
@@ -281,7 +325,7 @@ const HTML_ENTITIES: Record<string, string> = {
   rsquo: '’',
   bull: '•',
   times: '×',
-};
+});
 
 function safeFromCodePoint(code: number): string {
   // 页面内容可控：&#x110000; 这类越界实体会让 String.fromCodePoint 抛 RangeError 并中断整条抽取链
@@ -383,9 +427,14 @@ function jsonLdJob(): JsonLdJob | null {
   return null;
 }
 
-/** 标题兑底：各站 <title> 形如「高级前端工程师招聘-北京-某某公司-BOSS直聘」 */
+/** 标题兑底：各站 <title> 形如「高级前端工程师招聘-北京-某某公司-BOSS直聘」；
+ *  标题以「招聘」开头时（「招聘前端工程师-北京…」）取「招聘」后的第一段，不要整条丢弃。 */
 function titleFromDocument(): string {
-  return clean(document.title.split(/招聘|[_|]/)[0]?.split(/-/)[0] ?? '');
+  const raw = clean(document.title);
+  const before = raw.split(/招聘|[_|]/)[0] ?? '';
+  if (before.trim()) return clean(before.split(/-/)[0] ?? '');
+  const after = raw.split('招聘')[1] ?? '';
+  return clean(after.split(/[-_|]/)[0] ?? '');
 }
 
 export interface Diagnostics {

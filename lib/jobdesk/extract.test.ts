@@ -327,3 +327,73 @@ test('extractJobInfo：猎聘客户端渲染页（驼峰 class）也能抓到字
   assert.equal(info.company, '某某科技有限公司');
   assert.match(info.description, /交易系统研发/);
 });
+
+test('extractJobInfo：首个薪资节点为空时看同选择器的下一个节点，不落到推荐区', () => {
+  installDom(`
+    <html><body>
+      <div class="job-banner">
+        <div class="name"><h1>前端工程师</h1></div>
+        <span class="salary"></span>
+        <span class="salary">33-44K</span>
+      </div>
+      <div class="recommend"><span class="salary">1-2K</span></div>
+    </body></html>
+  `);
+
+  const info = extractJobInfo();
+  assert.equal(info.salary, '33-44K');
+});
+
+test('extractJobInfo：meta 分组选择器都要收，城市与经验/学历不互相丢弃', () => {
+  installDom(`
+    <html><body>
+      <div class="job-banner"><div class="name"><h1>前端工程师</h1></div></div>
+      <div class="job-properties">
+        <span class="text">上海</span>
+        <span>3-5年</span>
+        <span>本科</span>
+      </div>
+    </body></html>
+  `, { url: 'https://www.liepin.com/job/123.shtml' });
+
+  const info = extractJobInfo();
+  assert.ok(info.meta.includes('上海'));
+  assert.ok(info.meta.includes('3-5年'), '经验不应因城市选择器先命中而丢失');
+  assert.ok(info.meta.includes('本科'));
+});
+
+test('extractJobInfo：&constructor; 实体不能把函数字符串写进描述，异常数值实体不抛错', () => {
+  installDom(`
+    <html><body>
+      <script type="application/ld+json">
+      {"@type":"JobPosting","title":"测试工程师","description":"先 &constructor; 再 &toString; 后续","hiringOrganization":{"@type":"Organization","name":"某某公司"}}
+      </script>
+    </body></html>
+  `);
+
+  const info = extractJobInfo('boss');
+  assert.doesNotMatch(info.description, /function Object/, '描述里不应出现原型链函数');
+  assert.match(info.description, /先/);
+});
+
+test('extractJobInfo：<title> 以「招聘」开头时取其后段当标题', () => {
+  installDom(`
+    <html><head><title>招聘前端工程师-北京-某某公司-BOSS直聘</title></head>
+    <body><div class="job-sec-text">岗位职责：负责前端研发与跨团队协作，保障页面性能与稳定性，持续优化用户体验与可访问性。</div></body></html>
+  `);
+
+  const info = extractJobInfo();
+  assert.equal(info.title, '前端工程师');
+});
+
+test('extractJobInfo：最大文本块兜底不因 class 子串（photo/list）误杀正文容器', () => {
+  const filler = '岗位职责：负责核心交易链路的设计与实现，持续优化稳定性与研发效率。'.repeat(10);
+  installDom(`
+    <html><head><title>后端工程师招聘-北京-某某公司-BOSS直聘</title></head><body>
+      <div class="photoWrap job-description-list">${filler}</div>
+    </body></html>
+  `);
+
+  const info = extractJobInfo();
+  assert.match(info.description, /核心交易链路/);
+});

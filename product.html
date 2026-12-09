@@ -5,19 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
-  <title>JobDesk 求职台：BOSS 直聘求职工作台</title>
+  <title>JobDesk 求职台：BOSS 直聘 / 猎聘 / 智联求职工作台</title>
   <meta name="description" content="JobDesk 把岗位匹配、打招呼语、聊天回复与投递进度收进浏览器扩展和桌面端，共用一份本地数据。">
   <meta name="theme-color" content="#f7f9f8">
-  <meta property="og:title" content="JobDesk 求职台：BOSS 直聘求职工作台">
+  <meta property="og:title" content="JobDesk 求职台：BOSS 直聘 / 猎聘 / 智联求职工作台">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="900">
+  <meta property="og:image:alt" content="JobDesk 求职台产品界面演示">
   <meta property="og:description" content="一个岗位，一条完整记录。浏览器扩展与桌面端共用本地岗位、简历和投递进度。">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://ruanbw.github.io/jobdesk/share.jpg">
   <meta property="og:url" content="https://ruanbw.github.io/jobdesk/">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://ruanbw.github.io/jobdesk/share.jpg">
+  <meta name="twitter:image:alt" content="JobDesk 求职台产品界面演示">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2306525c'/%3E%3Cpath d='M37 15v24c0 7-5 11-11 11-5 0-8-3-8-7' fill='none' stroke='%235eead4' stroke-width='7' stroke-linecap='round'/%3E%3Cpath d='M43 10c1 4 2 5 6 6-4 1-5 2-6 6-1-4-2-5-6-6 4-1 5-2 6-6' fill='%23fff'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Urbanist:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="canonical" href="https://ruanbw.github.io/jobdesk/">
   <style>
     :root {
@@ -31,8 +34,8 @@
       --line: rgba(6, 82, 92, .14);
       --line-soft: rgba(6, 82, 92, .08);
       --shadow-sheet: 0 1px 2px rgba(6, 40, 45, .04), 0 16px 48px rgba(6, 60, 66, .09);
-      --font: "Urbanist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      --mono: "DM Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
       --gut: 80px;
       --nav: 72px;
       --radius: 18px;
@@ -67,8 +70,6 @@
     .btn-secondary:hover { border-color: rgba(6, 82, 92, .38); background: rgba(6, 82, 92, .04); }
     .btn svg { width: 17px; height: 17px; transition: transform 150ms var(--ease); }
     .btn:hover svg { transform: translateX(3px); }
-    .text-link { display: inline-flex; align-items: center; min-height: 44px; background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 100%; background-size: 0 1px; transition: background-size 150ms var(--ease), color 150ms var(--ease); }
-    .text-link:hover { color: var(--accent-hover); background-size: 100% 1px; }
 
     /* Navigation */
     .nav { position: fixed; inset: 0 0 auto; z-index: 30; height: var(--nav); background: var(--paper); border-bottom: 1px solid var(--line-soft); }
@@ -218,7 +219,6 @@
     .journey-stop.current i { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--white); }
     .journey-stop h3 { margin-top: 20px; font-size: 19px; font-weight: 500; }
     .journey-stop p { max-width: 210px; margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.75; }
-    .iris-cover, .iris-ring { display: none; }
 
     .journey-record { display: flex; align-items: center; justify-content: space-between; gap: 30px; margin-top: 72px; padding: 36px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
     .journey-record p { margin-top: 10px; color: var(--muted); font-size: 15px; line-height: 1.75; }
@@ -449,10 +449,9 @@
       *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
       .hero-set--b { display: none; }
       .hero-set--a { opacity: 1; visibility: visible; }
-      .loop-pause, .iris-cover, .iris-ring { display: none; }
+      .loop-pause { display: none; }
     }
   </style>
-  <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
 </head>
 <body>
   <!-- software · teal-on-paper / Urbanist · triptych hero · nav-mega simplified without empty panels · surface-pairs · close-word · pill · client wordmark · iris-opens moment -->
@@ -487,12 +486,12 @@
       <div class="wrap">
         <div class="hero-text">
         <div class="hero-copy">
-          <h1 id="hero-title"><span class="line"><span>BOSS 直聘</span></span><span class="line"><span>求职工作台</span></span></h1>
+          <h1 id="hero-title"><span class="line"><span>BOSS / 猎聘 / 智联</span></span><span class="line"><span>求职工作台</span></span></h1>
           <p class="hero-lead">从岗位匹配、打招呼语，到投递进度，把求职流程收进一个本地工作台。</p>
         </div>
 
         <div class="hero-visual">
-        <div class="hero-collage" aria-label="JobDesk 产品界面演示" data-ui data-visual>
+        <div class="hero-collage" role="group" aria-label="JobDesk 产品界面演示" data-ui data-visual>
           <div class="hero-set hero-set--a is-on" aria-hidden="false">
             <article class="piece hero-job">
               <span class="demo-tag">岗位匹配评估 · 演示内容</span>
@@ -606,7 +605,7 @@
             <h2 id="journey-title">每一步，都有记录</h2>
             <p>岗位从浏览到 Offer，不再散落在收藏夹、聊天记录和备忘录里。阶段变化与备注始终跟着同一个岗位。</p>
             <div class="journey-rail">
-              <div class="journey-stop"><i>1</i><h3>收藏岗位</h3><p>浏览 BOSS 直聘时同步岗位，把感兴趣的机会放进工作台。</p></div>
+              <div class="journey-stop"><i>1</i><h3>收藏岗位</h3><p>浏览三站岗位时同步岗位，把感兴趣的机会放进工作台。</p></div>
               <div class="journey-stop"><i>2</i><h3>开始沟通</h3><p>结合岗位与简历生成打招呼语，核对后再填入沟通窗口。</p></div>
               <div class="journey-stop"><i>3</i><h3>跟进投递</h3><p>记录已打招呼、已投简历与面试状态，补充 HR 反馈。</p></div>
               <div class="journey-stop current"><i>4</i><h3>收住结果</h3><p>Offer 与未通过都有明确阶段，下一次复盘不用翻旧聊天。</p></div>
@@ -628,7 +627,7 @@
         </div>
         <div class="board-shell" data-ui data-visual>
           <div class="board-toolbar"><strong>岗位进度</strong><span class="ui-meta">累计阶段，含后续阶段</span><span class="demo-tag">演示内容</span></div>
-          <div class="funnel" aria-label="演示岗位漏斗">
+          <div class="funnel" role="group" aria-label="演示岗位漏斗">
             <div class="funnel-item"><span>仅浏览</span><strong>18</strong><div class="funnel-track"><i style="width:100%"></i></div></div>
             <div class="funnel-item"><span>打招呼</span><strong>11</strong><div class="funnel-track"><i style="width:61%"></i></div></div>
             <div class="funnel-item"><span>投递</span><strong>7</strong><div class="funnel-track"><i style="width:39%"></i></div></div>
@@ -657,7 +656,7 @@
               <div class="local-fact"><dt>岗位、简历与进度</dt><dd>~/Library/Application Support/jobdesk-app/jobdesk.db</dd></div>
             </dl>
           </div>
-          <div class="data-diagram" role="img" aria-label="浏览器扩展与桌面端连接同一个本地 SQLite 数据库">
+          <div class="data-diagram">
             <p class="diagram-title">两个工作面，一份数据</p>
             <div class="data-map">
               <svg class="data-lines" viewBox="0 0 600 300" preserveAspectRatio="none" aria-hidden="true"><path d="M95 105V156H510V105M300 156V225"/><circle cx="95" cy="105" r="3"/><circle cx="510" cy="105" r="3"/><circle cx="300" cy="225" r="3"/></svg>
@@ -675,8 +674,8 @@
       <div class="wrap">
         <div class="section-head"><h2 id="faq-title">常见问题</h2><p>安装、模型与数据边界，先在这里看清楚。</p></div>
         <div class="faq-list">
-          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M3 8h18"/></svg>可以在哪些平台使用？</h3><p>Chrome MV3 浏览器扩展 + 桌面端：macOS（Apple Silicon 与 Intel 各一个包）与 Windows 10/11（amd64）。具体版本与安装方式以 GitHub 项目说明为准。</p></article>
-          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>安装时提示「无法验证开发者」怎么办？</h3><p>应用是自签名的，分发不经过商店审核，所以系统会让你自己确认一次。macOS：右键 JobDesk.app → 打开，或到「系统设置 → 隐私与安全性」点“仍要打开”；Windows：SmartScreen 里点「更多信息 → 仍要运行」。之后的自动更新不会再询问。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M3 8h18"/></svg>可以在哪些平台使用？</h3><p>浏览器扩展（Chrome MV3 / Firefox）+ 桌面端：macOS（Apple Silicon 与 Intel 各一个包）与 Windows 10/11（amd64）。具体版本与安装方式以 GitHub 项目说明为准。</p></article>
+          <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.4-7 10-4.1-1.6-7-5.6-7-10V6z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/></svg>安装时提示「无法验证开发者」怎么办？</h3><p>应用使用 ad-hoc 签名（不含开发者身份），分发不经过商店审核，所以首次从浏览器下载安装时系统会让你自己确认一次。macOS：右键 JobDesk.app → 打开，或到「系统设置 → 隐私与安全性」点“仍要打开”；Windows：SmartScreen 里点「更多信息 → 仍要运行」。之后的自动更新不会再询问。</p></article>
           <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h3M11 17h9M14 4v6M7 14v6"/></svg>需要先配置模型吗？</h3><p>需要。请在桌面端的模型设置中添加平台并选择默认模型；岗位记录和进度管理不依赖模型生成。</p></article>
           <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15a3 3 0 0 1-3 3H9l-5 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3Z"/><path d="M8 9h8M8 13h5"/></svg>会自动替我发送消息吗？</h3><p>不会。打招呼语和聊天回复由你复制或填入沟通窗口，核对后自行发送，投递决定也始终由你做出。</p></article>
           <article class="faq-item"><h3><svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"/></svg>JobDesk 是 BOSS 直聘官方产品吗？</h3><p>不是。JobDesk 是围绕 BOSS 直聘、猎聘、智联招聘页面工作的本地求职工作台，页面适配与可用功能以当前仓库版本为准。</p></article>
@@ -696,7 +695,7 @@
       </div>
       <div class="footer-bottom">
       <div class="footer-grid">
-        <div><a class="footer-brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f7f9f8"/><path d="M37 15v24c0 7-5 11-11 11-5 0-8-3-8-7" fill="none" stroke="#0d9488" stroke-width="7" stroke-linecap="round"/><path d="M43 10c1 4 2 5 6 6-4 1-5 2-6 6-1-4-2-5-6-6 4-1 5-2 6-6" fill="#06525c"/></svg><span>JobDesk 求职台</span></a><p>把 BOSS 直聘上的求职流程收进本地工作台。</p></div>
+        <div><a class="footer-brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#f7f9f8"/><path d="M37 15v24c0 7-5 11-11 11-5 0-8-3-8-7" fill="none" stroke="#0d9488" stroke-width="7" stroke-linecap="round"/><path d="M43 10c1 4 2 5 6 6-4 1-5 2-6 6-1-4-2-5-6-6 4-1 5-2 6-6" fill="#06525c"/></svg><span>JobDesk 求职台</span></a><p>把三站求职流程收进本地工作台。</p></div>
         <div class="footer-col"><p class="footer-heading">产品</p><a href="#workflow">岗位记录</a><br><a href="#board">进度看板</a><br><a href="#local">本地数据</a></div>
         <div class="footer-col"><p class="footer-heading">项目</p><a href="https://github.com/ruanbw/jobdesk" target="_blank" rel="noopener noreferrer">GitHub 仓库</a><br><a href="https://github.com/ruanbw/jobdesk/issues" target="_blank" rel="noopener noreferrer">问题反馈</a><br><a href="#faq">常见问题</a></div>
       </div>
@@ -740,16 +739,25 @@
         setIndex = (setIndex + 1) % sets.length;
         showSet(setIndex);
       };
+      const syncPauseButton = () => {
+        pauseButton.setAttribute('aria-pressed', String(paused));
+        pauseButton.setAttribute('aria-label', paused ? '播放产品界面轮换' : '暂停产品界面轮换');
+      };
+      syncPauseButton();
       let timer = window.setInterval(cycle, 2800);
       pauseButton.addEventListener('click', () => {
         paused = !paused;
-        pauseButton.setAttribute('aria-pressed', String(paused));
-        pauseButton.setAttribute('aria-label', paused ? '播放产品界面轮换' : '暂停产品界面轮换');
+        syncPauseButton();
       });
       reduceMotion.addEventListener('change', event => {
         paused = event.matches;
-        pauseButton.setAttribute('aria-pressed', String(paused));
+        syncPauseButton();
         if (paused) { setIndex = 0; showSet(0); }
+      });
+      mobile.addEventListener('change', event => {
+        // 缩到移动端断点时 CSS 强制第一组可见；若 JS 停在第二组需同步回第一组，
+        // 否则 setA 带着 aria-hidden="true" 被展示给辅助技术。
+        if (event.matches) { setIndex = 0; showSet(0); }
       });
       document.addEventListener('visibilitychange', () => {
         window.clearInterval(timer);
@@ -762,7 +770,11 @@
       const recordSteps = [...document.querySelectorAll('.record-step')];
       const updateStage = (value) => {
         const selected = stageOrder.indexOf(value);
-        stageControls.forEach(button => button.setAttribute('aria-checked', String(button.dataset.value === value)));
+        stageControls.forEach(button => {
+          const on = button.dataset.value === value;
+          button.setAttribute('aria-checked', String(on));
+          button.tabIndex = on ? 0 : -1;
+        });
         recordSteps.forEach(step => {
           const index = stageOrder.indexOf(step.dataset.stage);
           step.classList.toggle('done', index < selected);
@@ -772,6 +784,20 @@
         });
       };
       stageControls.forEach(button => button.addEventListener('click', () => updateStage(button.dataset.value)));
+      document.querySelector('.stage-controls').addEventListener('keydown', event => {
+        const current = stageControls.findIndex(b => b.dataset.value === stageOrder.find(v => b.getAttribute('aria-checked') === 'true'));
+        const idx = current < 0 ? 0 : current;
+        let next = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (idx + 1) % stageControls.length;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (idx - 1 + stageControls.length) % stageControls.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = stageControls.length - 1;
+        if (next === null) return;
+        event.preventDefault();
+        updateStage(stageControls[next].dataset.value);
+        stageControls[next].focus();
+      });
+      updateStage('greeted');
 
       // Copy is a real action; failure leaves a specific recovery message.
       const copyStatus = document.querySelector('#copy-status');

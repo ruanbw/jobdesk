@@ -43,10 +43,7 @@ export NOTES='- 修复简历解析
 # 2) 私钥（一次性生成，之后放 CI secret）
 go run ./cmd/sign-release -genkey dist/keys   # 产出 dist/keys/signing.key / signing.pub
 
-# 3) 可选的下载镜像（国内用户；只搬字节，可信性仍来自 digest + 签名）
-export MIRRORS="https://ghfast.top/ https://gh-proxy.com/"
-
-# 4) 出全部产物 + 签名清单
+# 4) 出全部产物 + 签名清单（下载源只有 GitHub，不设镜像）
 SIGNING_KEY=dist/keys/signing.key ./scripts/release.sh
 
 # 5) 发布 + 同步更新源
@@ -194,8 +191,9 @@ zip 里唯一的顶层条目当 payload），macOS 的 thin 包也不含 runtime
 3. **运行时替换不做回滚**：新运行时解包/验签失败不会动旧的那份（`swapDir` 两段改名），
    但换上去之后新 bun 自己跑不起来（上游废包）不会自动退回——需人工删掉
    `<配置目录>/runtime` 让下次启动从内置副本重建。
-4. **“无法验证开发者”会被反复问**：macOS 上升级后每次都由系统重新评估一次；
-   若用户以前点过“移到废纸篓”，需要重新从系统设置里放行。
+4. **“无法验证开发者”只问首次下载时**：从浏览器重新下载的安装包带着 quarantine，
+   每次都会被 Gatekeeper 重新评估，需要手动放行一次；应用内自动更新下载的包没有
+   quarantine 标记，不会再问（见 §7）。若用户以前点过“移到废纸篓”，需要重新从系统设置里放行。
 5. **helper 模式的启动成本**：`main()` 首行已处理（`WAILS_UPDATER_HELPER`），
    但更新助手仍然是“再跑一遍同一个二进制”，启动越重、替换越慢。
 

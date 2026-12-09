@@ -14,6 +14,8 @@
 package updatehealth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +50,9 @@ type State struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// Previous 是上一版的可执行文件/`.app` 副本路径，空表示没留。
 	Previous string `json:"previous,omitempty"`
+	// PreviousAt 是这份副本备好的时间（毫秒）：健康定时器靠它区分「调度时就有的旧副本」
+	// 与「启动后刚为手动更新备好的新副本」（同路径整体替换，光比路径分不出来）。
+	PreviousAt int64 `json:"previousAt,omitempty"`
 }
 
 var mu sync.Mutex
@@ -145,7 +150,9 @@ func Begin(current string) (bool, string) {
 }
 
 // MarkHealthy 标记当前版本已经跑起来了，计数清零。
-func MarkHealthy(current string) {
+// expectedPrevious 非空时只清「调度时那一份」副本：启动 15 秒内就手动点更新时 KeepPrevious
+// 刚备好的新副本同路径整体替换了旧的，无条件删会把回滚备份删掉（此前已返回已备好的回调照常替换）。
+func MarkHealthy(current string, expectedPrevious ...string) {
 	mu.Lock()
 	defer mu.Unlock()
 	st := readLocked()
@@ -154,21 +161,52 @@ func MarkHealthy(current string) {
 	}
 	st.Attempts = 0
 	st.Healthy = true
-	// 这个版本已经证明自己能在这台机器上跑起来：回滚副本不再需要，
-	// 腾出磁盘（macOS 上一份 .app 近 200MB）。下次更新前会再备一份新的。
-	if st.Previous != "" {
+	clearPrevious := st.Previous != ""
+	if len(expectedPrevious) > 0 {
+		clearPrevious = st.Previous != "" && st.Previous == expectedPrevious[0]
+	}
+	if clearPrevious {
+		// 这个版本已经证明自己能在这台机器上跑起来：回滚副本不再需要，
+		// 腾出磁盘（macOS 上一份 .app 近 200MB）。下次更新前会再备一份新的。
 		if pdir, err := previousDir(); err == nil {
 			_ = os.RemoveAll(pdir)
 		}
 		st.Previous = ""
+		st.PreviousAt = 0
 	}
 	writeLocked(st)
 }
 
+// markHealthyIfPreviousUnchanged 定时器回调：调度时的副本若在窗口内被换过（路径相同但备好时间变了），
+// 只标健康不删副本；未被换过才走 MarkHealthy 的清理。
+func markHealthyIfPreviousUnchanged(current, scheduledPrevious string, scheduledAt int64) {
+	mu.Lock()
+	st := readLocked()
+	changed := scheduledPrevious != "" && (st.Previous != scheduledPrevious || st.PreviousAt != scheduledAt)
+	if changed {
+		st.Attempts = 0
+		st.Healthy = true
+		if st.Version != current {
+			st.Version = current
+		}
+		writeLocked(st)
+		mu.Unlock()
+		return
+	}
+	mu.Unlock()
+	MarkHealthy(current, scheduledPrevious)
+}
+
 // MarkHealthySoon 在 healthyAfter 之后标记健康，用于启动后调用一次：
 // 这个延迟就是"崩在启动阶段的窗口"，跑过它才算这台机器能跑。
+// 调度时刻把 Previous 路径+备好时间一起记下，定时器只清调度时那一份（防误删刚备好的新副本）。
 func MarkHealthySoon(current string) {
-	time.AfterFunc(healthyAfter, func() { MarkHealthy(current) })
+	snapshot := Read()
+	scheduledPrevious := snapshot.Previous
+	scheduledAt := snapshot.PreviousAt
+	time.AfterFunc(healthyAfter, func() {
+		markHealthyIfPreviousUnchanged(current, scheduledPrevious, scheduledAt)
+	})
 }
 
 // KeepPrevious 把 target（exe 或 .app 包）复制到 <配置目录>/previous/，
@@ -191,7 +229,8 @@ func KeepPrevious(current, target string) (string, error) {
 		return "", err
 	}
 	parent := filepath.Dir(pdir)
-	tmpDir := filepath.Join(parent, fmt.Sprintf("previous.tmp-%d", os.Getpid()))
+	tmpSuffix, _ := randomHexSuffix()
+	tmpDir := filepath.Join(parent, "previous.tmp-"+tmpSuffix)
 	if err := os.RemoveAll(tmpDir); err != nil {
 		return "", err
 	}
@@ -221,7 +260,8 @@ func KeepPrevious(current, target string) (string, error) {
 	}
 
 	// 整体换入：旧目录先挪开，新的就位后删旧；任一步失败尽量恢复旧目录
-	oldDir := filepath.Join(parent, fmt.Sprintf("previous.old-%d", os.Getpid()))
+	oldSuffix, _ := randomHexSuffix()
+	oldDir := filepath.Join(parent, "previous.old-"+oldSuffix)
 	_ = os.RemoveAll(oldDir)
 	hadOld := false
 	if exists(pdir) {
@@ -249,6 +289,7 @@ func KeepPrevious(current, target string) (string, error) {
 		stt.Version = current
 	}
 	stt.Previous = dst
+	stt.PreviousAt = time.Now().UnixMilli()
 	writeLocked(stt)
 	mu.Unlock()
 	return dst, nil
@@ -276,10 +317,58 @@ func Restore(previous, target string) error {
 	if previous == "" || target == "" {
 		return errors.New("回滚缺少路径")
 	}
-	if _, err := os.Stat(previous); err != nil {
+	if err := validateBackupExecutable(previous); err != nil {
+		return err
+	}
+	if err := spawnRestore(os.Getpid(), previous, target); err != nil {
+		return err
+	}
+	// 消费回滚：恢复版启动后把 Previous 一并清掉，避免它自己也不健康时反复「回滚到自己」的换包循环。
+	// 副本文件本身留着（恢复版跑稳后 MarkHealthy 会清）；这里只摘掉状态里的指针与计数。
+	mu.Lock()
+	st := readLocked()
+	if st.Previous == previous {
+		st.Previous = ""
+		st.PreviousAt = 0
+	}
+	st.Attempts = 0
+	writeLocked(st)
+	mu.Unlock()
+	return nil
+}
+
+// validateBackupExecutable 副本必须真有能启动的东西才许换上去：空壳备份（只有顶层目录）换上去等于把唯一能跑的版本也毁了。
+func validateBackupExecutable(previous string) error {
+	info, err := os.Stat(previous)
+	if err != nil {
 		return fmt.Errorf("上一版副本不见了: %w", err)
 	}
-	return spawnRestore(os.Getpid(), previous, target)
+	if !info.IsDir() {
+		if info.Size() == 0 {
+			return errors.New("上一版副本是空文件，拒绝回滚")
+		}
+		return nil
+	}
+	// .app 副本：Contents/MacOS 下必须有可执行文件
+	macOSDir := filepath.Join(previous, "Contents", "MacOS")
+	entries, err := os.ReadDir(macOSDir)
+	if err != nil {
+		return fmt.Errorf("上一版副本不是完整的应用包（缺 Contents/MacOS）: %w", err)
+	}
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return nil
+		}
+	}
+	return errors.New("上一版副本的应用包里没有可执行文件，拒绝回滚")
+}
+
+func randomHexSuffix() (string, error) {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("%d", os.Getpid()), err
+	}
+	return hex.EncodeToString(buf[:]), nil
 }
 
 // Guard 在 main 的最早期调用（数据库打开之前），因为“新版起不来了”很可能是

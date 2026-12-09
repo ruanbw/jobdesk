@@ -37,7 +37,7 @@ func spawnRestore(pid int, previous, target string) error {
 			`$had = $false; `+
 			`if (Test-Path -LiteralPath $t) { Move-Item -LiteralPath $t -Destination $old -Force; $had = $true }; `+
 			`try { Move-Item -LiteralPath $tmp -Destination $t -Force } catch { if ($had) { Move-Item -LiteralPath $old -Destination $t -Force }; throw }; `+
-			`if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }; `+
+			`if (Test-Path -LiteralPath $old) { try { Remove-Item -LiteralPath $old -Recurse -Force } catch { Log ("cleanup old failed (ignored): " + $_.Exception.Message) } }; `+
 			`Log "swapped, launching"; `+
 			`Start-Process -FilePath $t `+
 			`} catch { Log ("FAILED: " + $_.Exception.Message) }`,

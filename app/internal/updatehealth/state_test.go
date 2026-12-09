@@ -181,3 +181,50 @@ func TestRestoreNeedsPrevious(t *testing.T) {
 		t.Error("副本不存在时应当报错")
 	}
 }
+
+// 健康标记只清调度时那一份副本：窗口内 KeepPrevious 整体换了新副本（同路径、时间更新）时不能删新副本。
+func TestMarkHealthyKeepsNewerPrevious(t *testing.T) {
+	base := withTempDir(t)
+	seedPrevious(t, base, "0.2.0")
+	Begin("0.3.0")
+
+	// 模拟窗口内刚备好的新副本：同路径但 PreviousAt 已更新（MarkHealthySoon 调度时捕获的是旧值）
+	mu.Lock()
+	st := readLocked()
+	st.PreviousAt = 9999999999999
+	writeLocked(st)
+	mu.Unlock()
+
+	// 调度快照是旧 PreviousAt=0 —— 定时器回调发现副本被换过应保留新副本
+	markHealthyIfPreviousUnchanged("0.3.0", st.Previous, 0)
+	after := Read()
+	if after.Previous == "" {
+		t.Fatal("窗口内新备的副本不该被健康标记删除")
+	}
+	if _, err := os.Stat(filepath.Join(base, "previous")); err != nil {
+		t.Fatalf("新副本目录应保留: %v", err)
+	}
+}
+
+// 空壳备份（只有顶层目录）必须拒绝回滚，防把目标换成起不来的空包。
+func TestValidateBackupExecutableRejectsEmptyShell(t *testing.T) {
+	dir := t.TempDir()
+	shell := filepath.Join(dir, "JobDesk.app")
+	if err := os.MkdirAll(shell, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBackupExecutable(shell); err == nil {
+		t.Fatal("空壳 .app 应被拒绝")
+	}
+	// 补上 Contents/MacOS 可执行文件后应放行
+	macOSDir := filepath.Join(shell, "Contents", "MacOS")
+	if err := os.MkdirAll(macOSDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(macOSDir, "JobDesk"), []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateBackupExecutable(shell); err != nil {
+		t.Fatalf("完整 .app 应放行: %v", err)
+	}
+}

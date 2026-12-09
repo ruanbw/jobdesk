@@ -36,10 +36,10 @@ func spawnRestore(pid int, previous, target string) error {
 		"old=" + q(target) + ".restore-old-$$; " +
 		"rm -rf \"$tmp\" \"$old\"; " +
 		"cp -R " + q(previous) + " \"$tmp\"; " +
-		"test -e \"$tmp\"; " +
+		"if [ -d \"$tmp\" ]; then ls \"$tmp/Contents/MacOS\" >/dev/null 2>&1 || { echo '[restore] backup app has no Contents/MacOS, abort'; exit 1; }; else test -s \"$tmp\" || { echo '[restore] backup file empty, abort'; exit 1; }; fi; " +
 		"had=0; if [ -e " + q(target) + " ]; then mv " + q(target) + " \"$old\"; had=1; fi; " +
 		"if ! mv \"$tmp\" " + q(target) + "; then echo '[restore] swap failed, restoring old'; if [ \"$had\" = 1 ]; then mv \"$old\" " + q(target) + "; fi; exit 1; fi; " +
-		"rm -rf \"$old\"; " +
+		"rm -rf \"$old\" || true; " +
 		"xattr -dr com.apple.quarantine " + q(target) + " 2>/dev/null || true; " +
 		"echo '[restore] swapped, launching'; " +
 		open + q(target)

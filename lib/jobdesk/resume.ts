@@ -1,6 +1,7 @@
 import type { Resume, ResumeSection } from '../api.ts';
 
-export const RESUME_URL = /^https?:\/\/([a-z0-9-]+\.)*zhipin\.com\/(web\/)?geek\/resume/i;
+/** 尾部加边界：`/resumeevil`、`/resume-hacks` 这类路径不是简历页（此前无边界会误判） */
+export const RESUME_URL = /^https?:\/\/([a-z0-9-]+\.)*zhipin\.com\/(web\/)?geek\/resume(?:[/?#]|$)/i;
 
 export const isResumeUrl = (url?: string) => (url ? RESUME_URL.test(url) : false);
 
@@ -64,24 +65,49 @@ function readableText(root: HTMLElement): string {
   return structured.length * 2 < fallback.length ? fallback : structured;
 }
 
-function findSection(headings: { el: HTMLElement; title: string }[], pattern: RegExp): string {
-  for (const { el: heading, title } of headings) {
-    if (!pattern.test(title)) continue;
+const SECTION_CONTAINER_SELECTOR = '[class*="section"], [class*="card"], [class*="item"], [class*="group"]';
 
-    // 从父节点开始找容器：标题自身的 class 也可能含 "section"（如 section-title），
-    // 直接对 heading 调 closest 会命中自己，正文就只剩标题一行。
-    const container =
-      heading.parentElement?.closest<HTMLElement>(
-        '[class*="section"], [class*="card"], [class*="item"], [class*="group"]',
-      ) ??
-      heading.parentElement;
-    if (!container) continue;
-
-    const body = clean(readableText(container))
-      .split('\n')
+/** 在容器文本里按标题行切分：取本标题之后、下一个已知标题之前的内容。
+ *  所有分区共用一个大卡片时各自容器选择器会爬到同一最外层，不切分三段就互为全集。 */
+function sliceSectionBody(containerText: string, title: string, otherTitles: string[]): string {
+  const lines = clean(containerText).split('\n');
+  const start = lines.findIndex((line) => line.trim() === title);
+  if (start < 0) {
+    return lines
       .filter((line) => line.trim() !== title)
       .join('\n')
       .trim();
+  }
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => otherTitles.includes(line.trim()));
+  return (end >= 0 ? rest.slice(0, end) : rest).join('\n').trim();
+}
+
+function findSection(headings: { el: HTMLElement; title: string }[], pattern: RegExp): string {
+  for (const { el: heading, title } of headings) {
+    if (!pattern.test(title)) continue;
+    if (!heading.parentElement) continue;
+
+    const otherHeadings = headings.filter((item) => item.el !== heading);
+    // 从父节点向上找第一个「不再包含其他已匹配标题」的分区容器：
+    // 标题自身的 class 也可能含 "section"（如 section-title），从父节点起步避免命中自己；
+    // 共用大卡片时外层容器含全部标题，必须拒绝，改走按标题行切分。
+    let container: HTMLElement | null = null;
+    for (let node: HTMLElement | null = heading.parentElement; node; node = node.parentElement) {
+      if (!node.matches(SECTION_CONTAINER_SELECTOR)) continue;
+      if (otherHeadings.some((item) => node!.contains(item.el))) continue;
+      container = node;
+      break;
+    }
+    // 找不到独占容器：退回最近的分区样式祖先（或父节点），靠标题行切分截取本段
+    container ??=
+      heading.parentElement.closest<HTMLElement>(SECTION_CONTAINER_SELECTOR) ?? heading.parentElement;
+
+    const body = sliceSectionBody(
+      readableText(container),
+      title,
+      otherHeadings.map((item) => item.title),
+    );
 
     if (body.length > 8) return body;
   }
@@ -121,7 +147,8 @@ export function extractResume(): Resume {
   }
 
   const bodyText = document.body?.innerText ?? '';
-  const phone = /1[3-9]\d{9}/.exec(bodyText)?.[0] ?? '';
+  // 前后非数字边界：没有边界时会从 16 位订单号里截出假手机号同步给桌面端
+  const phone = /(?<!\d)1[3-9]\d{9}(?!\d)/.exec(bodyText)?.[0] ?? '';
   const email = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(bodyText)?.[0] ?? '';
 
   return {

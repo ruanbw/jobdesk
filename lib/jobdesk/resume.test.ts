@@ -31,6 +31,8 @@ test('isResumeUrl：只认在线简历页', () => {
   assert.equal(isResumeUrl('https://www.zhipin.com/web/geek/resume?tab=1'), true);
   assert.equal(isResumeUrl('https://www.zhipin.com/geek/resume'), true);
   assert.equal(isResumeUrl('https://m.zhipin.com/web/geek/resume'), true);
+  assert.equal(isResumeUrl('https://www.zhipin.com/web/geek/resumeevil'), false);
+  assert.equal(isResumeUrl('https://www.zhipin.com/web/geek/resume-hacks'), false);
   assert.equal(isResumeUrl('https://www.zhipin.com/job_detail/abc.html'), false);
   assert.equal(isResumeUrl('https://evil.example/web/geek/resume'), false);
   assert.equal(isResumeUrl(undefined), false);
@@ -70,6 +72,43 @@ test('extractResume：空页面不给假数据', () => {
   assert.equal(resume.email, '');
   assert.deepEqual(resume.sections, []);
   assert.equal(resume.text, '');
+});
+
+test('extractResume：各分区共用一张大卡片时按标题行切分，不把全简历复制进每个分区', () => {
+  installDom(`
+    <html><body>
+      <div class="resume-card">
+        <div><h3>工作经历</h3><p>某某科技负责前端架构与性能优化工作内容</p></div>
+        <div><h3>项目经历</h3><p>招聘工作台系统重构，独立完成从设计到上线的全流程</p></div>
+        <div><h3>教育经历</h3><p>某某大学计算机专业本科毕业，成绩优异表现突出</p></div>
+      </div>
+    </body></html>
+  `, { url: 'https://www.zhipin.com/web/geek/resume' });
+
+  const resume = extractResume();
+  const work = resume.sections.find((s) => s.key === 'work');
+  const project = resume.sections.find((s) => s.key === 'project');
+  const education = resume.sections.find((s) => s.key === 'education');
+  assert.ok(work && project && education, '三段都应被识别');
+  assert.match(work.text, /某某科技/);
+  assert.ok(!work.text.includes('某某大学'), '工作经历里不应混入教育经历');
+  assert.ok(!work.text.includes('招聘工作台系统'), '工作经历里不应混入项目经历');
+  assert.match(project.text, /招聘工作台系统/);
+  assert.ok(!project.text.includes('某某科技'), '项目经历里不应混入工作经历');
+  assert.match(education.text, /某某大学/);
+});
+
+test('extractResume：长数字串里的假手机号不被截出来', () => {
+  installDom(`
+    <html><body>
+      <div class="resume-wrap">
+        <span class="user-name">李四</span>
+        <p>订单编号 20241380000000012345 已完成</p>
+      </div>
+    </body></html>
+  `, { url: 'https://www.zhipin.com/web/geek/resume' });
+
+  assert.equal(extractResume().phone, '');
 });
 
 test('extractResume：分区正文太短时不当成分区', () => {

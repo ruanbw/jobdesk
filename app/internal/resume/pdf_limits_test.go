@@ -3,6 +3,7 @@ package resume
 import (
 	"bytes"
 	"compress/zlib"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -70,6 +71,27 @@ func TestDecodeASCII85ExpansionCapped(t *testing.T) {
 	dict := []byte("<</Filter /ASCII85Decode>>")
 	if _, err := decodePDFStream(dict, raw, nil); err == nil {
 		t.Fatal("ASCII85 输出超过单流上限应报错")
+	}
+}
+
+// ObjStm 偏移重叠回归：交替 0/大偏移不能把同一大区间反复切出存入对象表。
+func TestParsePDFObjectsObjStmOverlappingOffsetsRejected(t *testing.T) {
+	header := "1 0 2 30000000 3 0 4 30000000 "
+	payload := header + "<< /Title (x) >>"
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.5\n5 0 obj\n")
+	buf.WriteString("<</Type /ObjStm /N 4 /First " + strconv.Itoa(len(header)) + " /Length " + strconv.Itoa(len(payload)) + ">>\nstream\n")
+	buf.WriteString(payload)
+	buf.WriteString("\nendstream\nendobj\n")
+
+	objects := parsePDFObjects(buf.Bytes())
+	if _, ok := objects[1]; !ok {
+		t.Fatal("正常递增的首个条目应保留")
+	}
+	for _, num := range []int{2, 3, 4} {
+		if _, ok := objects[num]; ok {
+			t.Fatalf("重叠/越界条目 %d 不应被提取", num)
+		}
 	}
 }
 

@@ -429,7 +429,22 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 		if objStmDecompressed > maxPDFTotalDecompressed {
 			break
 		}
-		headerFields := strings.Fields(string(decoded[:first]))
+		// 表头只增量读取前 2N 个整数：整段 Fields 会对 32MB 表头物化数百万 token，与 N<=20000 的上限脱节
+		headerFields := make([]string, 0, count*2)
+		for i := 0; i < first && len(headerFields) < count*2; {
+			for i < first && isPDFWhitespace(decoded[i]) {
+				i++
+			}
+			if i >= first {
+				break
+			}
+			j := i
+			for j < first && !isPDFWhitespace(decoded[j]) {
+				j++
+			}
+			headerFields = append(headerFields, string(decoded[i:j]))
+			i = j
+		}
 		if len(headerFields) < count*2 {
 			continue
 		}
@@ -438,18 +453,21 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			off int
 		}
 		entries := make([]entry, 0, count)
+		prevOff := -1
 		for k := 0; k < count; k++ {
 			oNum, err1 := strconv.Atoi(headerFields[k*2])
 			oOff, err2 := strconv.Atoi(headerFields[k*2+1])
-			if err1 != nil || err2 != nil || oOff < 0 {
+			// 偏移必须严格递增：旧实现允许交替 0/大偏移，同一大区间被反复切出拷贝存入对象表（内存放大）
+			if err1 != nil || err2 != nil || oOff <= prevOff || first+oOff > len(decoded) {
 				continue
 			}
+			prevOff = oOff
 			entries = append(entries, entry{num: oNum, off: oOff})
 		}
 		for k, e := range entries {
 			start := first + e.off
 			end := len(decoded)
-			if k+1 < len(entries) && first+entries[k+1].off <= len(decoded) {
+			if k+1 < len(entries) {
 				end = first + entries[k+1].off
 			}
 			if start < 0 || start >= end || end > len(decoded) {
@@ -457,6 +475,11 @@ func parsePDFObjects(data []byte) map[int]*pdfObject {
 			}
 			if _, exists := objects[e.num]; exists {
 				continue
+			}
+			// 拷贝总量计入同一预算：每个对象至多拷贝一次、区间互不重叠，总量不超过解压缓冲本身
+			objStmDecompressed += end - start
+			if objStmDecompressed > maxPDFTotalDecompressed {
+				break
 			}
 			// 必须拷贝：切片会钉住整个 ObjStm 解压缓冲，多个大 ObjStm 各钉一份 32MB
 			body := append([]byte(nil), bytes.TrimSpace(decoded[start:end])...)

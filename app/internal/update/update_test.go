@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -423,17 +424,23 @@ func TestEnsureRuntimeNeedsInstalledRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 目录里没有 bun：内置那份还没复制过来，交给 ensureRuntime，不在这里下载
+	// 目录里没有 bun（thin 包：没有内置副本可复制）：应去清单自举。
+	// 这里清单没有 runtime 段，所以拿不到可装的包、保持现状（不下载、不报错）。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"version":"0.2.0","artifacts":[]}`))
+	}))
+	defer server.Close()
 	dir := filepath.Join(t.TempDir(), "runtime")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := EnsureRuntime(context.Background(), "https://example.test/latest.json", pub, dir)
+	got, err := EnsureRuntime(context.Background(), server.URL+"/latest.json", pub, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "" {
-		t.Errorf("没有已装运行时时应当什么都不做，得到 %q", got)
+		t.Errorf("清单没有 runtime 段时应当什么都不做，得到 %q", got)
 	}
 }
 
@@ -475,4 +482,73 @@ func TestVerifyArtifact(t *testing.T) {
 	if err := verifyArtifact(bad, sum, pub); err == nil {
 		t.Error("不认识的签名算法应当失败")
 	}
+}
+
+// 版本地板比对：无数字的「版本」不能绕过/毒化地板；超长数字段不溢出成负数翻转序关系。
+func TestCompareRuntimeVersionsEdgeCases(t *testing.T) {
+	if got := compareRuntimeVersions("bun999999999", "bun1.2.3"); got <= 0 {
+		t.Errorf("大数字段应判更大，得到 %d", got)
+	}
+	if got := compareRuntimeVersions("nodigits", "bun1.2.3"); got >= 0 {
+		t.Errorf("无数字版本应判更老（被地板拒绝），得到 %d", got)
+	}
+	if got := compareRuntimeVersions("bun1.2.3", "nodigits"); got <= 0 {
+		t.Errorf("有数字版本应判比无数字更新，得到 %d", got)
+	}
+	huge := "bun" + strings.Repeat("9", 40) + "+pi1"
+	if got := compareRuntimeVersions(huge, "bun1.0.0"); got <= 0 {
+		t.Errorf("超长数字段饱和后仍应判更大，得到 %d", got)
+	}
+}
+
+// 下载限长：清单声明超过绝对上限时请求前拒绝；expectedSize=0 用绝对上限流式截断。
+func TestDownloadToRejectsOversizedExpected(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("payload"))
+	}))
+	defer server.Close()
+
+	f, err := os.CreateTemp(t.TempDir(), "dl-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := downloadTo(context.Background(), server.URL+"/x.zip", f, maxRuntimeDownloadBytes+1); err == nil {
+		t.Fatal("清单声明超过绝对上限应直接拒绝")
+	}
+}
+
+// 重定向：https→http 降级与跳到回环 http 都应被逐跳复查拦下。
+func TestSafeDownloadClientRejectsDowngradeRedirect(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("insecure"))
+	}))
+	defer plain.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/file", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	// 起点本身是 http 回环（允许），再跳到另一个 http 回环——降级规则针对 https 起点；
+	// 这里以 https 起点经自签不可用例行（httptest TLS 证书不受信），只验证逐跳检查函数本身拒绝 http 目标 from https via。
+	via := []*http.Request{{URL: mustParseURL(t, "https://example.test/a.zip")}}
+	req := httptest.NewRequest(http.MethodGet, plain.URL+"/file", nil)
+	client := safeDownloadClient()
+	if client.CheckRedirect == nil {
+		t.Fatal("缺少 CheckRedirect")
+	}
+	if err := client.CheckRedirect(req, via); err == nil {
+		t.Fatal("https→http 降级重定向应被拒绝")
+	}
+	_ = redirector
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -41,6 +42,10 @@ type Service struct {
 	up      *updater.Updater
 	current string
 	emit    func(string, any)
+
+	// installMu 串行完整安装流程（prepare 在调用方、service 内只锁 DownloadAndInstall 段，
+	// 调用方层面的 prepareUpdate 竞态由 main 的安装入口顺序保证；这里防双击并发 Install 互踩状态）
+	installMu sync.Mutex
 
 	mu   sync.Mutex
 	last *updater.Release
@@ -108,7 +113,9 @@ func New(currentVersion, manifestURL, publicKeyBase64 string, emit func(string, 
 		},
 	})
 
-	provider, err := endpoint.New(endpoint.Config{URL: manifestURL})
+	// 不设 http.Client 总超时：更新包约 70MB，慢网络上 30s 必然下不完；
+	// 总时限改由 Install 的 ctx（30 分钟）控制，与运行时下载口径一致。
+	provider, err := endpoint.New(endpoint.Config{URL: manifestURL, HTTPClient: &http.Client{}})
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +169,14 @@ func (s *Service) Check(ctx context.Context) (Info, error) {
 }
 
 func (s *Service) Install(ctx context.Context) error {
+	if !s.installMu.TryLock() {
+		return errors.New("更新正在安装中，请稍候")
+	}
+	defer s.installMu.Unlock()
+	// 总时限兜底：自定义 client 无总超时，ctx 到期即取消下载（与运行时下载的 30 分钟口径一致）
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+
 	s.mu.Lock()
 	hasRelease := s.last != nil
 	version := ""
@@ -384,11 +399,10 @@ func EnsureRuntime(ctx context.Context, manifestURL string, publicKey ed25519.Pu
 		// 没有公钥的构建本来就不该装任何东西（与 UpdateAPI.Install 的口径一致）
 		return "", nil
 	}
-	if !hasRuntimeBin(dir) {
-		// 还没有已安装的运行时：内置的那份由 ensureRuntime 负责复制
-		return "", nil
-	}
-
+	reconcileRuntimeDir(dir)
+	// 没有已装运行时（thin 包无内置 runtime、或 appdata 里被删/损坏）时同样允许从清单自举下载：
+	// 此前直接返回假设由 ensureRuntime 复制，但 thin 包根本没有可复制的那份，运行时永久不可用。
+	// 有内置副本的包在 EnsureRuntime 之前已被 ensureRuntime 复制好，走下面的版本比对路径。
 	doc, err := fetchManifest(ctx, manifestURL)
 	if err != nil {
 		return "", err
@@ -436,6 +450,10 @@ func runtimeVersionFloor(dir string) string {
 }
 
 func rememberRuntimeVersion(dir, version string) {
+	// 无数字的「版本」没有序意义，不写入地板（防被清单改写成 bun999… 之类毒化地板后永久拒绝合法更新）
+	if len(runtimeVersionNumbers(version)) == 0 {
+		return
+	}
 	if compareRuntimeVersions(version, runtimeVersionFloor(dir)) < 0 {
 		return
 	}
@@ -445,13 +463,20 @@ func rememberRuntimeVersion(dir, version string) {
 
 var runtimeVersionNumRe = regexp.MustCompile(`\d+`)
 
-// compareRuntimeVersions 按版本号里的数字序比较；任一侧无数字时按相等处理
-// （相等字符串已由调用方先行处理；格式变更时不误拦新版本）。
+// compareRuntimeVersions 按版本号里的数字序比较。
+// 无数字一侧视为「更老」：此前任一侧无数字都按相等，清单元数据被改成无数字字符串即可绕过地板、
+// 或写成 bun999… 把地板毒到合法版本永远够不着；现在无数字相对有数字恒判负，地板只在拿到可比版本时推进。
 func compareRuntimeVersions(a, b string) int {
 	na := runtimeVersionNumbers(a)
 	nb := runtimeVersionNumbers(b)
-	if len(na) == 0 || len(nb) == 0 {
-		return 0
+	if len(na) == 0 && len(nb) == 0 {
+		return strings.Compare(a, b)
+	}
+	if len(na) == 0 {
+		return -1
+	}
+	if len(nb) == 0 {
+		return 1
 	}
 	for i := 0; i < len(na) || i < len(nb); i++ {
 		var x, y int
@@ -475,13 +500,40 @@ func runtimeVersionNumbers(v string) []int {
 	fields := runtimeVersionNumRe.FindAllString(v, -1)
 	out := make([]int, 0, len(fields))
 	for _, f := range fields {
+		// 饱和累加：超长数字段直接乘加会溢出成负数干扰比较，钳到一个足够大的上限即可保持序关系
 		n := 0
 		for _, r := range f {
+			if n > 1<<60 {
+				n = 1 << 62
+				continue
+			}
 			n = n*10 + int(r-'0')
 		}
 		out = append(out, n)
 	}
 	return out
+}
+
+// reconcileRuntimeDir 启动时对账中断的目录替换：swapDir 两次 rename 之间被杀进程/断电会留下
+// 「目标缺失、.old 完整」或残留 staging。目标不在但有完整 .old 时恢复之；残留 staging 直接清掉。
+func reconcileRuntimeDir(dir string) {
+	parent := filepath.Dir(dir)
+	if !hasRuntimeBin(dir) {
+		if olds, err := filepath.Glob(filepath.Join(parent, filepath.Base(dir)+".old-*")); err == nil {
+			for _, old := range olds {
+				if hasRuntimeBin(old) {
+					_ = os.Rename(old, dir)
+					break
+				}
+			}
+		}
+	}
+	if staging, err := filepath.Glob(filepath.Join(parent, ".runtime-staging-*")); err == nil {
+		for _, path := range staging {
+			_ = os.RemoveAll(path)
+		}
+	}
+	_ = os.RemoveAll(filepath.Join(parent, ".runtime-staging"))
 }
 
 // hasRuntimeBin 报告 dir 里有没有 bun 可执行文件（名字按平台不同）。
@@ -500,6 +552,25 @@ type manifestDoc struct {
 	Runtime       *manifestRuntime `json:"runtime"`
 }
 
+// safeDownloadClient 逐跳复查重定向：每跳都过 checkDownloadURL，且禁止 https→http 降级
+// （DefaultClient 自动跟随重定向只查初始 URL，可被跳到明文 http 或回环地址）。
+func safeDownloadClient() *http.Client {
+	return &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("重定向次数过多")
+			}
+			if err := checkDownloadURL(req.URL.String()); err != nil {
+				return err
+			}
+			if via[0].URL.Scheme == "https" && req.URL.Scheme == "http" {
+				return errors.New("拒绝 https 到 http 的降级重定向")
+			}
+			return nil
+		},
+	}
+}
+
 func fetchManifest(ctx context.Context, url string) (*manifestDoc, error) {
 	if err := checkDownloadURL(url); err != nil {
 		return nil, err
@@ -511,7 +582,7 @@ func fetchManifest(ctx context.Context, url string) (*manifestDoc, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	res, err := http.DefaultClient.Do(req)
+	res, err := safeDownloadClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("更新清单: %w", err)
 	}
@@ -571,17 +642,27 @@ func installRuntime(ctx context.Context, a manifestArtifact, version, dir string
 		return err
 	}
 
-	staging := filepath.Join(parent, ".runtime-staging")
-	if err := os.RemoveAll(staging); err != nil {
+	var stagingSuffix [3]byte
+	if _, err := rand.Read(stagingSuffix[:]); err != nil {
 		return err
 	}
+	staging := filepath.Join(parent, ".runtime-staging-"+hex.EncodeToString(stagingSuffix[:]))
 	if err := unzipRuntime(blobPath, staging); err != nil {
 		os.RemoveAll(staging)
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(staging, runtimeVersionFile), []byte(version+"\n"), 0o644); err != nil {
+	// 包内 VERSION 是签名覆盖到的字节事实：清单声明版本必须与之逐字一致才认。
+	// 此前直接拿清单 version 覆盖写 VERSION，能改清单者把旧合法签名 zip 配任意大版本号投毒地板/绕过比对。
+	zipVersion := RuntimeVersionIn(staging)
+	if zipVersion != "" && zipVersion != version {
 		os.RemoveAll(staging)
-		return err
+		return fmt.Errorf("运行时包内版本 %q 与清单声明 %q 不一致，拒绝安装", zipVersion, version)
+	}
+	if zipVersion == "" {
+		if err := os.WriteFile(filepath.Join(staging, runtimeVersionFile), []byte(version+"\n"), 0o644); err != nil {
+			os.RemoveAll(staging)
+			return err
+		}
 	}
 	if !hasRuntimeBin(staging) {
 		os.RemoveAll(staging)
@@ -603,11 +684,19 @@ func downloadTo(ctx context.Context, url string, f *os.File, expectedSize int64)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	// 期望大小同样受绝对上限约束：清单里 Size 是未签名可改字段，天文数字不能当限长放行无限流
+	if expectedSize > maxRuntimeDownloadBytes {
+		return zero, fmt.Errorf("清单声明的下载大小 %d 超过上限", expectedSize)
+	}
+	var limit int64 = maxRuntimeDownloadBytes
+	if expectedSize > 0 {
+		limit = expectedSize
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return zero, err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := safeDownloadClient().Do(req)
 	if err != nil {
 		return zero, fmt.Errorf("下载运行时: %w", err)
 	}
@@ -615,9 +704,8 @@ func downloadTo(ctx context.Context, url string, f *os.File, expectedSize int64)
 	if res.StatusCode != http.StatusOK {
 		return zero, fmt.Errorf("下载运行时: %s", res.Status)
 	}
-	var limit int64 = maxRuntimeDownloadBytes
-	if expectedSize > 0 {
-		limit = expectedSize
+	if res.ContentLength > limit {
+		return zero, fmt.Errorf("下载内容声明大小 %d 超过上限 %d", res.ContentLength, limit)
 	}
 	h := sha256.New()
 	written, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(res.Body, limit+1))
@@ -777,10 +865,12 @@ func writeZipEntry(f *zip.File, target string) (int64, error) {
 // swapDir 用 staging 换掉 dir：先把旧的挪开（Windows 上目录不能直接覆盖），
 // 换不上就把旧的放回去。任何时刻 dir 都是完整的——要么旧的，要么新的。
 func swapDir(staging, dir string) error {
-	old := dir + ".old"
-	if err := os.RemoveAll(old); err != nil {
+	// .old 用唯一名：固定名在 Windows 上被占用删不掉时会让之后每次更新都卡在这里；唯一名绕行，残留由对账清理
+	var suffix [3]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
 	}
+	old := dir + ".old-" + hex.EncodeToString(suffix[:])
 	hadOld := false
 	if _, err := os.Stat(dir); err == nil {
 		if err := os.Rename(dir, old); err != nil {

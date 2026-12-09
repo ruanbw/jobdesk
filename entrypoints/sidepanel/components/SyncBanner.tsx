@@ -8,11 +8,20 @@ interface Props {
   state: SyncState | null
   retrying: boolean
   onRetry: () => void
+  /** 重试动作本身失败（消息通道/存储异常）时的反馈，与同步状态本身分开显示 */
+  retryError?: string
 }
 
 const hint = (error?: string) => describeFetchError(error)
 
-export function SyncBanner({ state, retrying, onRetry }: Props) {
+export function SyncBanner({ state, retrying, onRetry, retryError }: Props) {
+  if (retryError) {
+    return (
+      <div className="rounded-xl border border-danger/30 bg-danger-soft px-3.5 py-3 text-[12px] leading-snug text-danger">
+        重试失败：{retryError}
+      </div>
+    )
+  }
   if (!state || state.ok) return null
 
   return (

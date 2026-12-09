@@ -197,6 +197,9 @@ async function handle(message: Message | undefined) {
   }
 
   if (message.type === 'GET_LIST_CONTEXT') {
+    // 拉取开始时的本地规则快照：岗位列表请求可能拖很久，期间另一上下文存了新规则，
+    // 不能让随后才应用的旧远端设置快照把新规则冲掉（应用前比对快照未变才写）
+    const localRulesAtStart = JSON.stringify(await loadCachedFilterRules());
     const [jobsResult, settingsResult] = await Promise.allSettled([api.listJobs(200), api.getSettings()]);
 
     const viewedJobs: Record<string, ViewedJobSummary> = {};
@@ -219,7 +222,11 @@ async function handle(message: Message | undefined) {
     if (await hasPendingFilterRules()) {
       // 本地有还没推上去的修改：别用远端旧值覆盖，等 alarm 补推成功再说
       filterRules = await loadCachedFilterRules();
-    } else if (settingsResult.status === 'fulfilled' && settingsResult.value.filterRules) {
+    } else if (
+      settingsResult.status === 'fulfilled' &&
+      settingsResult.value.filterRules &&
+      JSON.stringify(await loadCachedFilterRules()) === localRulesAtStart
+    ) {
       filterRules = await saveCachedFilterRules(settingsResult.value.filterRules);
     } else {
       filterRules = await loadCachedFilterRules();

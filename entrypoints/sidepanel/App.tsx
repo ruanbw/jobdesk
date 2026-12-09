@@ -21,7 +21,7 @@ export default function App() {
   const { jobs, loading: jobsLoading, offline: jobsOffline, pending, refresh: refreshJobs } = useJobs()
   const { resume, notice, syncing, offline: resumeOffline, sync } = useResume()
   const { ready: modelReady, offline: modelOffline } = useModelStatus()
-  const { state: syncState, retrying, retry } = useSyncState()
+  const { state: syncState, retrying, retry, retryError } = useSyncState()
   const [view, setView] = useState<View>('current')
 
   const savedJob = useMemo(() => {
@@ -110,7 +110,7 @@ export default function App() {
           variant="subtle"
           title="扩展设置"
           aria-label="打开扩展设置"
-          onClick={() => void browser.runtime.openOptionsPage()}
+          onClick={() => void browser.runtime.openOptionsPage().catch(() => {})}
         >
           <IconSettings size={16} />
         </Button>
@@ -120,8 +120,10 @@ export default function App() {
         <SyncBanner
           state={syncState}
           retrying={retrying}
+          retryError={retryError}
           onRetry={() => {
-            void retry().then(() => void refreshJobs())
+            // 无论重试成功与否都刷新岗位列表：失败时状态横幅会给出原因，列表不该停在旧数据
+            void retry().finally(() => void refreshJobs())
           }}
         />
 
@@ -132,7 +134,7 @@ export default function App() {
             loading={jobsLoading}
             offline={jobsOffline}
             pending={pending}
-            onOpen={(url) => void browser.tabs.create({ url })}
+            onOpen={(url) => void browser.tabs.create({ url }).catch(() => {})}
           />
         )}
         {view === 'mine' && (

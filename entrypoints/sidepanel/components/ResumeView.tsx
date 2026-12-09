@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Resume } from '@/lib/api.ts'
+import type { ResumeNotice } from '../hooks/useResume'
 import { Button, Description, Hint, Notice, cn } from '../ui'
 import { IconCheck, IconChevronDown, IconCopy, IconRefresh } from '../ui/icons.tsx'
 
 interface Props {
   resume: Resume | null
-  notice: string
+  notice: ResumeNotice | null
   syncing: boolean
   offline: boolean
   onSync: () => void
@@ -103,7 +104,7 @@ export function ResumeView({ resume, notice, syncing, offline, onSync }: Props) 
         </div>
       )}
 
-      {notice && <Notice kind="ok">{notice}</Notice>}
+      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
         <Button variant="primary" size="sm" onClick={onSync} disabled={syncing}>

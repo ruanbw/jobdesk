@@ -5,6 +5,7 @@ import {
   DEFAULT_FILTER_RULES,
   api,
   getSettings,
+  normalizeBaseUrl,
   normalizeFilterRules,
   saveFilterRules,
   saveSettings,
@@ -242,32 +243,29 @@ export default function App() {
     }
   }, [])
 
-  const normalizeBaseUrl = (raw: string): string | null => {
-    const candidate = raw.trim() || DEFAULT_BASE_URL
-    try {
-      const parsed = new URL(candidate)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-      return candidate.replace(/\/+$/, '')
-    } catch {
-      return null
-    }
-  }
+  // 与 lib/api 的归一化共用同一套规则（只接受 http 回环地址、剥掉路径/查询/凭据）：
+  // 此前这里接受 https 与任意主机、原样保留路径查询，保存成功但请求永远失败、还可能明文发令牌
+  const normalizeBaseUrlInput = (raw: string): string | null => normalizeBaseUrl(raw.trim() || DEFAULT_BASE_URL)
 
   const onSave = async () => {
-    const normalized = normalizeBaseUrl(baseUrl)
+    const normalized = normalizeBaseUrlInput(baseUrl)
     if (!normalized) {
-      setStatus({ text: '接口地址格式不正确，请填写 http:// 或 https:// 开头的地址', kind: 'error' })
+      setStatus({ text: '接口地址必须是本机回环 HTTP 地址，例如 http://127.0.0.1:7382（桌面端只监听本机）', kind: 'error' })
       return
     }
     setBaseUrl(normalized)
-    await saveSettings({ baseUrl: normalized, token: apiToken.trim() })
-    setStatus({ text: '接口地址已保存', kind: 'ok' })
+    try {
+      await saveSettings({ baseUrl: normalized, token: apiToken.trim() })
+      setStatus({ text: '接口地址已保存', kind: 'ok' })
+    } catch (err) {
+      setStatus({ text: `保存失败：${err instanceof Error ? err.message : String(err)}`, kind: 'error' })
+    }
   }
 
   const onTest = async () => {
-    const normalized = normalizeBaseUrl(baseUrl)
+    const normalized = normalizeBaseUrlInput(baseUrl)
     if (!normalized) {
-      setStatus({ text: '接口地址格式不正确，请填写 http:// 或 https:// 开头的地址', kind: 'error' })
+      setStatus({ text: '接口地址必须是本机回环 HTTP 地址，例如 http://127.0.0.1:7382（桌面端只监听本机）', kind: 'error' })
       return
     }
     setBusy(true)
@@ -290,8 +288,12 @@ export default function App() {
 
   const onPickTheme = async (next: Theme) => {
     setTheme(next)
-    const synced = await saveTheme(next)
-    setThemeNotice(synced ? '主题已更新并同步至 JobDesk 桌面端' : '主题已保存在本扩展（桌面端未运行，下次启动可同步）')
+    try {
+      const synced = await saveTheme(next)
+      setThemeNotice(synced ? '主题已更新并同步至 JobDesk 桌面端' : '主题已保存在本扩展（桌面端未运行，下次启动可同步）')
+    } catch (err) {
+      setThemeNotice(`主题保存失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const onSaveFilterRules = async () => {
@@ -337,6 +339,11 @@ export default function App() {
       setFilterStatus({
         text: synced ? '已恢复默认排雷规则并同步至桌面端' : '已恢复默认排雷规则，桌面端连上后会同步',
         kind: synced ? 'ok' : 'muted',
+      })
+    } catch (err) {
+      setFilterStatus({
+        text: `保存失败：${err instanceof Error ? err.message : String(err)}`,
+        kind: 'error',
       })
     } finally {
       setFilterBusy(false)

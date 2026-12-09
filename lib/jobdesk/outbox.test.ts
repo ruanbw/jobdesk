@@ -179,6 +179,34 @@ test('flush：队头被 4xx 永久拒绝满 3 次后丢弃死信，后面的记�
   }
 });
 
+test('flush：401（令牌不符）不计入死信，修好令牌后仍能送达', async () => {
+  const unauthorized = installFetch(() => new Response('token mismatch', { status: 401 }));
+  try {
+    await enqueue(visit('j1', 1));
+    await enqueue(visit('j2', 1));
+
+    // 连试三轮（此前是死信丢弃上限）：401 是配置问题不是数据毒丸，一条都不许丢
+    for (let round = 0; round < 3; round += 1) {
+      const result = await flush();
+      assert.equal(result.dropped ?? 0, 0, `第 ${round + 1} 轮 401 不应丢弃`);
+      assert.equal(result.pending, 2);
+      assert.match(result.error ?? '', /HTTP 401/);
+    }
+    assert.equal(await pendingCount(), 2);
+  } finally {
+    unauthorized.restore();
+  }
+
+  const ok = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const retry = await flush();
+    assert.equal(retry.sent, 2, '令牌修好后队列里的记录应全部送达');
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    ok.restore();
+  }
+});
+
 test('flushAndReport：把最近一次同步结果写进 storage 供面板展示', async () => {
   const ok = installFetch(() => jsonResponse({ ok: true }));
   try {

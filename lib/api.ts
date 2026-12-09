@@ -279,10 +279,15 @@ export function httpStatusOf(err: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
-/** 4xx（429/408 除外）多半是这条数据本身被服务端拒绝，重试也不会变，调用方应计次丢弃 */
+/** 这条数据本身被拒绝（400 等校验错误）才算永久错误，重试也不会变，调用方应计次丢弃。
+ *  401（令牌不符）/403（来源被拒）/404/405（桌面端版本不符）不是数据问题：
+ *  用户修复令牌或升级桌面端后同一条数据仍应送达。若把它们计入死信次数，
+ *  队列会在用户来得及修复前把岗位/访问逐条丢弃，所以只停队重试、不计数。 */
+const NON_PERMANENT_STATUSES = new Set([401, 403, 404, 405, 408, 429]);
+
 export function isPermanentHttpError(err: unknown): boolean {
   const status = httpStatusOf(err);
-  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  return status !== undefined && status >= 400 && status < 500 && !NON_PERMANENT_STATUSES.has(status);
 }
 
 async function request<T>(

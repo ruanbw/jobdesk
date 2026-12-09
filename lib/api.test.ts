@@ -9,6 +9,7 @@ import {
   api,
   getSettings,
   hasPendingFilterRules,
+  isPermanentHttpError,
   loadCachedFilterRules,
   saveCachedFilterRules,
   saveFilterRules,
@@ -64,6 +65,23 @@ test('request：去掉 baseUrl 末尾斜杠、带上 JSON 头，并把非 2xx �
   } finally {
     failing.restore();
   }
+});
+
+test('isPermanentHttpError：只有数据校验类 4xx 算永久错误，令牌/版本类不算', () => {
+  const errWithStatus = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+  // 数据本身的问题：重试也不会变，可以计次丢弃
+  for (const status of [400, 409, 410, 413, 422]) {
+    assert.equal(isPermanentHttpError(errWithStatus(status)), true, `HTTP ${status} 应为永久错误`);
+  }
+  // 令牌不符 / 来源被拒 / 桌面端版本不符：修复后同一条数据仍应送达，不能计入死信丢弃
+  for (const status of [401, 403, 404, 405, 408, 429]) {
+    assert.equal(isPermanentHttpError(errWithStatus(status)), false, `HTTP ${status} 不应为永久错误`);
+  }
+  for (const status of [200, 500, 502]) {
+    assert.equal(isPermanentHttpError(errWithStatus(status)), false, `HTTP ${status} 不应为永久错误`);
+  }
+  assert.equal(isPermanentHttpError(new Error('Failed to fetch')), false);
+  assert.equal(isPermanentHttpError(undefined), false);
 });
 
 test('api.postJob / postVisit / postResume：上报体形状正确', async () => {

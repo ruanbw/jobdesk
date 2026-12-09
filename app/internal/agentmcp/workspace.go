@@ -190,25 +190,39 @@ func workspaceGrep(root, pattern, path string) (string, bool) {
 			}
 			return nil
 		}
+		// 符号链接条目一律跳过：基路径的包含性校验拦不住「文件是链接、目标在工作区外」，
+		// WalkDir 的 d.Info()/os.Open 会跟随链接读到外部文件（此前可搜出 models.json 的密钥行）
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil || info.Size() > workspaceFileCap {
 			return nil
 		}
+		// 纵深复核：解析后仍须在工作区内（防遍历途中条目被替换等竞态）
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			return nil
+		}
+		if relCheck, relErr := filepath.Rel(root, resolved); relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+			return nil
+		}
 		scanned++
-		f, err := os.Open(p)
+		f, err := os.Open(resolved)
 		if err != nil {
 			return nil
 		}
 		defer f.Close()
-		rel, _ := filepath.Rel(root, p)
+		rel, _ := filepath.Rel(root, resolved)
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 0, 64*1024), 256*1024)
 		lineNo := 0
 		binary := false
+		var fileMatches []string
 		for scanner.Scan() {
 			lineNo++
 			line := scanner.Text()
-			if lineNo <= 2 && strings.IndexByte(line, 0) >= 0 {
+			if strings.IndexByte(line, 0) >= 0 {
 				binary = true
 				break
 			}
@@ -218,12 +232,15 @@ func workspaceGrep(root, pattern, path string) (string, bool) {
 			if len(line) > workspaceMatchLen {
 				line = line[:workspaceMatchLen] + "…"
 			}
-			matches = append(matches, fmt.Sprintf("%s:%d: %s", rel, lineNo, line))
-			if len(matches) >= workspaceGrepCap {
+			fileMatches = append(fileMatches, fmt.Sprintf("%s:%d: %s", rel, lineNo, line))
+			if len(fileMatches)+len(matches) >= workspaceGrepCap {
 				break
 			}
 		}
-		_ = binary
+		// 二进制文件整份丢弃：此前检出后被直接忽略，前两行之后出现 NUL 时已收集的匹配仍会泄漏
+		if !binary {
+			matches = append(matches, fileMatches...)
+		}
 		return nil
 	}
 	if info, err := os.Stat(base); err == nil && !info.IsDir() {

@@ -45,6 +45,18 @@ func TestWorkspaceToolsStayInRoot(t *testing.T) {
 	if !isErr {
 		t.Fatalf(".. 逃逸应被拒绝: %q", text)
 	}
+	// grep 遍历时遇到指向外部的符号链接文件也不得跟随（基路径校验拦不住条目级链接）
+	text, isErr = callWorkspace(opts, "workspace_grep", json.RawMessage(`{"pattern":"SECRET"}`))
+	if strings.Contains(text, "SECRET") {
+		t.Fatalf("grep 不得跟随符号链接读外部文件: %q", text)
+	}
+	// 二进制文件（中段出现 NUL）已收集的匹配也应整份丢弃
+	if err := os.WriteFile(filepath.Join(root, "bin.dat"), []byte("电话在第一行\n第二\x00行"), 0o600); err == nil {
+		text, _ = callWorkspace(opts, "workspace_grep", json.RawMessage(`{"pattern":"电话"}`))
+		if strings.Contains(text, "bin.dat") {
+			t.Fatalf("二进制文件的匹配不应出现: %q", text)
+		}
+	}
 	// ls 与 grep 在根内工作
 	text, isErr = callWorkspace(opts, "workspace_ls", json.RawMessage(`{}`))
 	if isErr || !strings.Contains(text, "context/") {

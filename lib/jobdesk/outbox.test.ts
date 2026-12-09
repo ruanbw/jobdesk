@@ -246,6 +246,26 @@ test('flush：401（令牌不符）不计入死信，修好令牌后仍能送达
   }
 });
 
+test('flush：毒丸被重新入队时保留死信计数，仍在第 3 次被丢弃', async () => {
+  const poisonFirst = installFetch((call) =>
+    call.url.endsWith('/api/visits') && (bodyOf(call) as { jobId?: string }).jobId === 'poison'
+      ? new Response('bad job', { status: 400 })
+      : jsonResponse({ ok: true }),
+  );
+  try {
+    await enqueue(visit('poison', 1));
+    await flush(); // 第 1 次拒绝，attempts=1
+    await enqueue(visit('poison', 2)); // SPA 里再次采集同岗位：覆盖 payload，计数不能清零
+    const second = await flush();
+    assert.equal(second.dropped ?? 0, 0, '第 2 次拒绝不丢弃');
+    const third = await flush();
+    assert.equal(third.dropped, 1, '第 3 次拒绝应丢弃（计数未被重新入队重置）');
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    poisonFirst.restore();
+  }
+});
+
 test('flushAndReport：把最近一次同步结果写进 storage 供面板展示', async () => {
   const ok = installFetch(() => jsonResponse({ ok: true }));
   try {

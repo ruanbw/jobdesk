@@ -94,7 +94,13 @@ export function enqueue(op: OutboxOp): Promise<void> {
   return withStorageLock(async () => {
     const ops = await read();
     const key = opKey(stamped);
-    await write([...ops.filter((item) => opKey(item) !== key), stamped]);
+    // 同键重入队时保留旧条目的死信计数：否则永久 4xx 的毒丸在被丢弃前被再次访问就重置计数，靠退队尾续命
+    const previous = ops.find((item) => opKey(item) === key);
+    const merged: OutboxOp =
+      previous?.attempts !== undefined && stamped.attempts === undefined
+        ? { ...stamped, attempts: previous.attempts }
+        : stamped;
+    await write([...ops.filter((item) => opKey(item) !== key), merged]);
   });
 }
 
@@ -206,7 +212,13 @@ export async function enqueueAndFlush(op: OutboxOp): Promise<FlushResult> {
 }
 
 export async function flushAndReport(): Promise<FlushResult> {
-  const result = await flush();
+  let result = await flush();
+  // flush 返回后到写 SyncState 之间若有新条目入队，result.pending 已过时：
+  // 复核一次真实待送数量，有积压就按未同步上报，避免面板在最长 1 分钟内误报已同步
+  if (!result.error && result.pending === 0) {
+    const actual = await pendingCount();
+    if (actual > 0) result = { ...result, pending: actual };
+  }
   if (result.sent === 0 && result.pending === 0 && !result.error) {
     const stored = await browser.storage.local.get(SYNC_KEY);
     const prev = stored[SYNC_KEY] as SyncState | undefined;

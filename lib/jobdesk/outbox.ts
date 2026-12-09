@@ -5,7 +5,9 @@ import { api, isPermanentHttpError, type JobInput, type Resume } from '../api.ts
 export type OutboxOp =
   | { kind: 'job'; payload: JobInput; uid?: string; attempts?: number }
   | { kind: 'visit'; payload: { jobId: string; visitedAt: number }; uid?: string; attempts?: number }
-  | { kind: 'resume'; payload: Resume; uid?: string; attempts?: number };
+  | { kind: 'resume'; payload: Resume; uid?: string; attempts?: number }
+  | { kind: 'stage'; payload: { jobId: string; stage: string }; uid?: string; attempts?: number }
+  | { kind: 'note'; payload: { jobId: string; note: string }; uid?: string; attempts?: number };
 
 export interface FlushResult {
   sent: number;
@@ -54,12 +56,14 @@ function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
 function isValidOp(value: unknown): value is OutboxOp {
   if (!value || typeof value !== 'object') return false;
   const op = value as { kind?: unknown; payload?: unknown; uid?: unknown; attempts?: unknown };
-  if (typeof op.kind !== 'string' || !['job', 'visit', 'resume'].includes(op.kind)) return false;
+  if (typeof op.kind !== 'string' || !['job', 'visit', 'resume', 'stage', 'note'].includes(op.kind)) return false;
   if (!op.payload || typeof op.payload !== 'object') return false;
   const payload = op.payload as Record<string, unknown>;
   if (op.kind === 'job' && (typeof payload.id !== 'string' || !payload.id)) return false;
   if (op.kind === 'visit' && (typeof payload.jobId !== 'string' || !payload.jobId)) return false;
   if (op.kind === 'visit' && payload.visitedAt !== undefined && typeof payload.visitedAt !== 'number') return false;
+  if (op.kind === 'stage' && (typeof payload.jobId !== 'string' || !payload.jobId || typeof payload.stage !== 'string')) return false;
+  if (op.kind === 'note' && (typeof payload.jobId !== 'string' || !payload.jobId || typeof payload.note !== 'string')) return false;
   if (op.uid !== undefined && typeof op.uid !== 'string') return false;
   if (op.attempts !== undefined && (typeof op.attempts !== 'number' || !Number.isFinite(op.attempts))) return false;
   return true;
@@ -85,6 +89,8 @@ async function write(ops: OutboxOp[]): Promise<void> {
 function opKey(op: OutboxOp): string {
   if (op.kind === 'resume') return 'resume';
   if (op.kind === 'job') return `job:${op.payload.id}`;
+  if (op.kind === 'stage') return `stage:${op.payload.jobId}`;
+  if (op.kind === 'note') return `note:${op.payload.jobId}`;
   return `visit:${op.payload.jobId}`;
 }
 
@@ -112,6 +118,8 @@ export async function pendingCount(): Promise<number> {
 async function send(op: OutboxOp): Promise<void> {
   if (op.kind === 'job') await api.postJob(op.payload);
   else if (op.kind === 'visit') await api.postVisit(op.payload.jobId, op.payload.visitedAt);
+  else if (op.kind === 'stage') await api.updateJobStage(op.payload.jobId, op.payload.stage as never);
+  else if (op.kind === 'note') await api.updateJobNote(op.payload.jobId, op.payload.note);
   else await api.postResume(op.payload);
 }
 

@@ -266,6 +266,34 @@ test('flush：毒丸被重新入队时保留死信计数，仍在第 3 次被丢
   }
 });
 
+test('enqueue：阶段与备注各自按岗位去重、互不覆盖，离线落袋后恢复补传', async () => {
+  await enqueue({ kind: 'note', payload: { jobId: 'j1', note: '旧备注' } });
+  await enqueue({ kind: 'stage', payload: { jobId: 'j1', stage: 'applied' } });
+  await enqueue({ kind: 'note', payload: { jobId: 'j1', note: '新备注' } });
+  assert.equal(await pendingCount(), 2, '备注只留最新一条、阶段独立一条');
+
+  const offline = offlineFetch();
+  try {
+    const result = await flush();
+    assert.equal(result.pending, 2, '桌面端离线时阶段/备注留在队列里而不是丢失');
+  } finally {
+    offline.restore();
+  }
+
+  const fetchStub = installFetch(() => jsonResponse({ ok: true }));
+  try {
+    const result = await flush();
+    assert.equal(result.sent, 2);
+    const urls = fetchStub.calls.map((c) => c.url);
+    assert.ok(urls.some((u) => u.endsWith('/api/jobs/stage')));
+    assert.ok(urls.some((u) => u.endsWith('/api/jobs/note')));
+    assert.equal((bodyOf(fetchStub.calls.find((c) => c.url.endsWith('/api/jobs/note'))!) as { note: string }).note, '新备注');
+    assert.equal(await pendingCount(), 0);
+  } finally {
+    fetchStub.restore();
+  }
+});
+
 test('flushAndReport：把最近一次同步结果写进 storage 供面板展示', async () => {
   const ok = installFetch(() => jsonResponse({ ok: true }));
   try {

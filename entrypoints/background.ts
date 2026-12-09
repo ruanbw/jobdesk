@@ -229,12 +229,17 @@ async function handle(message: Message | undefined) {
     return result;
   }
 
+  // 阶段/备注走离线队列：桌面端离线时先落袋（queued），恢复后自动补传，不再直连失败即丢
   if (message.type === 'UPDATE_JOB_STAGE') {
-    return api.updateJobStage(message.jobId, message.stage);
+    if (!message.jobId) return { queued: false, error: '缺少岗位 ID' };
+    await enqueue({ kind: 'stage', payload: { jobId: message.jobId, stage: message.stage } });
+    return { queued: true, ...(await flushAndReport()) };
   }
 
   if (message.type === 'UPDATE_JOB_NOTE') {
-    return api.updateJobNote(message.jobId, message.note);
+    if (!message.jobId) return { queued: false, error: '缺少岗位 ID' };
+    await enqueue({ kind: 'note', payload: { jobId: message.jobId, note: message.note } });
+    return { queued: true, ...(await flushAndReport()) };
   }
 
   if (message.type === 'OPEN_OPTIONS') {

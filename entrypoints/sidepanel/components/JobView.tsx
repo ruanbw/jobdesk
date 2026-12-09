@@ -74,8 +74,12 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
   const [stage, setStage] = useState<JobStage>(() => savedJob?.stage ?? '')
   const [note, setNote] = useState(() => savedJob?.note ?? '')
   const [noteSaved, setNoteSaved] = useState(false)
-  const [progressBusy, setProgressBusy] = useState(false)
+  // 阶段与备注各用独立忙碌位：共用一个会让先完成的操作清零对方的忙碌，旧阶段请求随后失败回滚覆盖新选择
+  const [stageBusy, setStageBusy] = useState(false)
+  const [noteBusy, setNoteBusy] = useState(false)
   const [progressError, setProgressError] = useState('')
+  const stageSeqRef = useRef(0)
+  const noteSavingRef = useRef(false)
   const mountedRef = useRef(true)
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const generatedLocallyRef = useRef(false)
@@ -99,9 +103,12 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
       mountedRef.current = false
       for (const id of timersRef.current) clearTimeout(id)
       timersRef.current = []
-      // 未失焦就切走标签页时 onBlur 不会触发：卸载时把未保存的备注补存一次（不做 setState）
+      // 未失焦就切走标签页时 onBlur 不会触发：卸载时把未保存的备注交给 background 离线队列补存
+      //（直连 api 在桌面端离线时直接失败即丢；队列落袋后恢复自动补传）
       if (noteDirtyRef.current) {
-        void api.updateJobNote(jobId(job.url), noteRef.current).catch(() => {})
+        void browser.runtime
+          .sendMessage({ type: 'UPDATE_JOB_NOTE', jobId: jobId(job.url), note: noteRef.current })
+          .catch(() => {})
       }
     }
     // job 只在挂载时取一次（父级按 job.url 换 key 重挂载），无需进依赖
@@ -215,6 +222,12 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
       if (!tab?.id) return
+      // 点击时刻的活动标签页可能已切走（侧栏 200ms 防抖未重挂载）：必须仍是生成文案对应的岗位页才填，
+      // 否则会把甲岗位的打招呼语填进乙 HR 会话输入框
+      if (jobId(tab.url ?? '') !== jobId(job.url)) {
+        setError('当前标签页已切换，请回到该岗位的沟通页面再点「填入」')
+        return
+      }
       const res = (await browser.tabs.sendMessage(tab.id, { type: 'INSERT_TEXT', text: activeGreeting })) as
         | { ok?: boolean }
         | undefined
@@ -232,39 +245,63 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
   const changeStage = async (next: JobStage) => {
     if (next === stage) return
     const prev = stage
+    const seq = ++stageSeqRef.current
     stageTouchedRef.current = true
     setStage(next)
-    setProgressBusy(true)
+    setStageBusy(true)
     setProgressError('')
     try {
-      await api.updateJobStage(jobId(job.url), next)
+      // 经 background 离线队列：桌面端离线先落袋，恢复后自动补传；拿不到 queued 确认才回滚
+      const res = (await browser.runtime.sendMessage({
+        type: 'UPDATE_JOB_STAGE',
+        jobId: jobId(job.url),
+        stage: next,
+      })) as { queued?: boolean; error?: string } | undefined
+      if (!res?.queued) throw new Error(res?.error || '保存失败，请重试')
       onGenerated?.()
     } catch (err) {
-      setStage(prev)
-      setProgressError(err instanceof Error ? err.message : String(err))
+      // 只有仍是最新一次选择、且界面还停在本次乐观值时才回滚，旧失败不能覆盖较新的选择
+      if (stageSeqRef.current === seq) {
+        setStage((current) => (current === next ? prev : current))
+        setProgressError(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setProgressBusy(false)
+      if (stageSeqRef.current === seq) setStageBusy(false)
     }
   }
 
   const saveNote = async () => {
+    // 保存中再次失焦不叠发：完成后若期间又改了内容，finally 里用最新值补一轮
+    if (noteSavingRef.current) return
     // 没改过就不提交：savedJob 未及时到达时，空草稿会把已有备注写空
     if (!noteDirtyRef.current) return
-    if (note === (savedJob?.note ?? '')) {
+    const captured = noteRef.current
+    if (captured === (savedJob?.note ?? '')) {
       noteDirtyRef.current = false
       return
     }
-    setProgressBusy(true)
+    noteSavingRef.current = true
+    setNoteBusy(true)
     setProgressError('')
     try {
-      await api.updateJobNote(jobId(job.url), note)
-      noteDirtyRef.current = false
-      setNoteSaved(true)
+      const res = (await browser.runtime.sendMessage({
+        type: 'UPDATE_JOB_NOTE',
+        jobId: jobId(job.url),
+        note: captured,
+      })) as { queued?: boolean; error?: string } | undefined
+      if (!res?.queued) throw new Error(res?.error || '保存失败，请重试')
+      // 保存期间继续编辑过：不能清 dirty 标记（否则后续失焦因未 dirty 直接返回，新内容被服务端旧值覆盖）
+      if (noteRef.current === captured) {
+        noteDirtyRef.current = false
+        setNoteSaved(true)
+      }
       onGenerated?.()
     } catch (err) {
       setProgressError(err instanceof Error ? err.message : String(err))
     } finally {
-      setProgressBusy(false)
+      noteSavingRef.current = false
+      setNoteBusy(false)
+      if (noteDirtyRef.current && noteRef.current !== captured) void saveNote()
     }
   }
 
@@ -309,7 +346,7 @@ export function JobView({ job, savedJob, onRefresh, onGenerated, modelReady, mod
                 type="button"
                 role="radio"
                 aria-checked={active}
-                disabled={progressBusy}
+                disabled={stageBusy}
                 onClick={() => void changeStage(pill.value)}
                 className={cn(
                   'h-6 rounded-full px-2 text-[11.5px] transition-colors duration-150 disabled:opacity-45',

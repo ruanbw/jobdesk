@@ -30,8 +30,9 @@ type Server struct {
 	providers  *appcfg.ProviderStore
 	agentTools *agenttools.Bridge
 	// apiToken 非空时 /api/* 与 /healthz（agent/tool 除外）要求 Bearer 令牌。
-	// 为空时保持旧的 Origin 校验行为（仅测试与未配置场景）。
+	// 默认 fail-closed：令牌为空一律拒绝（生产入口总是注入令牌）；只有测试显式 WithAllowNoToken 才放行无令牌路径。
 	apiToken            string
+	allowNoToken        bool
 	greet               func(context.Context, store.Job) (greet.Result, error)
 	greetWithOpts       func(context.Context, store.Job, greet.Options) (greet.Result, error)
 	reply               func(context.Context, greet.ReplyRequest) (greet.ReplyResult, error)
@@ -61,6 +62,11 @@ func WithReply(fn func(context.Context, greet.ReplyRequest) (greet.ReplyResult, 
 // WithAPIToken 配置本机 API 连接令牌：扩展必须在 Authorization 头携带它。
 func WithAPIToken(token string) Option {
 	return func(s *Server) { s.apiToken = strings.TrimSpace(token) }
+}
+
+// WithAllowNoToken 显式允许「未配置连接令牌时仍可访问」——仅供单测，生产入口禁止使用。
+func WithAllowNoToken() Option {
+	return func(s *Server) { s.allowNoToken = true }
 }
 
 // WithAgentTools 打开 /api/agent/tool：pi 扩展用 token 回调本机，执行内置工具。
@@ -534,12 +540,17 @@ func (s *Server) guard() gin.HandlerFunc {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: 连接令牌不匹配"})
 				return
 			}
-		default:
+		case s.allowNoToken:
 			origin := c.GetHeader("Origin")
 			if origin != "" && !isExtensionOrigin(origin) {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "origin not allowed"})
 				return
 			}
+		default:
+			// 未配置令牌且未显式放行：拒绝全部（此前退化为仅 Origin 校验，空 Origin 的任意本机进程可读简历、改设置、耗模型额度）
+			log.Printf("拒绝未鉴权请求（服务端未配置 API 令牌）: %s %s", c.Request.Method, path)
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: 服务端未配置连接令牌"})
+			return
 		}
 		if c.Request.Method == http.MethodPost && !strings.Contains(c.GetHeader("Content-Type"), "application/json") {
 			c.AbortWithStatusJSON(http.StatusUnsupportedMediaType, gin.H{"error": "content-type must be application/json"})

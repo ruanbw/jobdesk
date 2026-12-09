@@ -30,7 +30,7 @@ func newTestServer(t *testing.T, onTheme func(string)) http.Handler {
 		Providers: filepath.Join(root, "providers.json"),
 		Settings:  filepath.Join(root, "settings.json"),
 	})
-	return New(st, providers, nil, WithOnThemeChange(onTheme))
+	return New(st, providers, nil, WithOnThemeChange(onTheme), WithAllowNoToken())
 }
 
 func TestGuardAndCORSOrigins(t *testing.T) {
@@ -190,7 +190,7 @@ func TestPostReplyEndpoint(t *testing.T) {
 	})
 
 	var received greet.ReplyRequest
-	handler := New(st, providers, nil, WithReply(func(_ context.Context, req greet.ReplyRequest) (greet.ReplyResult, error) {
+	handler := New(st, providers, nil, WithAllowNoToken(), WithReply(func(_ context.Context, req greet.ReplyRequest) (greet.ReplyResult, error) {
 		received = req
 		if req.Hint == "fail" {
 			return greet.ReplyResult{}, errors.New("upstream error")
@@ -345,7 +345,7 @@ func TestPostGreetingWithOptionsAndBackwardsCompatibility(t *testing.T) {
 
 	var gotJob store.Job
 	var gotOpts greet.Options
-	handler := New(st, providers, nil, WithGreetWithOptions(func(_ context.Context, job store.Job, opts greet.Options) (greet.Result, error) {
+	handler := New(st, providers, nil, WithAllowNoToken(), WithGreetWithOptions(func(_ context.Context, job store.Job, opts greet.Options) (greet.Result, error) {
 		gotJob = job
 		gotOpts = opts
 		if opts.Variants == 3 {
@@ -525,5 +525,35 @@ func TestAPITokenRequiredWhenConfigured(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code == http.StatusUnauthorized {
 		t.Errorf("agent/tool 不应被连接令牌拦截: %s", rec.Body.String())
+	}
+}
+
+// 未配置连接令牌默认 fail-closed：无令牌服务端拒绝全部 API 请求（此前退化为仅 Origin 校验，
+// 空 Origin 的任意本机进程都能读简历/改设置）。只有测试显式 WithAllowNoToken 才放行。
+func TestNoTokenConfiguredRejectsRequests(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "notoken.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	root := t.TempDir()
+	providers := appcfg.NewProviderStore(appcfg.Paths{
+		Root:      root,
+		Providers: filepath.Join(root, "providers.json"),
+		Settings:  filepath.Join(root, "settings.json"),
+	})
+	handler := New(st, providers, nil)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/healthz"},
+		{http.MethodGet, "/api/resume"},
+		{http.MethodGet, "/api/jobs"},
+		{http.MethodPost, "/api/settings"},
+	} {
+		req := newReq(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s 无令牌服务端应回 401，得到 %d", tc.method, tc.path, rec.Code)
+		}
 	}
 }

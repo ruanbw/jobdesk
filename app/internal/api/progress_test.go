@@ -29,7 +29,7 @@ func TestJobStageAndNoteEndpoints(t *testing.T) {
 		Providers: filepath.Join(root, "providers.json"),
 		Settings:  filepath.Join(root, "settings.json"),
 	})
-	handler := New(st, providers, nil)
+	handler := New(st, providers, nil, WithAllowNoToken())
 
 	stageBody := `{"jobId":"j1","stage":"applied"}`
 	stageReq := newReq(http.MethodPost, "/api/jobs/stage", bytes.NewBufferString(stageBody))

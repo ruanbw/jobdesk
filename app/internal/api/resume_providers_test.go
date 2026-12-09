@@ -33,7 +33,7 @@ func newTestServerWithProviders(t *testing.T, onFilterRules func(appcfg.FilterRu
 	if onFilterRules != nil {
 		opts = append(opts, WithOnFilterRulesChange(onFilterRules))
 	}
-	return New(st, providers, nil, opts...), st, providers
+	return New(st, providers, nil, append([]Option{WithAllowNoToken()}, opts...)...), st, providers
 }
 
 func doJSON(t *testing.T, handler http.Handler, method, target, body string) *httptest.ResponseRecorder {

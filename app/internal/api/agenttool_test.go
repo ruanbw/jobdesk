@@ -28,7 +28,7 @@ func newAgentToolServer(t *testing.T) (http.Handler, *agenttools.Bridge) {
 		Settings:  filepath.Join(root, "settings.json"),
 	})
 	bridge := agenttools.NewBridge(st)
-	return New(st, providers, nil, WithAgentTools(bridge)), bridge
+	return New(st, providers, nil, WithAgentTools(bridge), WithAllowNoToken()), bridge
 }
 
 func postAgentTool(t *testing.T, handler http.Handler, token string, body any) *httptest.ResponseRecorder {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Catalog, DeleteProvider, FetchModels, Providers, SaveProvider } from '../bindings/jobdesk/dataservice'
 import { Provider } from '../bindings/jobdesk/internal/store/models'
@@ -58,6 +58,9 @@ export default function Models() {
   const [providers, setProviders] = useState<Provider[]>([])
   const [presets, setPresets] = useState<Preset[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
+  // 异步回调里比对当前草稿身份用（获取模型列表期间编辑已变更时丢弃旧结果，见 fetchModels）
+  const draftRef = useRef<Draft | null>(null)
+  draftRef.current = draft
   const [showKey, setShowKey] = useState(false)
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -127,10 +130,17 @@ export default function Models() {
   const fetchModels = async () => {
     if (!draft) return
     const { kind, baseUrl, apiKey } = draft
+    const fingerprint = `${draft.id}|${kind}|${baseUrl}|${apiKey}`
     setBusy(true)
     setStatus(null)
     try {
       const models = (await FetchModels(kind, baseUrl, apiKey)) ?? []
+      // 请求期间改了端点/密钥或切去编辑另一提供商：旧结果不能并进新草稿（会把 A 的模型写给 B，保存后配置错配）
+      const now = draftRef.current
+      if (!now || `${now.id}|${now.kind}|${now.baseUrl}|${now.apiKey}` !== fingerprint) {
+        setStatus({ text: '获取期间编辑内容已变更，结果已丢弃，请重新获取模型列表' })
+        return
+      }
       setDraft((current) => {
         if (!current) return null
         const keepCurrent = current.defaultModel && (models.length === 0 || models.includes(current.defaultModel))

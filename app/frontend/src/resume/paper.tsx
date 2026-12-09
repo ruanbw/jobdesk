@@ -584,7 +584,9 @@ export default function PaperPreview({ doc, style: styleProp, zoom }: PaperPrevi
     // 之后每次输入都会重建块，量高度要强制整层 layout，长简历下按 90ms 去抖，
     // 让打字保持跟手（分页结果短暂落后于文字是可以接受的）。
     let timer: ReturnType<typeof setTimeout> | undefined
-    if (heights.length === 0) {
+    // 块数变化（新增要点/分区）时旧高度数组长度已对不上：同步量一次，
+    // 否则去抖窗口里 pages 直接为空、预览整张空白闪烁。长度一致的常规输入才去抖。
+    if (heights.length === 0 || heights.length !== blocks.length) {
       measure()
     } else {
       timer = setTimeout(measure, 90)
@@ -634,16 +636,22 @@ export default function PaperPreview({ doc, style: styleProp, zoom }: PaperPrevi
   }
 
   const scale = zoom === 'fit' ? fitScale : zoom
-  const pages =
-    heights.length === blocks.length
-      ? paginateBlocks(
-          blocks.map((block, index) => ({
-            height: heights[index],
-            keepWithNext: block.keepWithNext,
-          })),
-          contentHeightPx,
-        )
-      : []
+  // 高度未就绪（块数变化瞬间）沿用上一次分页，不渲染空页闪烁；同步测量兜底后这只是双保险
+  const lastPagesRef = useRef<ReturnType<typeof paginateBlocks> | null>(null)
+  const pages = (() => {
+    if (heights.length === blocks.length) {
+      const next = paginateBlocks(
+        blocks.map((block, index) => ({
+          height: heights[index],
+          keepWithNext: block.keepWithNext,
+        })),
+        contentHeightPx,
+      )
+      lastPagesRef.current = next
+      return next
+    }
+    return lastPagesRef.current ?? []
+  })()
 
   const totalHeightMm =
     pages.length > 0

@@ -29,11 +29,13 @@ export default function Agent() {
   const [prompt, setPrompt] = useState('')
   const [advanced, setAdvanced] = useState(false)
 
-  const load = useCallback(async () => {
+  // includeText=false 时只刷新列表信息、不动 mcp.json 文本域草稿：
+  // 拨技能/MCP 开关后调 load() 曾无条件用磁盘文本覆盖未保存的编辑
+  const load = useCallback(async (includeText = true) => {
     try {
       const data = await AgentInfo()
       setInfo(data)
-      setMcp(data.mcpText ?? '')
+      if (includeText) setMcp(data.mcpText ?? '')
     } catch (err) {
       setStatus({ text: `读取 Agent 信息失败：${err instanceof Error ? err.message : String(err)}`, error: true })
     }
@@ -60,7 +62,7 @@ export default function Agent() {
     setStatus(null)
     try {
       await SetSkillEnabled(name, enabled)
-      await load()
+      await load(false)
       setStatus({ text: `已${enabled ? '启用' : '停用'}「${name}」，新开的对话生效。` })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
@@ -74,7 +76,7 @@ export default function Agent() {
     setStatus(null)
     try {
       await SetMCPEnabled(server.name, enabled)
-      await load()
+      await load(false)
       setStatus({ text: `已${enabled ? '启用' : '停用'}「${server.name}」，新开的对话生效。` })
     } catch (err) {
       setStatus({ text: err instanceof Error ? err.message : String(err), error: true })

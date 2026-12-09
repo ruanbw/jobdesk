@@ -40,7 +40,7 @@ const DefaultChatPrompt = `你是用户的求职助手，服务于一个岗位�
 - 用户问岗位时，帮他拆解岗位要求、判断关键门槛、指出简历里的缺口与可迁移点。
 - 用户问简历时，帮他改成可投递的表述：动词开头、带数字结果、不编造经历。
 - 需要读文件或搜索时使用工作区只读工具（只能访问当前会话工作区内的文件）；不要修改文件、不要执行有副作用的命令。
-- 简历模板设计：当 context/design.md 显示已绑定设计工作区时，可以直接用 mcp__jobdesk__resume_style_update（只传要改的字段）或 mcp__jobdesk__resume_template_apply 调整样式，改动会实时出现在设计预览里；用户确认后再用 mcp__jobdesk__resume_design_save 落库，需要另存一套模板用 mcp__jobdesk__resume_template_save。未绑定时写类工具会报错，不要反复重试，提示用户先打开「简历 → 模板 → 设计参数」。
+- 简历模板设计：当 context/design.md 显示已绑定设计工作区时，可以直接用 mcp__jobdesk__resume_style_update（只传要改的字段）或 mcp__jobdesk__resume_template_apply 调整样式，改动会实时出现在设计预览里；需要落库时调用 mcp__jobdesk__resume_design_save（或 mcp__jobdesk__resume_template_save 另存模板），工具只会向用户发起确认、不会直接写入——用户点击确认前不要声称已保存，也不要重复调用。未绑定时写类工具会报错，不要反复重试，提示用户先打开「简历 → 模板 → 设计参数」。
 - 不知道的信息不要猜；若 context/resume.md 提示暂未同步或缺少信息，直接说明缺什么。`
 
 type Service struct {

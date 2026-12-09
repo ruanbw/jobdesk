@@ -31,6 +31,13 @@ import (
 // EventDesign 是设计工作区变化时发给前端的事件名（Wails）。
 const EventDesign = "chat:design"
 
+// EventDesignConfirm 是「等待用户确认落库」事件：工具调用本身不再直接写库，
+// 先登记待确认项并发此事件，前端展示确认条，用户点确认后凭一次性令牌执行保存。
+// 这样 JD/附件里的提示注入最多只能改预览草稿，落库必须经过真人点击。
+const EventDesignConfirm = "chat:design-confirm"
+
+const pendingConfirmTTL = 10 * time.Minute
+
 // DesignBinding 是当前绑定的一份设计草稿。
 // 前端在模板设计页打开时把简历、模板与当前样式同步上来；
 // Agent 的写操作只改这份草稿并广播事件，落库要显式调用保存工具或由用户点保存。
@@ -71,6 +78,19 @@ type Bridge struct {
 	// 工具调用携带 sessionDir 时据此确认调用方会话，写类工具只许操作自己绑定的设计。
 	workspaces map[string]string
 	seqCounter uint64
+	// pending 是当前唯一一条待确认落库请求（设计保存或存模板）；新请求直接覆盖旧请求。
+	pending *pendingConfirm
+}
+
+/** pendingConfirm 是一次待确认落库的快照：token 一次性、seq 绑定发起时的草稿版本。 */
+type pendingConfirm struct {
+	token     string
+	kind      string // design_save | template_save
+	sessionID string
+	seq       uint64
+	title     string // template_save 的模板名
+	style     store.TemplateStyle
+	expiresAt int64
 }
 
 // NewBridge 生成一个随机 token（本机 API 用它区分 Agent 通道与普通请求）。
@@ -205,7 +225,93 @@ func (b *Bridge) BindDesign(sessionID string, resumeID int64, resumeName, templa
 func (b *Bridge) UnbindDesign(sessionID string) error {
 	b.mu.Lock()
 	delete(b.designs, sessionID)
+	if b.pending != nil && b.pending.sessionID == sessionID {
+		b.pending = nil
+	}
 	b.mu.Unlock()
+	return nil
+}
+
+/** registerPendingConfirm 登记一次待确认落库并通知前端展示确认条；旧的待确认直接作废。 */
+func (b *Bridge) registerPendingConfirm(kind string, binding *DesignBinding, title string, style store.TemplateStyle) *pendingConfirm {
+	pending := &pendingConfirm{
+		token:     randomToken(),
+		kind:      kind,
+		sessionID: binding.SessionID,
+		seq:       binding.Seq,
+		title:     title,
+		style:     style,
+		expiresAt: time.Now().Add(pendingConfirmTTL).UnixMilli(),
+	}
+	b.mu.Lock()
+	b.pending = pending
+	emit := b.emit
+	b.mu.Unlock()
+	if emit != nil {
+		emit(EventDesignConfirm, map[string]any{
+			"token":         pending.token,
+			"kind":          kind,
+			"sessionId":     binding.SessionID,
+			"resumeId":      binding.ResumeID,
+			"resumeName":    binding.ResumeName,
+			"templateTitle": binding.TemplateTitle,
+			"title":         title,
+		})
+	}
+	return pending
+}
+
+func (b *Bridge) takePendingConfirm(token string) (*pendingConfirm, error) {
+	token = strings.TrimSpace(token)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	pending := b.pending
+	if pending == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(pending.token)) != 1 {
+		return nil, errors.New("确认已失效（令牌不匹配或已处理），请让 AI 重新发起保存")
+	}
+	// 令牌认领即消费：防重复点击/重放，执行失败后由模型重新发起
+	b.pending = nil
+	if time.Now().UnixMilli() > pending.expiresAt {
+		return nil, errors.New("确认已过期，请让 AI 重新发起保存")
+	}
+	return pending, nil
+}
+
+/** ConfirmPending 用户在前端点击「确认保存」后执行此前登记的落库（一次性令牌）。 */
+func (b *Bridge) ConfirmPending(token string) error {
+	pending, err := b.takePendingConfirm(token)
+	if err != nil {
+		return err
+	}
+	switch pending.kind {
+	case "design_save":
+		_, err := b.executeDesignSave(pending.sessionID, pending.seq)
+		return err
+	case "template_save":
+		if b.store == nil {
+			return errors.New("本地数据不可用")
+		}
+		saved, err := b.store.SaveResumeTemplate(store.ResumeTemplate{Title: pending.title, Style: pending.style})
+		if err != nil {
+			return err
+		}
+		binding := b.activeDesign()
+		if binding != nil && binding.SessionID == pending.sessionID {
+			b.notify("templates", binding)
+		}
+		_ = saved
+		return nil
+	default:
+		return errors.New("未知的待确认操作")
+	}
+}
+
+/** CancelPending 用户取消待确认落库。 */
+func (b *Bridge) CancelPending(token string) error {
+	_, err := b.takePendingConfirm(token)
+	if err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -627,14 +733,39 @@ func (b *Bridge) resolveTemplate(id string) (string, store.TemplateStyle, error)
 }
 
 type designSaveResult struct {
-	OK            bool   `json:"ok"`
+	OK bool `json:"ok"`
+	// Pending=true 表示已向用户发出确认请求、尚未落库（见 EventDesignConfirm）
+	Pending       bool   `json:"pending,omitempty"`
 	ResumeID      int64  `json:"resumeId"`
 	TemplateID    string `json:"templateId"`
 	TemplateTitle string `json:"templateTitle"`
 	Note          string `json:"note"`
 }
 
+/** designSave 不再直接落库：登记待确认项并发事件，等用户在前端点击确认后
+ *  ConfirmPending → executeDesignSave 才写入。提示注入最多驱动到「发起请求」，真人确认是唯一落库门。 */
 func (b *Bridge) designSave(callerSession string) (designSaveResult, error) {
+	binding := b.activeDesign()
+	if binding == nil {
+		return designSaveResult{}, errors.New("当前没有绑定的设计工作区，无法保存；请让用户打开「简历 → 模板 → 设计参数」")
+	}
+	if callerSession == "" || callerSession != binding.SessionID {
+		return designSaveResult{}, errors.New("该保存只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
+	}
+	if binding.ResumeID <= 0 {
+		return designSaveResult{}, errors.New("当前没有选中的简历，无法保存设计")
+	}
+	if b.store == nil {
+		return designSaveResult{}, errors.New("本地数据不可用")
+	}
+	b.registerPendingConfirm("design_save", binding, "", binding.Style)
+	return designSaveResult{
+		Pending: true,
+		Note:    "已向用户发起保存确认，等待用户在设计页点击「确认保存」；未确认前不要声称已保存，也不要重复调用本工具。",
+	}, nil
+}
+
+func (b *Bridge) executeDesignSave(callerSession string, expectedSeq uint64) (designSaveResult, error) {
 	// 持锁完成「校验序号 → 落库 → 回写」：期间 BindDesign（前端同步）被挡住，
 	// 不会出现旧快照已落库后又把新草稿覆盖回 Dirty=true 的回写竞态。
 	b.mu.Lock()
@@ -651,6 +782,10 @@ func (b *Bridge) designSave(callerSession string) (designSaveResult, error) {
 	if callerSession == "" || callerSession != binding.SessionID {
 		b.mu.Unlock()
 		return designSaveResult{}, errors.New("该保存只能在绑定了设计工作区的会话中调用，请在设计页的 AI 助手中操作")
+	}
+	if expectedSeq != 0 && binding.Seq != expectedSeq {
+		b.mu.Unlock()
+		return designSaveResult{}, errors.New("草稿已变化，本次确认未应用，请让 AI 重新发起保存")
 	}
 	if binding.ResumeID <= 0 {
 		b.mu.Unlock()
@@ -692,6 +827,8 @@ type templateSaveResult struct {
 	ID      int64  `json:"id"`
 	Title   string `json:"title"`
 	Builtin bool   `json:"builtin"`
+	// Pending=true 表示已向用户发出确认请求、尚未创建模板
+	Pending bool   `json:"pending,omitempty"`
 	Note    string `json:"note"`
 }
 
@@ -722,23 +859,13 @@ func (b *Bridge) templateSave(callerSession string, args json.RawMessage) (templ
 		}
 		title = baseTitle + "（AI 调整）"
 	}
-	saved, err := b.store.SaveResumeTemplate(store.ResumeTemplate{
-		Title: title,
-		Style: binding.Style,
-	})
-	if err != nil {
-		return templateSaveResult{}, err
-	}
-	b.notify("templates", binding)
-	out := templateSaveResult{Note: "已保存到「我的模板」，模板画廊里可以直接套用"}
-	if saved != nil {
-		out.ID = saved.ID
-		out.Title = saved.Title
-	}
-	if out.Title == "" {
-		out.Title = title
-	}
-	return out, nil
+	// 与 design_save 同一确认门：先登记待确认并通知用户，确认后才创建模板
+	b.registerPendingConfirm("template_save", binding, title, binding.Style)
+	return templateSaveResult{
+		Title:   title,
+		Pending: true,
+		Note:    "已向用户发起确认，等待用户点击确认后才会存为模板；未确认前不要声称已保存。",
+	}, nil
 }
 
 // WriteDesignContext 把当前设计工作区写进会话目录的 context/design.md。

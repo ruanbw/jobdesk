@@ -48,8 +48,10 @@ JD 里的提示注入可借此读工作区外文件）：改由内置 MCP 的
 | `resume_style_get` | 读当前样式（16 个参数）、内置模板与「我的模板」列表 |
 | `resume_style_update` | 只传要改的字段，实时改到设计预览 |
 | `resume_template_apply` | 整套套用 `preset:*` 或用户模板 ID |
-| `resume_design_save` | 把草稿写入当前简历（只改外观），用户确认后再调 |
-| `resume_template_save` | 把当前草稿存成「我的模板」，需要 `title` |
+| `resume_design_save` | 请求把草稿写入当前简历（只改外观）：不直接落库，向用户发起确认，确认后才写入 |
+| `resume_template_save` | 请求把当前草稿存成「我的模板」（需要 `title`）：同样先确认后创建 |
+
+两个落库类工具都过同一道人工确认门：调用时只登记待确认项并发 `chat:design-confirm` 事件（带一次性令牌，令牌不经模型），前端展示确认条；用户点「确认保存」后 `ChatAPI.ConfirmDesignSave(token)` 才执行写入，序列号变化（草稿被改过）或取消会令牌作废。这样 JD/附件里的提示注入最多只能驱动模型改草稿并发起请求，落库必须真人点击。
 
 模型看到的完整名字是 `mcp__jobdesk__resume_style_update`。
 

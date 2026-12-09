@@ -456,6 +456,23 @@ func (c *ChatAPI) BindDesign(sessionID string, resumeID int64, resumeName, templ
 	return c.tools.BindDesign(sessionID, resumeID, resumeName, templateID, templateTitle, style, dirty)
 }
 
+// ConfirmDesignSave 用户在前端点击「确认保存」后凭一次性令牌执行待确认的落库
+// （设计保存或存为模板）。令牌只能由应用事件发给前端，模型拿不到，注入无法绕过。
+func (c *ChatAPI) ConfirmDesignSave(token string) error {
+	if c.tools == nil {
+		return errors.New("内置工具未启用")
+	}
+	return c.tools.ConfirmPending(token)
+}
+
+// CancelDesignSave 取消一次待确认落库。
+func (c *ChatAPI) CancelDesignSave(token string) error {
+	if c.tools == nil {
+		return nil
+	}
+	return c.tools.CancelPending(token)
+}
+
 // UnbindDesign 在离开模板设计页时解除绑定。
 func (c *ChatAPI) UnbindDesign(sessionID string) error {
 	if c.tools == nil {

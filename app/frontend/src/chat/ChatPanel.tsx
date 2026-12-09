@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Events } from '@wailsio/runtime'
 
-import { BindDesign, UnbindDesign } from '../../bindings/jobdesk/chatapi'
+import { BindDesign, CancelDesignSave, ConfirmDesignSave, UnbindDesign } from '../../bindings/jobdesk/chatapi'
 import type { Job } from '../../bindings/jobdesk/internal/store/models'
 import type { TemplateStyle as StoreTemplateStyle } from '../../bindings/jobdesk/internal/store/models'
 import { EmptyState, Notice, cn } from '../ui'
@@ -126,6 +126,47 @@ export default function ChatPanel({
     if (!designContext || !chat.activeId) return
     void bindDesign(chat.activeId)
   }, [bindDesign, chat.activeId, designContext])
+
+  // Agent 请求落库（保存设计/存模板）→ 用户确认门：工具不再直接写库，必须真人点确认。
+  // 令牌只经事件给前端，模型看不到，JD/附件里的注入无法绕过这一步。
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    token: string
+    kind: string
+    resumeName?: string
+    title?: string
+  } | null>(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
+  useEffect(() => {
+    const off = Events.On('chat:design-confirm', (payload: any) => {
+      const data = payload?.data ?? payload
+      if (!data?.token) return
+      setPendingConfirm({
+        token: data.token,
+        kind: data.kind === 'template_save' ? 'template_save' : 'design_save',
+        resumeName: data.resumeName,
+        title: data.title,
+      })
+    })
+    return () => {
+      if (typeof off === 'function') off()
+    }
+  }, [])
+
+  const resolveConfirm = useCallback(async (ok: boolean) => {
+    const pending = pendingConfirm
+    if (!pending || confirmBusy) return
+    setConfirmBusy(true)
+    try {
+      // 确认本身不回结果给前端看，落库成功后走既有 notify('saved'/'templates') 事件更新界面
+      if (ok) await ConfirmDesignSave(pending.token)
+      else await CancelDesignSave(pending.token)
+      setPendingConfirm(null)
+    } catch {
+      setPendingConfirm(null)
+    } finally {
+      setConfirmBusy(false)
+    }
+  }, [pendingConfirm, confirmBusy])
 
   // Agent 改动设计工作区 → 前端实时应用。
   // 设计工作区是应用级的（同一时间只有一个设计页），不再按会话过滤。
@@ -262,6 +303,32 @@ export default function ChatPanel({
           )}
         </div>
       </header>
+
+      {pendingConfirm && designContext && (
+        <div className="mx-3.5 mt-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-accent/40 bg-accent-soft/60 px-3 py-2">
+          <span className="min-w-0 flex-1 text-[12px] leading-snug text-body">
+            {pendingConfirm.kind === 'template_save'
+              ? `AI 想把当前样式存为模板「${pendingConfirm.title || '我的模板'}」，确认吗？`
+              : `AI 想把当前样式保存到简历${pendingConfirm.resumeName ? `「${pendingConfirm.resumeName}」` : ''}，确认吗？`}
+          </span>
+          <button
+            type="button"
+            disabled={confirmBusy}
+            onClick={() => void resolveConfirm(true)}
+            className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-white transition-opacity disabled:opacity-50"
+          >
+            确认保存
+          </button>
+          <button
+            type="button"
+            disabled={confirmBusy}
+            onClick={() => void resolveConfirm(false)}
+            className="shrink-0 rounded-lg px-2.5 py-1 text-[12px] text-body2 transition-colors hover:bg-surface2 disabled:opacity-50"
+          >
+            取消
+          </button>
+        </div>
+      )}
 
       <ChatTurns
         messages={chat.messages}

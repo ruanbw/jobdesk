@@ -15,7 +15,7 @@ require (
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/mod v0.42.0
 	golang.org/x/sync v0.25.0
-	google.golang.org/genai v1.80.0
+	google.golang.org/genai v1.85.0
 	gorm.io/gorm v1.31.2
 )
 
